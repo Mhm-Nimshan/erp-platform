@@ -202,6 +202,7 @@ export class SupportService {
   // --------------------------------------------------------------- comments
 
   async addComment(ctx: RequestContext, meta: RequestMetadata, id: string, dto: CreateCommentDto) {
+    if (!dto.body.trim()) throw invalid('body', 'cannot be blank');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const t = await this.load(tx, ctx, id);
       if (t.status === 'closed') throw new BusinessRuleException('TICKET_CLOSED', 'A closed ticket cannot receive comments', 422);

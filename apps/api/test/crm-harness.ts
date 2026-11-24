@@ -63,6 +63,10 @@ export function crmHarness(tag: string) {
 
     /** Companies, branches and the app; call from beforeAll. */
     async init() {
+      // The shared development database server is busy with other suites; the first connection is occasionally dropped.
+      for (let attempt = 1; ; attempt++) {
+        try { await owner.$queryRaw`SELECT 1`; break; } catch (e) { if (attempt >= 8) throw e; await new Promise((r) => setTimeout(r, 1500 * attempt)); }
+      }
       await h.cleanup();
       h.roles = await seedPermissionsAndRoles(owner);
       h.A = (await owner.company.create({ data: { name: `CrmTest ${tag} A`, timezone: 'Asia/Colombo' } })).id;
