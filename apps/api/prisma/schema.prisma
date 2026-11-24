@@ -878,6 +878,8 @@ model AttendanceRecord {
   shiftId           String?   @map("shift_id") @db.Uuid
   /// Set while approved leave covers this day (plain id: the leave module owns that table).
   leaveRequestId    String?   @map("leave_request_id") @db.Uuid
+  /// True when the covering leave is a half day (the day is then still computed from punches).
+  leaveHalfDay      Boolean   @default(false) @map("leave_half_day")
   version           Int       @default(1)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz

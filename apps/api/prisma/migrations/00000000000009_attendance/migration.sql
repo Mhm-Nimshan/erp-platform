@@ -69,6 +69,7 @@ CREATE TABLE "attendance_records" (
     "source" TEXT NOT NULL,
     "shift_id" UUID,
     "leave_request_id" UUID,
+    "leave_half_day" BOOLEAN NOT NULL DEFAULT false,
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ NOT NULL,
