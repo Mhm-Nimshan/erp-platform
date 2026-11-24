@@ -1,0 +1,13 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Only these dependencies may run install scripts (Prisma engine download, esbuild binary).
+allowBuilds:
+  prisma: true
+  "@prisma/engines": true
+  esbuild: true
+  "@scarf/scarf": false
+  "@parcel/watcher": false
+  argon2: true
+  msgpackr-extract: false

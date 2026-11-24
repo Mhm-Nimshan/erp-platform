@@ -1,0 +1,73 @@
+# Local development infrastructure. Host ports are offset (5433/6380) to avoid
+# clashing with locally installed Postgres/Redis.
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    environment:
+      POSTGRES_USER: erp_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?set in .env}
+      POSTGRES_DB: erp
+      ERP_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_migrator -d erp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6380:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  # ---- Application services (profile "app"): docker compose --profile app up -d --build ----
+  migrate:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile, target: migrate }
+    environment:
+      DATABASE_MIGRATOR_URL: postgresql://erp_migrator:${POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/erp
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+  api:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile, target: runtime }
+    environment:
+      NODE_ENV: production
+      API_PORT: "3001"
+      APP_URL: ${APP_URL}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      DATABASE_URL: postgresql://erp_app:${POSTGRES_APP_PASSWORD}@postgres:5432/erp
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/v1/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infrastructure/docker/web.Dockerfile }
+    depends_on: [api]
+  nginx:
+    profiles: ["app"]
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on: [web, api]
+
+volumes:
+  pgdata:
+  redisdata:

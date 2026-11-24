@@ -1,0 +1,79 @@
+%% ERP ER diagram (Phase 02 draft). Tenant tables all carry company_id (omitted on most boxes for brevity).
+erDiagram
+  COMPANIES ||--o{ BRANCHES : has
+  COMPANIES ||--o{ USER_ROLE_ASSIGNMENTS : scopes
+  USERS ||--o{ USER_ROLE_ASSIGNMENTS : has
+  ROLES ||--o{ USER_ROLE_ASSIGNMENTS : grants
+  ROLES ||--o{ ROLE_PERMISSIONS : has
+  PERMISSIONS ||--o{ ROLE_PERMISSIONS : in
+  USERS ||--o{ USER_SESSIONS : opens
+  USERS }o--o| EMPLOYEES : linked_to
+
+  COMPANIES ||--o{ DEPARTMENTS : has
+  DEPARTMENTS ||--o{ EMPLOYEES : employs
+  DESIGNATIONS ||--o{ EMPLOYEES : holds
+  EMPLOYEES ||--o{ EMPLOYEES : reports_to
+  EMPLOYEES ||--o{ ATTENDANCE_RECORDS : logs
+  EMPLOYEES ||--o{ LEAVE_REQUESTS : applies
+  LEAVE_TYPES ||--o{ LEAVE_REQUESTS : of
+  EMPLOYEES ||--o{ LEAVE_LEDGER : balance_moves
+  EMPLOYEES ||--o{ EMPLOYEE_SALARIES : paid
+  PAYROLL_RUNS ||--o{ PAYROLL_ITEMS : contains
+  EMPLOYEES ||--o{ PAYROLL_ITEMS : receives
+  PAYROLL_ITEMS ||--|| PAYSLIPS : produces
+  PAYROLL_RUNS }o--o| JOURNAL_ENTRIES : posted_as
+
+  LEADS }o--o| CUSTOMERS : converts_to
+  CUSTOMERS ||--o{ CUSTOMER_CONTACTS : has
+  CUSTOMERS ||--o{ CUSTOMER_ADDRESSES : has
+  CUSTOMERS ||--o{ OPPORTUNITIES : has
+  PIPELINES ||--o{ PIPELINE_STAGES : has
+  PIPELINE_STAGES ||--o{ OPPORTUNITIES : in
+  CUSTOMERS ||--o{ SUPPORT_TICKETS : raises
+
+  PRODUCT_CATEGORIES ||--o{ PRODUCTS : groups
+  PRODUCTS ||--o{ PRODUCT_VARIANTS : has
+  PRODUCTS ||--o{ BARCODES : identified_by
+  WAREHOUSES ||--o{ WAREHOUSE_LOCATIONS : has
+  PRODUCT_VARIANTS ||--o{ STOCK_BALANCES : held
+  WAREHOUSES ||--o{ STOCK_BALANCES : in
+  PRODUCT_VARIANTS ||--o{ STOCK_LEDGER : moves
+  WAREHOUSES ||--o{ STOCK_LEDGER : at
+  BATCHES ||--o{ STOCK_LEDGER : tracked
+
+  SUPPLIERS ||--o{ PURCHASE_ORDERS : receives
+  PURCHASE_REQUISITIONS ||--o{ PURCHASE_ORDERS : sources
+  PURCHASE_ORDERS ||--o{ PURCHASE_ORDER_LINES : has
+  PURCHASE_ORDERS ||--o{ GOODS_RECEIVED_NOTES : fulfilled_by
+  GOODS_RECEIVED_NOTES ||--o{ STOCK_LEDGER : writes
+  PURCHASE_ORDERS ||--o{ SUPPLIER_INVOICES : billed_by
+
+  CUSTOMERS ||--o{ SALES_ORDERS : places
+  SALES_ORDERS ||--o{ INVOICES : billed_by
+  INVOICES ||--o{ PAYMENT_ALLOCATIONS : settled_by
+  PAYMENTS ||--o{ PAYMENT_ALLOCATIONS : allocates
+
+  POS_REGISTERS ||--o{ POS_SHIFTS : opens
+  POS_SHIFTS ||--o{ POS_SALES : records
+  POS_SALES ||--o{ POS_SALE_LINES : has
+  POS_SALES ||--o{ POS_PAYMENTS : paid_by
+  POS_SALES ||--o{ POS_RETURNS : reversed_by
+  CUSTOMERS ||--o{ POS_SALES : buys
+  POS_SALES ||--o{ STOCK_LEDGER : writes
+
+  CHART_OF_ACCOUNTS ||--o{ JOURNAL_LINES : posts_to
+  JOURNAL_ENTRIES ||--o{ JOURNAL_LINES : has
+  FISCAL_PERIODS ||--o{ JOURNAL_ENTRIES : contains
+  JOURNAL_ENTRIES ||--o| JOURNAL_ENTRIES : reverses
+  POSTING_RULES }o--|| CHART_OF_ACCOUNTS : maps_to
+  BANK_ACCOUNTS ||--o{ BANK_STATEMENT_LINES : has
+
+  PROJECTS ||--o{ TASKS : has
+  PROJECTS ||--o{ TIME_ENTRIES : logs
+  EMPLOYEES ||--o{ TIME_ENTRIES : records
+
+  WORKFLOW_DEFINITIONS ||--o{ WORKFLOW_STEPS : has
+  WORKFLOW_DEFINITIONS ||--o{ WORKFLOW_INSTANCES : runs
+  WORKFLOW_INSTANCES ||--o{ WORKFLOW_ACTIONS : records
+  USERS ||--o{ AUDIT_LOGS : performs
+  OUTBOX_EVENTS }o--|| COMPANIES : belongs_to

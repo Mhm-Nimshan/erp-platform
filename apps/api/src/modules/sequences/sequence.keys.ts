@@ -1,0 +1,33 @@
+export interface SequenceDefault {
+  prefix: string;
+  padding: number;
+  resetPeriod: 'never' | 'yearly';
+  description: string;
+}
+
+/**
+ * Document numbers a module may allocate. Only these keys exist, so a typo can never silently create a new
+ * counter. Companies may change prefix, padding and reset period (never retroactively for issued numbers).
+ */
+export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
+  employee: { prefix: 'EMP-', padding: 5, resetPeriod: 'never', description: 'Employee ID' },
+  leave_request: { prefix: 'LV-', padding: 5, resetPeriod: 'never', description: 'Leave request' },
+  lead: { prefix: 'LD-', padding: 5, resetPeriod: 'never', description: 'CRM lead' },
+  customer: { prefix: 'CUS-', padding: 5, resetPeriod: 'never', description: 'Customer code' },
+  ticket: { prefix: 'TKT-', padding: 5, resetPeriod: 'never', description: 'Support ticket' },
+  supplier: { prefix: 'SUP-', padding: 5, resetPeriod: 'never', description: 'Supplier code' },
+  purchase_requisition: { prefix: 'PR-', padding: 5, resetPeriod: 'yearly', description: 'Purchase requisition' },
+  purchase_order: { prefix: 'PO-', padding: 5, resetPeriod: 'yearly', description: 'Purchase order' },
+  grn: { prefix: 'GRN-', padding: 5, resetPeriod: 'yearly', description: 'Goods received note' },
+  sales_quotation: { prefix: 'QT-', padding: 5, resetPeriod: 'yearly', description: 'Sales quotation' },
+  sales_order: { prefix: 'SO-', padding: 5, resetPeriod: 'yearly', description: 'Sales order' },
+  invoice: { prefix: 'INV-', padding: 5, resetPeriod: 'yearly', description: 'Customer invoice' },
+  credit_note: { prefix: 'CN-', padding: 5, resetPeriod: 'yearly', description: 'Credit note' },
+  payment_receipt: { prefix: 'RCT-', padding: 5, resetPeriod: 'yearly', description: 'Payment receipt' },
+  payment_voucher: { prefix: 'PV-', padding: 5, resetPeriod: 'yearly', description: 'Payment voucher' },
+  journal: { prefix: 'JV-', padding: 5, resetPeriod: 'yearly', description: 'Journal entry' },
+  pos_receipt: { prefix: 'R-', padding: 6, resetPeriod: 'yearly', description: 'POS receipt' },
+  project: { prefix: 'PRJ-', padding: 4, resetPeriod: 'never', description: 'Project' },
+};
+
+export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

@@ -1,0 +1,154 @@
+/**
+ * Permission catalogue and default role templates (docs/user-roles.md). Keys are `module.resource.action`.
+ * Roles are data: these templates seed the system roles (company_id NULL) and can be copied/edited per company.
+ */
+export const PERMISSIONS = {
+  // core
+  'users.view': 'View users',
+  'users.create': 'Create users',
+  'users.update': 'Update users',
+  'users.deactivate': 'Deactivate users',
+  'roles.view': 'View roles',
+  'roles.manage': 'Create and edit roles and assignments',
+  'branches.manage': 'Manage branches',
+  'companies.manage': 'Manage company settings',
+  'audit.view': 'View audit logs',
+  'workflows.manage': 'Configure approval workflows and cancel any request',
+  'workflows.view': 'View all approval requests',
+  'settings.manage': 'Manage system settings, templates and number sequences',
+  'documents.view': 'View general documents',
+  'documents.upload': 'Upload general documents',
+  'documents.delete': 'Delete general documents',
+  'platform.companies.manage': 'Platform: create and manage companies',
+  // hr
+  'organization.manage': 'Manage departments, teams, designations and job grades',
+  'employees.view': 'View employees',
+  'employees.sensitive.view': 'View national IDs and other sensitive employee data',
+  'employees.terminate': 'Terminate or resign employees',
+  'employees.create': 'Create employees',
+  'employees.update': 'Update employees',
+  'employees.delete': 'Delete employees',
+  'employees.approve': 'Approve employee changes',
+  'attendance.view': 'View attendance',
+  'attendance.manage': 'Manage attendance',
+  'attendance.approve': 'Approve attendance corrections',
+  'leave.view': 'View leave',
+  'leave.apply': 'Apply for leave',
+  'leave.approve': 'Approve leave',
+  'leave.manage': 'Manage leave types and entitlements',
+  'payroll.view': 'View payroll',
+  'payroll.process': 'Process payroll',
+  'payroll.approve': 'Approve payroll',
+  'payroll.post': 'Post payroll to accounting',
+  'recruitment.manage': 'Manage recruitment',
+  'performance.view': 'View performance',
+  'performance.manage': 'Manage performance reviews',
+  'ess.access': 'Employee self-service',
+  // crm
+  'crm.leads.view': 'View leads',
+  'crm.leads.create': 'Create leads',
+  'crm.leads.update': 'Update leads',
+  'crm.leads.convert': 'Convert leads',
+  'crm.customers.view': 'View customers',
+  'crm.customers.create': 'Create customers',
+  'crm.customers.update': 'Update customers',
+  'crm.opportunities.manage': 'Manage opportunities',
+  'crm.campaigns.manage': 'Manage campaigns',
+  'crm.support.manage': 'Manage support tickets',
+  // sales / pos
+  'sales.quotes.manage': 'Manage quotations',
+  'sales.quotes.approve': 'Approve quotations',
+  'sales.orders.manage': 'Manage sales orders',
+  'pos.sales.create': 'Create POS sales',
+  'pos.discounts.override': 'Override POS discount limits',
+  'pos.refunds.request': 'Request POS refunds',
+  'pos.refunds.approve': 'Approve POS refunds',
+  'pos.shifts.manage': 'Open and close own shifts',
+  'pos.shifts.reconcile': 'Reconcile shifts',
+  // inventory
+  'inventory.view': 'View inventory',
+  'inventory.products.manage': 'Manage products',
+  'inventory.adjust': 'Create stock adjustments',
+  'inventory.adjust.approve': 'Approve stock adjustments',
+  'inventory.transfer': 'Transfer stock',
+  // procurement
+  'procurement.suppliers.manage': 'Manage suppliers',
+  'procurement.requisitions.create': 'Create purchase requisitions',
+  'procurement.requisitions.approve': 'Approve purchase requisitions',
+  'procurement.po.manage': 'Manage purchase orders',
+  'procurement.po.approve': 'Approve purchase orders',
+  'procurement.grn.manage': 'Receive goods',
+  // accounting
+  'accounting.accounts.manage': 'Manage chart of accounts',
+  'accounting.journals.create': 'Create journals',
+  'accounting.journals.post': 'Post journals',
+  'accounting.journals.reverse': 'Reverse journals',
+  'accounting.invoices.manage': 'Manage invoices',
+  'accounting.payments.manage': 'Manage payments',
+  'accounting.periods.close': 'Close financial periods',
+  'accounting.reports.view': 'View financial reports',
+  // projects
+  'projects.manage': 'Manage projects',
+  'projects.tasks.manage': 'Manage tasks',
+  'projects.timesheets.submit': 'Submit timesheets',
+  'projects.timesheets.approve': 'Approve timesheets',
+  // reports
+  'reports.view': 'View reports',
+  'reports.export': 'Export reports',
+} as const satisfies Record<string, string>;
+
+export type PermissionKey = keyof typeof PERMISSIONS;
+export const ALL_PERMISSION_KEYS = Object.keys(PERMISSIONS) as PermissionKey[];
+
+const except = (...prefixes: string[]): PermissionKey[] =>
+  ALL_PERMISSION_KEYS.filter((k) => !prefixes.some((p) => k.startsWith(p)));
+const withPrefix = (...prefixes: string[]): PermissionKey[] =>
+  ALL_PERMISSION_KEYS.filter((k) => prefixes.some((p) => k.startsWith(p)));
+
+/** Default system roles. `*` entries expand to every permission. */
+export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
+  'Super Admin': [...ALL_PERMISSION_KEYS],
+  'Company Admin': except('platform.'),
+  'HR Manager': [
+    ...withPrefix('employees.', 'attendance.', 'leave.', 'payroll.', 'recruitment.', 'performance.'),
+    'organization.manage', 'documents.view', 'documents.upload', 'users.view', 'ess.access', 'reports.view', 'reports.export',
+  ],
+  'HR Officer': [
+    'employees.view', 'employees.create', 'employees.update', 'attendance.view', 'attendance.manage',
+    'leave.view', 'leave.manage', 'recruitment.manage', 'performance.view', 'ess.access', 'reports.view',
+  ],
+  'Finance Manager': [
+    ...withPrefix('accounting.'), 'payroll.view', 'crm.customers.view', 'inventory.view',
+    'ess.access', 'reports.view', 'reports.export',
+  ],
+  Accountant: [
+    'accounting.accounts.manage', 'accounting.journals.create', 'accounting.journals.post',
+    'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.reports.view',
+    'ess.access', 'reports.view',
+  ],
+  'Sales Manager': [
+    ...withPrefix('crm.', 'sales.', 'pos.'), 'inventory.view', 'ess.access', 'reports.view', 'reports.export',
+  ],
+  'Sales Representative': [
+    'crm.leads.view', 'crm.leads.create', 'crm.leads.update', 'crm.leads.convert', 'crm.customers.view',
+    'crm.customers.create', 'crm.opportunities.manage', 'sales.quotes.manage', 'sales.orders.manage',
+    'inventory.view', 'ess.access',
+  ],
+  Cashier: [
+    'pos.sales.create', 'pos.refunds.request', 'pos.shifts.manage', 'crm.customers.view',
+    'crm.customers.create', 'inventory.view', 'ess.access',
+  ],
+  'Inventory Manager': [
+    ...withPrefix('inventory.'), 'procurement.grn.manage', 'ess.access', 'reports.view',
+  ],
+  'Warehouse Officer': [
+    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'procurement.grn.manage', 'ess.access',
+  ],
+  'Procurement Manager': [
+    ...withPrefix('procurement.'), 'inventory.view', 'ess.access', 'reports.view',
+  ],
+  'Project Manager': [
+    ...withPrefix('projects.'), 'employees.view', 'ess.access', 'reports.view',
+  ],
+  Employee: ['ess.access', 'leave.apply', 'projects.timesheets.submit'],
+};

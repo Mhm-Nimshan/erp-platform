@@ -1,0 +1,14 @@
+node_modules
+dist
+.next
+.turbo
+coverage
+.env
+.env.*
+!.env.example
+*.log
+storage
+apps/api/src/generated
+*.tsbuildinfo
+apps/web/next-env.d.ts
+.claude

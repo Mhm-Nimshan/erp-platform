@@ -1,0 +1,32 @@
+import { z } from 'zod';
+
+export interface SettingDefinition {
+  schema: z.ZodType;
+  default: unknown;
+  description: string;
+}
+
+/**
+ * Every company setting is declared here with a validator and a default. Unknown keys are rejected, so
+ * configuration can never drift into untyped free-form data. Statutory rates (EPF/ETF/tax) are NOT settings:
+ * they are effective-dated rule tables owned by the payroll and finance modules.
+ */
+export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
+  'regional.dateFormat': { schema: z.enum(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']), default: 'DD/MM/YYYY', description: 'How dates are displayed' },
+  'regional.numberFormat': { schema: z.enum(['1,234.56', '1.234,56', '1 234,56']), default: '1,234.56', description: 'Thousands and decimal separators' },
+  'regional.weekStartsOn': { schema: z.enum(['monday', 'sunday', 'saturday']), default: 'monday', description: 'First day of the week in calendars' },
+  'leave.weekendDays': {
+    schema: z
+      .array(z.enum(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']))
+      .max(3)
+      .refine((d) => new Set(d).size === d.length, 'weekend days must be unique'),
+    default: ['saturday', 'sunday'],
+    description: 'Days of the week that do not count as leave days',
+  },
+  'finance.fiscalYearStartMonth': { schema: z.number().int().min(1).max(12), default: 1, description: 'Month the financial year starts (1-12)' },
+  'inventory.allowNegativeStock': { schema: z.boolean(), default: false, description: 'Allow stock to go below zero' },
+  'pos.maxCashierDiscountPercent': { schema: z.number().min(0).max(100), default: 10, description: 'Largest discount a cashier may give without override permission (%)' },
+  'security.mfaRequired': { schema: z.boolean(), default: false, description: 'Require multi-factor authentication for all users' },
+};
+
+export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);
