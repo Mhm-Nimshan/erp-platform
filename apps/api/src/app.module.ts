@@ -12,6 +12,7 @@ import { AuthGuard } from './modules/auth/auth.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { CompaniesModule } from './modules/companies/companies.module';
+import { CrmModule } from './modules/crm/crm.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { LeaveModule } from './modules/leave/leave.module';
@@ -58,6 +59,7 @@ import { HealthController } from './health/health.controller';
     OrganizationModule,
     EmployeesModule,
     LeaveModule,
+    CrmModule, // --- crm ---
     BranchesModule,
     CompaniesModule,
     RolesModule,

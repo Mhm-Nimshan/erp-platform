@@ -55,6 +55,15 @@ export const PERMISSIONS = {
   'crm.opportunities.manage': 'Manage opportunities',
   'crm.campaigns.manage': 'Manage campaigns',
   'crm.support.manage': 'Manage support tickets',
+  // --- crm (additional) ---
+  'crm.records.view_all': 'See every lead, opportunity and ticket, not only own or assigned ones',
+  'crm.config.manage': 'Manage lead sources, scoring rules, customer categories and pipelines',
+  'crm.customers.archive': 'Archive and restore customers',
+  'crm.opportunities.view': 'View opportunities and pipeline reports',
+  'crm.activities.manage': 'Log and manage activities and tasks',
+  'crm.campaigns.view': 'View campaigns and their performance',
+  'crm.support.view': 'View support tickets',
+  'crm.dashboard.view': 'View the CRM summary dashboard',
   // sales / pos
   'sales.quotes.manage': 'Manage quotations',
   'sales.quotes.approve': 'Approve quotations',
@@ -133,6 +142,8 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
     'crm.leads.view', 'crm.leads.create', 'crm.leads.update', 'crm.leads.convert', 'crm.customers.view',
     'crm.customers.create', 'crm.opportunities.manage', 'sales.quotes.manage', 'sales.orders.manage',
     'inventory.view', 'ess.access',
+    // --- crm ---
+    'crm.opportunities.view', 'crm.activities.manage', 'crm.support.view', 'crm.support.manage', 'crm.campaigns.view', 'crm.dashboard.view',
   ],
   Cashier: [
     'pos.sales.create', 'pos.refunds.request', 'pos.shifts.manage', 'crm.customers.view',

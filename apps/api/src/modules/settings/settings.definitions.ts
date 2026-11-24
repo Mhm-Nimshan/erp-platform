@@ -27,6 +27,13 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
   'inventory.allowNegativeStock': { schema: z.boolean(), default: false, description: 'Allow stock to go below zero' },
   'pos.maxCashierDiscountPercent': { schema: z.number().min(0).max(100), default: 10, description: 'Largest discount a cashier may give without override permission (%)' },
   'security.mfaRequired': { schema: z.boolean(), default: false, description: 'Require multi-factor authentication for all users' },
+  // --- crm ---
+  'crm.ticketSlaHours': {
+    schema: z.object({ low: z.number().int().min(1).max(8760), medium: z.number().int().min(1).max(8760), high: z.number().int().min(1).max(8760), urgent: z.number().int().min(1).max(8760) }).strict(),
+    default: { low: 72, medium: 48, high: 24, urgent: 4 },
+    description: 'Support ticket resolution target in hours, per priority (calendar hours)',
+  },
+  'crm.leadDuplicateCheck': { schema: z.boolean(), default: true, description: 'Refuse new leads that look like existing leads or customers unless explicitly overridden' },
 };
 
 export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);
