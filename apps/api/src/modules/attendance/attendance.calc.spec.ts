@@ -1,6 +1,6 @@
 import {
   addDays, computeDay, csvCell, dayKind, eachIsoDate, isRealDate, localDate, localParts, monthRange, pairSessions, parseInstant,
-  ShiftRules, toSecond, validateSequence, zonedInstant,
+  ShiftRules, toSecond, validateSequence, zonedInstant, pickPeriod, periodsOverlap, summarizeDays, SummaryRecord,
 } from './attendance.calc';
 
 const TZ = 'Asia/Colombo'; // UTC+05:30, no daylight saving
@@ -158,5 +158,53 @@ describe('timestamps and csv', () => {
     expect(csvCell('@cmd')).toBe("'@cmd");
     expect(csvCell(null)).toBe('');
     expect(csvCell(42)).toBe('42');
+  });
+});
+
+describe('assignment periods', () => {
+  const periods = [{ validFrom: '2026-01-01', validTo: '2026-01-31' }, { validFrom: '2026-02-01', validTo: null }];
+  it('picks the period in force, including both boundaries and open ends', () => {
+    expect(pickPeriod(periods, '2025-12-31')).toBeNull();
+    expect(pickPeriod(periods, '2026-01-01')).toBe(periods[0]);
+    expect(pickPeriod(periods, '2026-01-31')).toBe(periods[0]);
+    expect(pickPeriod(periods, '2026-02-01')).toBe(periods[1]);
+    expect(pickPeriod(periods, '2099-01-01')).toBe(periods[1]);
+  });
+
+  it('detects overlaps (inclusive ends, open ends)', () => {
+    expect(periodsOverlap(periods[0]!, periods[1]!)).toBe(false); // back to back is fine
+    expect(periodsOverlap({ validFrom: '2026-01-31', validTo: '2026-02-05' }, periods[0]!)).toBe(true); // share one day
+    expect(periodsOverlap({ validFrom: '2030-01-01', validTo: null }, periods[1]!)).toBe(true); // both open ended
+    expect(periodsOverlap({ validFrom: '2025-01-01', validTo: '2025-12-31' }, periods[0]!)).toBe(false);
+  });
+});
+
+describe('summarizeDays', () => {
+  const rec = (status: SummaryRecord['status'], worked = 0, late = 0, early = 0, ot = 0): SummaryRecord => ({ status, workedMinutes: worked, lateMinutes: late, earlyLeaveMinutes: early, overtimeMinutes: ot });
+  it('counts every kind of day, sums minutes and flags only finished working days without a record as missing', () => {
+    const s = summarizeDays(
+      [
+        { date: '2026-03-02', kind: 'working', record: rec('present', 420, 0, 0, 30) },
+        { date: '2026-03-03', kind: 'working', record: rec('late', 400, 25, 10, 0) },
+        { date: '2026-03-04', kind: 'working', record: rec('half_day', 200) },
+        { date: '2026-03-05', kind: 'working', record: rec('on_leave') },
+        { date: '2026-03-06', kind: 'working', record: rec('absent') },
+        { date: '2026-03-07', kind: 'weekend', record: null },
+        { date: '2026-03-08', kind: 'holiday', record: null },
+        { date: '2026-03-09', kind: 'working', record: null }, // past, nobody accounted for it
+        { date: '2026-03-10', kind: 'working', record: null }, // today: not over yet
+        { date: '2026-03-11', kind: 'working', record: null }, // future
+        { date: '2026-03-14', kind: 'weekend', record: rec('present', 120, 0, 0, 120) }, // worked on a rest day
+      ],
+      '2026-03-10',
+    );
+    expect(s).toEqual({
+      workingDays: 8, attendedDays: 4, presentDays: 2, lateDays: 1, halfDays: 1, onLeaveDays: 1, absentDays: 1, missingDays: 1, holidayDays: 1, weekendDays: 1,
+      workedMinutes: 1140, lateMinutes: 25, earlyLeaveMinutes: 10, overtimeMinutes: 150,
+    });
+  });
+
+  it('is all zeros for an empty period', () => {
+    expect(Object.values(summarizeDays([], '2026-03-10')).every((v) => v === 0)).toBe(true);
   });
 });
