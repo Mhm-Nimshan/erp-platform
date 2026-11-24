@@ -59,6 +59,8 @@ describe('punch sequencing', () => {
     expect(validateSequence(existing, p(D, '12:00', 'out'))).toBe('OUT_OF_ORDER'); // would leave two outs in a row
     expect(validateSequence([p(D, '10:00', 'in')], p(D, '09:00', 'in'))).toBe('OUT_OF_ORDER');
     expect(validateSequence([p(D, '09:00', 'in')], p(D, '09:00', 'out'))).toBe('OUT_OF_ORDER'); // same instant
+    expect(validateSequence([p(D, '09:00', 'in')], p(D, '09:00', 'in'))).toBe('ALREADY_CHECKED_IN'); // a double tap in the same second
+    expect(validateSequence([p(D, '09:00', 'in'), p(D, '12:00', 'out')], p(D, '12:00', 'out'))).toBe('NOT_CHECKED_IN');
   });
 });
 

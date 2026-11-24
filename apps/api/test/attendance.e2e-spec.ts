@@ -860,7 +860,9 @@ describe('summaries and missing attendance', () => {
     expect((await hr.get(`/attendance/missing?from=${W(0)}&to=${W(5)}`)).body.error.code).toBe('INVALID_RANGE');
     expect((await hr.get(`/attendance/missing?from=${addDays(todayIso, -100)}&to=${todayIso}`)).body.error.code).toBe('RANGE_TOO_LARGE');
     expect((await (await as('emp')).get(`/attendance/missing?from=${from}&to=${todayIso}`)).status).toBe(403);
-    expect((await (await as('outsider')).get(`/attendance/missing?from=${from}&to=${todayIso}`)).body.data.rows).toEqual([]);
+    const theirs = (await (await as('outsider')).get(`/attendance/missing?from=${from}&to=${todayIso}`)).body.data.rows as { employeeId: string }[];
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(theirs.every((x) => x.employeeId === ids.e_b)).toBe(true); // only their own company's employee
 
     // the same detection is available to a scheduled job without a request
     const job = await app.get(AttendanceService).detectMissingForCompany(A, from, todayIso);

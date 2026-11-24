@@ -114,7 +114,8 @@ export type SequenceError = 'ALREADY_CHECKED_IN' | 'NOT_CHECKED_IN' | 'OUT_OF_OR
 export function validateSequence(existing: readonly PunchLite[], candidate: PunchLite): SequenceError | null {
   const sorted = [...existing].sort((a, b) => a.at.getTime() - b.at.getTime());
   const t = candidate.at.getTime();
-  if (sorted.some((p) => p.at.getTime() === t)) return 'OUT_OF_ORDER';
+  const same = sorted.find((p) => p.at.getTime() === t);
+  if (same) return same.direction === candidate.direction ? (candidate.direction === 'in' ? 'ALREADY_CHECKED_IN' : 'NOT_CHECKED_IN') : 'OUT_OF_ORDER'; // a double tap, or an ambiguous tie
   const prev = [...sorted].reverse().find((p) => p.at.getTime() < t);
   const next = sorted.find((p) => p.at.getTime() > t);
   if (candidate.direction === 'in') {
