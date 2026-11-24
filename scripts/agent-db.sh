@@ -29,5 +29,6 @@ SQL
 # apply all migrations to that database (the migrator URL from .env with the database name swapped)
 MIGRATOR_URL=$(grep '^DATABASE_MIGRATOR_URL=' "$ENV_FILE" | cut -d= -f2- | sed "s#/[^/]*\$#/$NAME#")
 cd "$(dirname "$0")/../apps/api"
-DATABASE_MIGRATOR_URL="$MIGRATOR_URL" pnpm exec prisma migrate deploy
+# call the binary directly: `pnpm exec` in a junctioned worktree tries to reinstall node_modules
+DATABASE_MIGRATOR_URL="$MIGRATOR_URL" ./node_modules/.bin/prisma migrate deploy
 echo "database $NAME ready; run tests with TEST_DB=$NAME"

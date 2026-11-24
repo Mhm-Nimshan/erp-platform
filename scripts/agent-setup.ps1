@@ -35,7 +35,9 @@ if ($OwnInstall) {
 }
 
 Push-Location (Join-Path $wt 'apps\api')
-try { pnpm exec prisma generate } finally { Pop-Location }
+# never `pnpm exec` here: in a junctioned worktree pnpm would try to reinstall (and purge) node_modules
+try { & '.
+ode_modules\.bin\prisma.cmd' generate } finally { Pop-Location }
 
 & 'sh' (Join-Path $wt 'scripts/agent-db.sh') $Name
 Write-Host "Worktree ready. Run API tests with:  `$env:TEST_DB='erp_test_$Name'; cd apps\api; pnpm exec jest --runInBand --silent <path>"
