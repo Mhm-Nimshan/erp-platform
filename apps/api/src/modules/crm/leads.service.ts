@@ -339,7 +339,8 @@ export class LeadsService {
       let changed = 0;
       for (const l of leads) {
         const scored = await this.computeScore(tx, l);
-        if (scored.score === l.score && JSON.stringify(scored.matched) === JSON.stringify(l.scoreDetail)) continue;
+        const ruleIds = (d: unknown) => JSON.stringify(((d ?? []) as { ruleId: string }[]).map((m) => m.ruleId).sort()); // jsonb does not keep key order
+        if (scored.score === l.score && ruleIds(scored.matched) === ruleIds(l.scoreDetail)) continue;
         await tx.crmLead.update({ where: { id: l.id }, data: { score: scored.score, scoreDetail: scored.matched as Prisma.InputJsonValue, version: { increment: 1 } } });
         await this.history(tx, ctx, l.id, 'rescored', { score: l.score }, { score: scored.score });
         changed++;
