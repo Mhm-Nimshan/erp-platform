@@ -17,7 +17,7 @@ import { ApiError, api } from '@/lib/api';
 import type { EmployeeDetail } from '@/lib/types';
 import { formatDate, humanize } from '@/lib/utils';
 
-export const selfSchema = z.object({
+const selfSchema = z.object({
   preferredName: z.string().max(80),
   personalEmail: z.string().refine((v) => v === '' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), 'Enter a valid email address'),
   phone: z.string().refine((v) => v === '' || /^\+?[0-9 ()-]{7,20}$/.test(v), 'Enter a valid phone number'),

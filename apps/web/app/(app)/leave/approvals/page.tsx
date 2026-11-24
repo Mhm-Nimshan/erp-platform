@@ -14,7 +14,7 @@ import { ApiError, api } from '@/lib/api';
 import type { InboxItem } from '@/lib/types';
 import { formatDateTime, humanize } from '@/lib/utils';
 
-export const INBOX_KEY = ['workflows', 'inbox'] as const;
+const INBOX_KEY = ["workflows", "inbox"] as const;
 
 interface Detail {
   requesterName: string | null;
