@@ -43,7 +43,11 @@ beforeAll(async () => {
   await h.mkUser('emp', 'Employee');
   await h.mkUser('outsider', 'Company Admin', { company: h.B });
   await h.boot();
-  [admin, mgr, rep1, rep2, brrep] = await Promise.all(['admin', 'mgr', 'rep1', 'rep2', 'brrep'].map((u) => h.as(u)));
+  admin = await h.as('admin');
+  mgr = await h.as('mgr');
+  rep1 = await h.as('rep1');
+  rep2 = await h.as('rep2');
+  brrep = await h.as('brrep');
   ids.cust = (await mkCustomer(mgr)).id;
   expect((await admin.post('/crm/pipelines', { name: 'Sales', stages: [{ name: 'Qualify', probability: 20 }] })).status).toBe(201);
 });

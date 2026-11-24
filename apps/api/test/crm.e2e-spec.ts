@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { PrismaService } from '../src/database/prisma.service';
 import { AuditService } from '../src/modules/audit/audit.service';
-import { CustomersService } from '../src/modules/crm/customers.service';
 import { Client, crmHarness } from './crm-harness';
 
 jest.setTimeout(60_000);
@@ -33,7 +32,11 @@ beforeAll(async () => {
   await h.mkUser('emp', 'Employee');
   await h.mkUser('outsider', 'Company Admin', { company: h.B });
   await h.boot();
-  [admin, mgr, rep1, rep2, brrep] = await Promise.all(['admin', 'mgr', 'rep1', 'rep2', 'brrep'].map((u) => h.as(u)));
+  admin = await h.as('admin');
+  mgr = await h.as('mgr');
+  rep1 = await h.as('rep1');
+  rep2 = await h.as('rep2');
+  brrep = await h.as('brrep');
 });
 
 afterAll(() => h.close());
@@ -424,5 +427,16 @@ describe('lead conversion', () => {
     expect((await (await h.as('cashier')).post(`/crm/leads/${lead.id}/convert`, { version: 1 })).status).toBe(403);
     expect((await rep2.post(`/crm/leads/${lead.id}/convert`, { version: 1 })).status).toBe(404);
     expect((await rep1.post(`/crm/leads/${lead.id}/convert`, { version: 9 })).body.error.code).toBe('VERSION_MISMATCH');
+  });
+});
+
+describe('audit and events', () => {
+  it('keeps the tamper-evident audit chain valid and records lead activity', async () => {
+    const v = await h.app.get(AuditService).verifyChain(h.A);
+    expect(v.ok).toBe(true);
+    expect(v.checked).toBeGreaterThan(50);
+    const actions = (await owner.auditLog.findMany({ where: { companyId: h.A, module: 'crm' }, select: { action: true } })).map((l) => l.action);
+    expect(actions).toEqual(expect.arrayContaining(['create_lead', 'update_lead', 'set_lead_status', 'convert_lead', 'create_customer', 'create_pipeline', 'rescore_leads', 'create_scoring_rule']));
+    expect(await owner.outboxEvent.count({ where: { companyId: h.A, type: 'lead.converted' } })).toBeGreaterThanOrEqual(3);
   });
 });

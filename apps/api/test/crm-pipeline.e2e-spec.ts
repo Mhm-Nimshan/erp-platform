@@ -31,7 +31,7 @@ const mkLead = async (who: Client = rep1, over: Record<string, unknown> = {}) =>
   expect(r.status).toBe(201);
   return r.body.data as { id: string; version: number; leadNo: string };
 };
-const mkOpp = async (who: Client, customerId: string, over: Record<string, unknown> = {}) => {
+const mkOpp = async (who: Client, customerId: string | undefined, over: Record<string, unknown> = {}) => {
   const r = await who.post('/crm/opportunities', { name: `Deal ${uniq()}`, customerId, value: '100000.00', ...over });
   expect(r.status).toBe(201);
   return r.body.data as { id: string; version: number; stage: { id: string }; probability: string };
@@ -47,7 +47,10 @@ beforeAll(async () => {
   await h.mkUser('emp', 'Employee');
   await h.mkUser('outsider', 'Company Admin', { company: h.B });
   await h.boot();
-  [admin, mgr, rep1, rep2] = await Promise.all(['admin', 'mgr', 'rep1', 'rep2'].map((u) => h.as(u)));
+  admin = await h.as('admin');
+  mgr = await h.as('mgr');
+  rep1 = await h.as('rep1');
+  rep2 = await h.as('rep2');
   const p = await admin.post('/crm/pipelines', { name: 'Sales', stages: [{ name: 'Qualify', probability: 10 }, { name: 'Proposal', probability: 40 }, { name: 'Negotiate', probability: 75 }] });
   expect(p.status).toBe(201);
   ids.pipe = p.body.data.id;
@@ -416,5 +419,15 @@ describe('activities and tasks', () => {
     expect(tkTl.map((e) => e.title)).toEqual(expect.arrayContaining(['Ticket note', 'Ticket created']));
     const oppTl = (await rep1.get(`/crm/timeline?entityType=opportunity&entityId=${conv.opportunityId}`)).body.data as { title: string }[];
     expect(oppTl.map((e) => e.title)).toContain('Opportunity created');
+  });
+});
+
+describe('audit', () => {
+  it('keeps the tamper-evident audit chain valid after all pipeline and activity changes', async () => {
+    const v = await h.app.get(AuditService).verifyChain(h.A);
+    expect(v.ok).toBe(true);
+    expect(v.checked).toBeGreaterThan(50);
+    const actions = (await owner.auditLog.findMany({ where: { companyId: h.A, module: 'crm' }, select: { action: true } })).map((l) => l.action);
+    expect(actions).toEqual(expect.arrayContaining(['create_opportunity', 'move_stage', 'won_opportunity', 'lost_opportunity', 'create_activity', 'complete_task']));
   });
 });
