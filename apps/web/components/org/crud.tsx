@@ -40,7 +40,7 @@ export interface CrudConfig<T extends { id: string; version: number; isActive: b
   description: string;
   path: string;
   queryKey: string;
-  schema: ZodType<Record<string, string>>;
+  schema: ZodType<Record<string, string>, Record<string, string>>;
   fields: (ctx: { editing: T | null }) => FieldDef[];
   defaults: (row: T | null) => Record<string, string>;
   /** Body for create (no version) or update (version added by the caller). */
@@ -53,21 +53,12 @@ function CrudDialog<T extends { id: string; version: number; isActive: boolean }
   const qc = useQueryClient();
   const toast = useToast();
   const [error, setError] = React.useState<string | null>(null);
-  const [isActive, setIsActive] = React.useState(true);
-  const configRef = React.useRef(config);
-  configRef.current = config;
+  const [isActive, setIsActive] = React.useState(row?.isActive ?? true);
   const fields = config.fields({ editing: row });
-  const { register, control, handleSubmit, reset, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<FieldValues>({
+  const { register, control, handleSubmit, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<FieldValues>({
     resolver: zodResolver(config.schema) as Resolver<FieldValues>,
     defaultValues: config.defaults(row),
   });
-  React.useEffect(() => {
-    if (open) {
-      reset(configRef.current.defaults(row));
-      setIsActive(row?.isActive ?? true);
-      setError(null);
-    }
-  }, [open, row, reset]);
 
   const submit = handleSubmit(async (values) => {
     setError(null);

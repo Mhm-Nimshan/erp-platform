@@ -38,18 +38,11 @@ function TypeDialog({ row, open, onOpenChange }: { row: LeaveType | null; open: 
   const qc = useQueryClient();
   const toast = useToast();
   const [error, setError] = React.useState<string | null>(null);
-  const [active, setActive] = React.useState(true);
-  const { register, handleSubmit, reset, setError: setField, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: blank() });
+  const [active, setActive] = React.useState(row?.isActive ?? true);
+  const { register, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: blank(row) });
   function blank(r?: LeaveType | null): Values {
     return { code: r?.code ?? '', name: r?.name ?? '', isPaid: r?.isPaid ?? true, annualDays: r ? formatDecimal(r.annualDays) : '0', accrualMethod: r?.accrualMethod ?? 'upfront', carryForwardMax: r ? formatDecimal(r.carryForwardMax) : '0', allowHalfDay: r?.allowHalfDay ?? true, maxConsecutiveDays: r?.maxConsecutiveDays ? String(r.maxConsecutiveDays) : '', requiresApproval: r?.requiresApproval ?? true };
   }
-  React.useEffect(() => {
-    if (open) {
-      reset(blank(row));
-      setActive(row?.isActive ?? true);
-      setError(null);
-    }
-  }, [open, row, reset]);
 
   const submit = handleSubmit(async (v) => {
     setError(null);

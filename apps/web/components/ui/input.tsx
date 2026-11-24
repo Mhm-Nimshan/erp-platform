@@ -25,6 +25,5 @@ export const Checkbox = React.forwardRef<HTMLInputElement, Omit<React.InputHTMLA
 });
 
 export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
-  // eslint-disable-next-line jsx-a11y/label-has-associated-control
   return <label className={cn('text-sm font-medium', className)} {...props} />;
 }

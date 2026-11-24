@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { EmployeePicker } from '@/components/data/pickers';
 import { Button } from '@/components/ui/button';
@@ -39,17 +39,19 @@ export function ApplyForm({ onApplied }: { onApplied?: () => void }) {
   const { can } = useSession();
   const [formError, setFormError] = React.useState<string | null>(null);
   const types = useLeaveTypes();
-  const { register, handleSubmit, watch, control, reset, setError, formState: { errors, isSubmitting } } = useForm<ApplyValues>({
+  const { register, handleSubmit, control, reset, setError, formState: { errors, isSubmitting } } = useForm<ApplyValues>({
     resolver: zodResolver(applySchema),
     defaultValues: { leaveTypeId: '', startDate: todayIso(), endDate: todayIso(), halfDay: '', reason: '', employeeId: '' },
   });
-  const v = watch();
+  const v = useWatch({ control });
   const year = v.startDate ? Number(v.startDate.slice(0, 4)) : new Date().getFullYear();
+  const startDate = v.startDate ?? '';
+  const endDate = v.endDate ?? '';
   const holidays = useQuery({ queryKey: ['holidays', year], enabled: year >= 2000, queryFn: async () => (await api.get<Holiday[]>('/holidays', { year })).data });
   const settings = useQuery({ queryKey: ['settings'], queryFn: async () => (await api.get<Setting[]>('/settings')).data });
   const weekend = (settings.data?.find((s) => s.key === 'leave.weekendDays')?.value as string[] | undefined) ?? ['saturday', 'sunday'];
   const type = types.data?.find((t) => t.id === v.leaveTypeId);
-  const preview = previewWorkingDays(v.startDate, v.endDate, weekend, (holidays.data ?? []).map((h) => h.date), v.halfDay || null);
+  const preview = previewWorkingDays(startDate, endDate, weekend, (holidays.data ?? []).map((h) => h.date), v.halfDay || null);
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);

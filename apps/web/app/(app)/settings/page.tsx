@@ -28,7 +28,6 @@ function SettingRow({ s }: { s: Setting }) {
   const toast = useToast();
   const [value, setValue] = React.useState<unknown>(s.value);
   const [error, setError] = React.useState<string | null>(null);
-  React.useEffect(() => setValue(s.value), [s.value]);
   const save = useMutation({
     mutationFn: () => api.put(`/settings/${s.key}`, { value }),
     onSuccess: async () => { setError(null); toast.success('Setting saved'); await qc.invalidateQueries({ queryKey: ['settings'] }); },
@@ -75,7 +74,7 @@ function SettingsPanel() {
   if (q.isPending) return <PageSkeleton />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   return (
-    <Card><CardContent><ul className="divide-y divide-border">{q.data.map((s) => <SettingRow key={s.key} s={s} />)}</ul></CardContent></Card>
+    <Card><CardContent><ul className="divide-y divide-border">{q.data.map((s) => <SettingRow key={`${s.key}:${JSON.stringify(s.value)}`} s={s} />)}</ul></CardContent></Card>
   );
 }
 

@@ -7,7 +7,12 @@ import { Input } from '@/components/ui/input';
 /** Search input that reports the value after a short pause, so the URL and API are not hit on every key. */
 export function SearchBox({ value, onChange, placeholder = 'Search', label = 'Search', delay = 350 }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; delay?: number }) {
   const [text, setText] = React.useState(value);
-  React.useEffect(() => setText(value), [value]);
+  const [seen, setSeen] = React.useState(value);
+  if (value !== seen) {
+    // The URL changed from outside (back button, reset): adopt it.
+    setSeen(value);
+    setText(value);
+  }
   React.useEffect(() => {
     if (text === value) return;
     const t = setTimeout(() => onChange(text), delay);

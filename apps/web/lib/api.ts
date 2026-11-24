@@ -83,6 +83,8 @@ let unauthorizedHandler: () => void = () => {
   if (typeof window === 'undefined') return;
   if (window.location.pathname.startsWith('/login')) return;
   const next = encodeURIComponent(window.location.pathname + window.location.search);
+  // Hard redirect: this runs outside React (the session provider installs a router based handler).
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(`/login?next=${next}`);
 };
 
@@ -143,25 +145,21 @@ async function parseError(res: Response): Promise<ApiError> {
 
 let refreshing: Promise<boolean> | null = null;
 
-/** One refresh at a time; concurrent 401s share the outcome. */
+async function doRefresh(): Promise<boolean> {
+  try {
+    const csrf = readCsrfToken();
+    const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** One refresh at a time; concurrent 401s share the outcome, and the next 401 starts a fresh refresh. */
 function refreshSession(): Promise<boolean> {
-  refreshing ??= (async () => {
-    try {
-      const csrf = readCsrfToken();
-      const res = await fetch(`${BASE}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: csrf ? { 'X-CSRF-Token': csrf } : {},
-      });
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      setTimeout(() => {
-        refreshing = null;
-      }, 0);
-    }
-  })();
+  refreshing ??= doRefresh().finally(() => {
+    refreshing = null;
+  });
   return refreshing;
 }
 

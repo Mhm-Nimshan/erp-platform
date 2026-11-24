@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import * as React from 'react';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { PageHeader, RequirePermission } from '@/components/layout/page';
 import { Button } from '@/components/ui/button';
@@ -48,17 +48,22 @@ function UserSelect({ id, value, onChange, invalid }: { id: string; value: strin
 }
 
 function DefinitionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  return open ? <DefinitionDialogBody onOpenChange={onOpenChange} /> : null;
+}
+
+function DefinitionDialogBody({ onOpenChange }: { onOpenChange: (o: boolean) => void }) {
+  const open = true;
   const qc = useQueryClient();
   const toast = useToast();
   const { can } = useSession();
   const roles = useQuery({ queryKey: ['roles', 'all'], enabled: can('roles.view') && open, queryFn: async () => (await listOf<Role>('/roles', { pageSize: 100 })).items });
   const [error, setError] = React.useState<string | null>(null);
-  const { register, control, handleSubmit, watch, setValue, reset, setError: setField, formState: { errors, isSubmitting } } = useForm<Values>({
+  const { register, control, handleSubmit, setValue, setError: setField, formState: { errors, isSubmitting } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { entityType: 'leave_request', name: '', steps: [emptyStep] },
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'steps' });
-  React.useEffect(() => { if (open) { reset({ entityType: 'leave_request', name: '', steps: [emptyStep] }); setError(null); } }, [open, reset]);
+  const watched = useWatch({ control, name: 'steps' });
 
   const submit = handleSubmit(async (v) => {
     setError(null);
@@ -89,7 +94,7 @@ function DefinitionDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           </div>
           <div className="space-y-3">
             {fields.map((f, i) => {
-              const type = watch(`steps.${i}.approverType`);
+              const type = watched?.[i]?.approverType;
               const se = errors.steps?.[i];
               return (
                 <fieldset key={f.id} className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
@@ -100,14 +105,14 @@ function DefinitionDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                       <option value="manager">Line manager of the employee</option><option value="user">A specific user</option><option value="role">Anyone with a role</option>
                     </Select>
                   </Field>
-                  {type === 'user' ? <Field label="User" htmlFor={`wf-s${i}-approver`} error={se?.approverId} required className="sm:col-span-2"><UserSelect id={`wf-s${i}-approver`} value={watch(`steps.${i}.approverId`)} onChange={(v) => setValue(`steps.${i}.approverId`, v, { shouldValidate: true })} invalid={!!se?.approverId} /></Field> : null}
+                  {type === 'user' ? <Field label="User" htmlFor={`wf-s${i}-approver`} error={se?.approverId} required className="sm:col-span-2"><UserSelect id={`wf-s${i}-approver`} value={watched?.[i]?.approverId ?? ''} onChange={(v) => setValue(`steps.${i}.approverId`, v, { shouldValidate: true })} invalid={!!se?.approverId} /></Field> : null}
                   {type === 'role' ? (
                     <Field label="Role" htmlFor={`wf-s${i}-approver`} error={se?.approverId} required className="sm:col-span-2">
-                      {can('roles.view') ? <Select id={`wf-s${i}-approver`} value={watch(`steps.${i}.approverId`)} onChange={(e) => setValue(`steps.${i}.approverId`, e.target.value, { shouldValidate: true })}><option value="">Select a role</option>{roles.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select> : <Input id={`wf-s${i}-approver`} placeholder="Role id (UUID)" {...register(`steps.${i}.approverId`)} />}
+                      {can('roles.view') ? <Select id={`wf-s${i}-approver`} value={watched?.[i]?.approverId ?? ''} onChange={(e) => setValue(`steps.${i}.approverId`, e.target.value, { shouldValidate: true })}><option value="">Select a role</option>{roles.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select> : <Input id={`wf-s${i}-approver`} placeholder="Role id (UUID)" {...register(`steps.${i}.approverId`)} />}
                     </Field>
                   ) : null}
                   <Field label="Escalate after (hours)" htmlFor={`wf-s${i}-sla`} error={se?.slaHours} hint="Optional."><Input inputMode="numeric" {...fieldAria(`wf-s${i}-sla`, se?.slaHours)} {...register(`steps.${i}.slaHours`)} /></Field>
-                  <Field label="Escalate to" htmlFor={`wf-s${i}-esc`} error={se?.escalateToUserId}><UserSelect id={`wf-s${i}-esc`} value={watch(`steps.${i}.escalateToUserId`)} onChange={(v) => setValue(`steps.${i}.escalateToUserId`, v, { shouldValidate: true })} invalid={!!se?.escalateToUserId} /></Field>
+                  <Field label="Escalate to" htmlFor={`wf-s${i}-esc`} error={se?.escalateToUserId}><UserSelect id={`wf-s${i}-esc`} value={watched?.[i]?.escalateToUserId ?? ''} onChange={(v) => setValue(`steps.${i}.escalateToUserId`, v, { shouldValidate: true })} invalid={!!se?.escalateToUserId} /></Field>
                   <label className="flex items-center gap-2 text-sm sm:col-span-2"><Checkbox {...register(`steps.${i}.allowSelfApproval`)} /> The requester may approve their own request at this step</label>
                   {fields.length > 1 ? <div className="sm:col-span-2"><Button variant="ghost" size="sm" onClick={() => remove(i)}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Remove step {i + 1}</Button></div> : null}
                 </fieldset>

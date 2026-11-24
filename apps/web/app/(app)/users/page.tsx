@@ -37,14 +37,18 @@ function useRoles() {
 }
 
 function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  return open ? <CreateUserDialogBody onOpenChange={onOpenChange} /> : null;
+}
+
+function CreateUserDialogBody({ onOpenChange }: { onOpenChange: (o: boolean) => void }) {
+  const open = true;
   const qc = useQueryClient();
   const toast = useToast();
   const { can } = useSession();
   const roles = useRoles();
   const branches = useBranches(can('branches.manage') && open);
   const [error, setError] = React.useState<string | null>(null);
-  const { register, handleSubmit, reset, setError: setField, formState: { errors, isSubmitting } } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: { email: '', fullName: '', password: '', roleId: '', branchId: '' } });
-  React.useEffect(() => { if (open) { reset(); setError(null); } }, [open, reset]);
+  const { register, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: { email: '', fullName: '', password: '', roleId: '', branchId: '' } });
   const submit = handleSubmit(async (v) => {
     setError(null);
     try {

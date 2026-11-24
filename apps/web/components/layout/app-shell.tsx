@@ -55,7 +55,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60">Coming later</p>
         <ul className="flex flex-col gap-0.5">
           {UNAVAILABLE.map((i) => (
-            <li key={i.label} className="flex items-center gap-2.5 px-2 py-1.5 text-sm text-sidebar-foreground/45" aria-disabled="true">
+            <li key={i.label} className="flex items-center gap-2.5 px-2 py-1.5 text-sm text-sidebar-foreground/45">
               <i.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="flex-1">{i.label}</span>
               <span className="rounded bg-sidebar-active px-1.5 text-[10px] uppercase">Unavailable</span>
@@ -218,8 +218,6 @@ function UserMenu() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [drawer, setDrawer] = React.useState(false);
-  const pathname = usePathname();
-  React.useEffect(() => setDrawer(false), [pathname]);
 
   return (
     <div className="min-h-screen lg:pl-64">

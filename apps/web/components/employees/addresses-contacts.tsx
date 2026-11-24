@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog, Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError, applyServerErrors, fieldAria } from '@/components/ui/form';
-import { Input, Select } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import type { Address, EmergencyContact } from '@/lib/types';
@@ -36,19 +36,21 @@ type ContactValues = z.infer<typeof contactSchema>;
 
 const compact = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ''));
 
-export function AddressDialog({ open, onOpenChange, type, current, endpoint, onSaved }: {
+interface AddressDialogProps {
   open: boolean; onOpenChange: (o: boolean) => void; type: 'permanent' | 'current'; current?: Address; endpoint: string; onSaved: () => void;
-}) {
+}
+
+export function AddressDialog(props: AddressDialogProps) {
+  return props.open ? <AddressDialogBody {...props} /> : null;
+}
+
+function AddressDialogBody({ open, onOpenChange, type, current, endpoint, onSaved }: AddressDialogProps) {
   const toast = useToast();
   const [error, setError] = React.useState<string | null>(null);
-  const { register, handleSubmit, reset, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<AddressValues>({
+  const { register, handleSubmit, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<AddressValues>({
     resolver: zodResolver(addressSchema),
-    defaultValues: { type, line1: '', line2: '', city: '', district: '', postalCode: '', country: 'LK' },
+    defaultValues: { type, line1: current?.line1 ?? '', line2: current?.line2 ?? '', city: current?.city ?? '', district: current?.district ?? '', postalCode: current?.postalCode ?? '', country: current?.country ?? 'LK' },
   });
-  React.useEffect(() => {
-    if (open) reset({ type, line1: current?.line1 ?? '', line2: current?.line2 ?? '', city: current?.city ?? '', district: current?.district ?? '', postalCode: current?.postalCode ?? '', country: current?.country ?? 'LK' });
-    setError(null);
-  }, [open, type, current, reset]);
   const submit = handleSubmit(async (v) => {
     setError(null);
     try {
@@ -83,17 +85,19 @@ export function AddressDialog({ open, onOpenChange, type, current, endpoint, onS
   );
 }
 
-export function ContactDialog({ open, onOpenChange, endpoint, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; endpoint: string; onSaved: () => void }) {
+interface ContactDialogProps { open: boolean; onOpenChange: (o: boolean) => void; endpoint: string; onSaved: () => void }
+
+export function ContactDialog(props: ContactDialogProps) {
+  return props.open ? <ContactDialogBody {...props} /> : null;
+}
+
+function ContactDialogBody({ open, onOpenChange, endpoint, onSaved }: ContactDialogProps) {
   const toast = useToast();
   const [error, setError] = React.useState<string | null>(null);
-  const { register, handleSubmit, reset, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<ContactValues>({
+  const { register, handleSubmit, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
     defaultValues: { name: '', relationship: '', phone: '', email: '' },
   });
-  React.useEffect(() => {
-    if (open) reset({ name: '', relationship: '', phone: '', email: '' });
-    setError(null);
-  }, [open, reset]);
   const submit = handleSubmit(async (v) => {
     setError(null);
     try {

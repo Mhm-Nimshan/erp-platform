@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { EmployeePicker } from '@/components/data/pickers';
 import { Button } from '@/components/ui/button';
@@ -103,12 +103,12 @@ export function EmployeeForm({ employee, onSaved }: { employee?: EmployeeDetail;
   const initial = React.useMemo(() => toDefaults(employee), [employee]);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [stale, setStale] = React.useState(false);
-  const { register, handleSubmit, control, watch, setError, reset, setValue, formState: { errors, isSubmitting } } = useForm<EmployeeValues>({
+  const { register, handleSubmit, control, setError, reset, setValue, formState: { errors, isSubmitting } } = useForm<EmployeeValues>({
     resolver: zodResolver(employeeSchema),
     defaultValues: initial,
   });
 
-  const departmentId = watch('departmentId');
+  const departmentId = useWatch({ control, name: 'departmentId' });
   const departments = useDepartments();
   const designations = useDesignations();
   const branches = useBranches(can('branches.manage'));
