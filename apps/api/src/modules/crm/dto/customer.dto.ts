@@ -1,7 +1,9 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import { DECIMAL_MONEY, PHONE_RE } from '../crm.shared';
+
+const bool = ({ value }: { value: unknown }) => (value === 'true' ? true : value === 'false' ? false : value);
 
 export const CUSTOMER_TYPES = ['individual', 'business'] as const;
 export const CUSTOMER_STATUSES = ['active', 'inactive', 'blocked', 'archived'] as const;
@@ -89,5 +91,5 @@ export class ListCustomersDto extends PageQueryDto {
   @IsOptional() @IsUUID() ownerId?: string;
   @IsOptional() @IsUUID() branchId?: string;
   /** Archived customers are hidden unless asked for (status=archived or includeArchived=true). */
-  @IsOptional() @Type(() => Boolean) @IsBoolean() includeArchived?: boolean;
+  @IsOptional() @Transform(bool) @IsBoolean() includeArchived?: boolean;
 }

@@ -1,5 +1,7 @@
 import { Prisma } from '../../generated/prisma/client';
 
+type DecimalInput = string | number | Prisma.Decimal;
+
 /** Pure CRM rules (no database), unit tested in crm.logic.spec.ts. */
 
 export const SCORING_FIELDS = ['source', 'industry', 'jobTitle', 'companyName', 'email', 'phone', 'city', 'country', 'estimatedValue', 'status'] as const;
@@ -107,10 +109,10 @@ export function slaDueAt(createdAt: Date, hours: Record<Priority, number>, prior
 // -------------------------------------------------------------------- forecast
 
 /** value x probability% as an exact decimal (probability is a percentage 0..100). */
-export const weighted = (value: Prisma.Decimal.Value, probabilityPercent: Prisma.Decimal.Value): Prisma.Decimal =>
+export const weighted = (value: DecimalInput, probabilityPercent: DecimalInput): Prisma.Decimal =>
   new Prisma.Decimal(value).mul(new Prisma.Decimal(probabilityPercent)).div(100);
 
-export const money = (d: Prisma.Decimal.Value): string => new Prisma.Decimal(d).toFixed(2);
+export const money = (d: DecimalInput): string => new Prisma.Decimal(d).toFixed(2);
 export const dec = (v: string | number): Prisma.Decimal => new Prisma.Decimal(v);
 
 /** Strict YYYY-MM-DD parse that rejects impossible dates such as 2026-02-30. */

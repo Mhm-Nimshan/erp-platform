@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength,
   ValidateNested,
@@ -8,6 +8,8 @@ import { SCORING_FIELDS, SCORING_OPERATORS } from '../crm.logic';
 
 const CODE = /^[A-Za-z0-9_-]{1,30}$/;
 const CODE_MSG = 'code must be 1-30 letters, digits, "_" or "-"';
+
+const bool = ({ value }: { value: unknown }) => (value === 'true' ? true : value === 'false' ? false : value);
 
 export class CreateCodeNameDto {
   @Matches(CODE, { message: CODE_MSG }) code!: string;
@@ -75,5 +77,5 @@ export class ReorderStagesDto {
 }
 
 export class ListConfigDto extends PageQueryDto {
-  @IsOptional() @Type(() => Boolean) @IsBoolean() includeInactive?: boolean;
+  @IsOptional() @Transform(bool) @IsBoolean() includeInactive?: boolean;
 }
