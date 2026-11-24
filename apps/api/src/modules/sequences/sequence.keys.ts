@@ -28,6 +28,8 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   journal: { prefix: 'JV-', padding: 5, resetPeriod: 'yearly', description: 'Journal entry' },
   pos_receipt: { prefix: 'R-', padding: 6, resetPeriod: 'yearly', description: 'POS receipt' },
   project: { prefix: 'PRJ-', padding: 4, resetPeriod: 'never', description: 'Project' },
+  // --- attendance ---
+  attendance_correction: { prefix: 'ATC-', padding: 5, resetPeriod: 'never', description: 'Attendance correction' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

@@ -23,6 +23,11 @@ export const DEFAULT_TEMPLATES: Record<string, TemplateDef> = {
     title: 'Escalated approval: {{entityLabel}}',
     body: '{{entityLabel}} (requested by {{requesterName}}) has waited too long at step "{{stepName}}" and was escalated to you.',
   },
+  // --- attendance ---
+  'attendance.correction_decided': {
+    title: 'Attendance correction {{outcome}}: {{date}}',
+    body: 'Your attendance correction {{correctionNo}} for {{date}} was {{outcome}}.',
+  },
   'workflow.delegated': {
     title: 'Approval delegated to you: {{entityLabel}}',
     body: '{{actorName}} delegated the approval of {{entityLabel}} to you (step: {{stepName}}).',

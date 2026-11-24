@@ -26,6 +26,9 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
   'finance.fiscalYearStartMonth': { schema: z.number().int().min(1).max(12), default: 1, description: 'Month the financial year starts (1-12)' },
   'inventory.allowNegativeStock': { schema: z.boolean(), default: false, description: 'Allow stock to go below zero' },
   'pos.maxCashierDiscountPercent': { schema: z.number().min(0).max(100), default: 10, description: 'Largest discount a cashier may give without override permission (%)' },
+  // --- attendance ---
+  'attendance.correctionWindowDays': { schema: z.number().int().min(1).max(366), default: 31, description: 'How many days back an attendance correction may be requested' },
+  'attendance.clockSkewMinutes': { schema: z.number().int().min(0).max(60), default: 5, description: 'Minutes a punch timestamp may lie in the future (device clock drift)' },
   'security.mfaRequired': { schema: z.boolean(), default: false, description: 'Require multi-factor authentication for all users' },
 };
 

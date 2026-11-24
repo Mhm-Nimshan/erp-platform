@@ -38,6 +38,12 @@ model Company {
   holidays              Holiday[]
   leaveRequests         LeaveRequest[]
   leaveLedger           LeaveLedger[]
+  // --- attendance ---
+  shifts                Shift[]
+  shiftAssignments      ShiftAssignment[]
+  attendancePunches     AttendancePunch[]
+  attendanceRecords     AttendanceRecord[]
+  attendanceCorrections AttendanceCorrection[]
 
   @@map("companies")
 }
@@ -614,6 +620,12 @@ model Employee {
   leaveRequests     LeaveRequest[]
   leaveLedger       LeaveLedger[]
 
+  // --- attendance ---
+  shiftAssignments ShiftAssignment[]
+  attPunches       AttendancePunch[]
+  attRecords       AttendanceRecord[]
+  attCorrections   AttendanceCorrection[]
+
   @@unique([companyId, employeeNo])
   @@unique([companyId, nationalIdHash])
   @@unique([companyId, workEmail])
@@ -771,4 +783,134 @@ model LeaveLedger {
 
   @@index([employeeId, leaveTypeId, year])
   @@map("leave_ledger")
+}
+
+// ============================================================ attendance ============================================================
+
+/// A working pattern. Times are wall-clock "HH:MM" in the company time zone; the shift ends on the same day it starts.
+model Shift {
+  id                   String            @id @default(uuid(7)) @db.Uuid
+  companyId            String            @map("company_id") @db.Uuid
+  name                 String
+  startTime            String            @map("start_time") // HH:MM
+  endTime              String            @map("end_time") // HH:MM, later than startTime
+  breakMinutes         Int               @default(0) @map("break_minutes")
+  lateGraceMinutes     Int               @default(0) @map("late_grace_minutes")
+  earlyGraceMinutes    Int               @default(0) @map("early_grace_minutes")
+  /// Worked minutes after which overtime starts; null = this shift never earns overtime.
+  overtimeAfterMinutes Int?              @map("overtime_after_minutes")
+  /// Overtime shorter than this is ignored.
+  minOvertimeMinutes   Int               @default(0) @map("min_overtime_minutes")
+  /// Worked minutes below this (but above zero) make the day a half day; null = never.
+  halfDayBelowMinutes  Int?              @map("half_day_below_minutes")
+  /// Weekdays worked, 0 = Sunday ... 6 = Saturday.
+  workingDays          Int[]             @map("working_days")
+  isActive             Boolean           @default(true) @map("is_active")
+  version              Int               @default(1)
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  company              Company           @relation(fields: [companyId], references: [id])
+  assignments          ShiftAssignment[]
+
+  @@unique([companyId, name])
+  @@map("shifts")
+}
+
+/// Which shift an employee works from when to when. The database refuses overlapping periods for one employee.
+model ShiftAssignment {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  employeeId String    @map("employee_id") @db.Uuid
+  shiftId    String    @map("shift_id") @db.Uuid
+  validFrom  DateTime  @map("valid_from") @db.Date
+  validTo    DateTime? @map("valid_to") @db.Date
+  version    Int       @default(1)
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company    Company   @relation(fields: [companyId], references: [id])
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  shift      Shift     @relation(fields: [shiftId], references: [id])
+
+  @@index([employeeId, validFrom])
+  @@index([shiftId])
+  @@map("shift_assignments")
+}
+
+/// Raw clock events. Append-only (trigger + revoked grants in the migration); corrections never edit a punch.
+model AttendancePunch {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  punchedAt  DateTime @map("punched_at") @db.Timestamptz
+  /// Calendar date of the punch in the company time zone when it was recorded.
+  workDate   DateTime @map("work_date") @db.Date
+  direction  String // in | out
+  source     String // web | manual | biometric
+  /// Device identifier; the empty string when there is none (so the idempotency key stays unique).
+  deviceId   String   @default("") @map("device_id")
+  reason     String?
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  company    Company  @relation(fields: [companyId], references: [id])
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, punchedAt, direction, deviceId])
+  @@index([employeeId, workDate])
+  @@index([companyId, workDate])
+  @@map("attendance_punches")
+}
+
+/// One row per employee per date, derived from punches, the shift, approved corrections and approved leave.
+model AttendanceRecord {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  companyId         String    @map("company_id") @db.Uuid
+  employeeId        String    @map("employee_id") @db.Uuid
+  date              DateTime  @db.Date
+  firstIn           DateTime? @map("first_in") @db.Timestamptz
+  lastOut           DateTime? @map("last_out") @db.Timestamptz
+  workedMinutes     Int       @default(0) @map("worked_minutes")
+  lateMinutes       Int       @default(0) @map("late_minutes")
+  earlyLeaveMinutes Int       @default(0) @map("early_leave_minutes")
+  overtimeMinutes   Int       @default(0) @map("overtime_minutes")
+  status            String // present | absent | late | half_day | on_leave | holiday | weekend
+  source            String // punches | correction | leave | system
+  shiftId           String?   @map("shift_id") @db.Uuid
+  /// Set while approved leave covers this day (plain id: the leave module owns that table).
+  leaveRequestId    String?   @map("leave_request_id") @db.Uuid
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company           Company   @relation(fields: [companyId], references: [id])
+  employee          Employee  @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, date])
+  @@index([companyId, date])
+  @@index([leaveRequestId])
+  @@map("attendance_records")
+}
+
+/// A request to fix one day. On approval (workflow engine) the day is recomputed; the original punches stay.
+model AttendanceCorrection {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  correctionNo       String    @map("correction_no")
+  employeeId         String    @map("employee_id") @db.Uuid
+  date               DateTime  @db.Date
+  proposedIn         DateTime? @map("proposed_in") @db.Timestamptz
+  proposedOut        DateTime? @map("proposed_out") @db.Timestamptz
+  reason             String
+  status             String    @default("pending") // pending | approved | rejected | cancelled
+  workflowInstanceId String?   @map("workflow_instance_id") @db.Uuid
+  decidedAt          DateTime? @map("decided_at") @db.Timestamptz
+  version            Int       @default(1)
+  createdBy          String    @map("created_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company   @relation(fields: [companyId], references: [id])
+  employee           Employee  @relation(fields: [employeeId], references: [id])
+
+  @@unique([companyId, correctionNo])
+  @@index([employeeId, date])
+  @@map("attendance_corrections")
 }
