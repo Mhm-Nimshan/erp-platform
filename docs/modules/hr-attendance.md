@@ -1,0 +1,80 @@
+# Module: HR - Attendance
+
+Status: **implemented and tested** (`apps/api/src/modules/attendance`; tests `test/attendance.e2e-spec.ts` and `attendance.calc.spec.ts`).
+Not yet built: a scheduled job that calls the exposed detection methods, payroll consumption of `AttendanceService.monthlySummary`, device-gateway authentication for biometric hardware (an HR user token is used today), UI.
+
+## Purpose
+Shifts and shift assignments, raw clock events (web check-in/out, HR manual entry, biometric import), one computed attendance record per employee per day, corrections approved through the workflow engine, missing-attendance detection, daily and monthly summaries, and a CSV export. Built on the employees, leave, workflow, outbox and settings modules.
+
+## Permissions
+| Permission | Allows |
+|---|---|
+| `ess.access` | Check in / check out for yourself, see your own day, request a correction for your own day, see your own records, punches, corrections and monthly summary |
+| `attendance.view` | See everyone's punches, records, corrections, shifts, assignments, daily and monthly summaries, missing attendance (within branch scope) |
+| `attendance.manage` | Manage shifts and assignments, enter punches manually (reason mandatory), import biometric punches, recompute, mark absences, file corrections for others (also beyond the correction window) |
+| `attendance.approve` | Together with `attendance.view`, lets you see all corrections. Approving itself is done by the workflow engine's assigned approver (`/workflows/inbox`), who needs no attendance permission |
+| `reports.export` | CSV export (also needs `attendance.view`) |
+No new permissions, roles or templates were needed: the keys already existed and `HR Manager` / `HR Officer` / `Employee` already carry the right ones.
+
+## Model
+- `shifts`: wall-clock `start_time`/`end_time` (`HH:MM`, same day), `break_minutes`, `late_grace_minutes`, `early_grace_minutes`, `overtime_after_minutes` (null = never earns overtime), `min_overtime_minutes`, `half_day_below_minutes` (null = never a half day), `working_days` (0 = Sunday .. 6). Every rule is data. No pay rule or statutory multiplier lives here (payroll owns those).
+- `shift_assignments`: employee, shift, `valid_from`, optional `valid_to` (open end = until further notice). A PostgreSQL exclusion constraint (`shift_assignments_no_overlap`, `btree_gist`) refuses overlapping periods per employee, so races cannot create them.
+- `attendance_punches`: **append-only** raw events (trigger on UPDATE, grants revoked for the application role). Direction `in|out`, source `web|manual|biometric`, device id (empty string when none), `work_date` (the day in the company time zone), mandatory reason for manual punches (CHECK). Unique on employee + instant + direction + device, which makes imports idempotent.
+- `attendance_records`: one per employee per date (unique): first-in, last-out, worked / late / early-leave / overtime minutes, status `present|absent|late|half_day|on_leave|holiday|weekend`, source `punches|correction|leave|system`, the shift used, the covering leave request (`leave_request_id`, `leave_half_day`), `version`. Derived data: it can always be rebuilt from punches + approved corrections + leave markers.
+- `attendance_corrections`: `ATC-00001` numbers, date, proposed in and/or out, reason, status `pending|approved|rejected|cancelled`, workflow instance. One pending correction per employee and day (partial unique index).
+
+## Business rules
+- **Time zone**: all date logic (which day a punch belongs to, shift start/end, "today", the correction window) uses the company's time zone (`companies.timezone`, IANA name, daylight saving aware). Timestamps in the API are ISO 8601 **with an explicit offset** (`2026-03-02T08:30:00+05:30` or `Z`); anything ambiguous is a 400. Instants are truncated to whole seconds.
+- **Daily computation** (`attendance.calc.ts`, pure and unit tested): worked time = sum of closed in/out sessions; a day with a single session loses the shift's break, a day with several sessions is taken to contain the real breaks in its gaps; an open (never closed) session counts for nothing yet. Late = minutes after shift start, but only once the grace is exceeded (then counted from the start); early leave likewise against shift end. Overtime = worked minutes beyond the shift's threshold, ignored below the minimum block; on a rest day or holiday all worked time counts as overtime if the person's shift has an overtime rule. Status: `half_day` when worked is positive and below the shift's half-day limit, else `late` when late, else `present`. No activity: approved leave -> `on_leave`; else holiday / weekend / absent by the calendar. Without a shift the company weekend (`leave.weekendDays`) decides the calendar and nothing is late, early or overtime.
+- **Calendar**: holidays and the company weekend come from the leave module (`LeaveConfigService.holidaySet`, setting `leave.weekendDays`). A shift's `working_days` overrides the company weekend for the people on it; a holiday beats everything.
+- **Self check-in/out** (`POST /attendance/check-in`, `/check-out`): the server clock is the timestamp. Rejected: double check-in (`ALREADY_CHECKED_IN`), check-out without an open check-in (`NOT_CHECKED_IN`), anything out of order. Several sessions in a day are fine. The employee row is locked, so simultaneous taps are processed one after another (exactly one wins). Employees who left, or days outside the employment period, are refused.
+- **Manual entry** (`POST /attendance/punches/manual`): reason mandatory (API and database CHECK), no future time (tolerance: setting `attendance.clockSkewMinutes`, default 5), the same sequence rules, audited with the reason. It may be back-dated into a gap of the day (e.g. the missing check-out).
+- **Biometric import** (`POST /attendance/import`, `attendance.manage`): up to 1000 punches per call; every row is judged on its own with `created`, `duplicate` or `rejected` plus a machine `code` and a `reason` (`UNKNOWN_EMPLOYEE` for unknown numbers and numbers outside your company or branch scope, `FUTURE_TIMESTAMP`, `INVALID_TIMESTAMP`, `INVALID_DIRECTION`, `BEFORE_HIRE`, `AFTER_TERMINATION`, `EMPLOYEE_INACTIVE`). Rows use `INSERT ... ON CONFLICT DO NOTHING` on the unique key, so re-sending a file or sending it twice at once never double-stores a punch. Device data is tolerated (stray outs and repeated ins are ignored when computing), then the affected employee-days are recomputed in the same transaction. One audit row summarises the call. The route accepts a 1 MB body (see "Shared files").
+- **Recompute** (`POST /attendance/recompute`, up to 93 days): rebuilds records from the data. Idempotent: unchanged records are not touched (no version bump). Changing a shift or an assignment does not silently rewrite history; a new or changed *assignment* does refresh the last 93 days automatically because it is retroactive by nature, while a changed *shift definition* applies to days computed from then on (or when recomputed).
+- **Corrections**: an employee requests a correction for a day that has started, within `attendance.correctionWindowDays` (default 31; HR is exempt), proposing a check-in, a check-out or both (each must fall on that day in the company time zone, out after in), with a reason. It is submitted to the workflow engine (`entityType: attendance_correction`, approver type `manager`; an administrator must define the workflow, otherwise `NO_WORKFLOW` and nothing is saved, the number is not consumed). **On approval, inside the approval transaction**, the correction is marked approved, the day is recomputed with the proposal taking precedence over first-in / last-out, an `attendance.corrected` event is published, and the requester is notified. **The original punches are never edited or deleted.** Rejection and cancellation leave attendance untouched. Later recomputes keep honouring the latest approved correction of the day.
+- **Leave integration** (outbox consumers registered in `AttendanceModule.onModuleInit`): `leave.approved` marks the covered *working* days `on_leave` (a half day of leave keeps the punch-based status, or `half_day` if nothing else was recorded; weekends and holidays inside the range are not marked); a day that also has punches keeps its punch-based status and carries the leave marker. `leave.cancelled` removes the marker; a day left with nothing disappears. Both handlers are idempotent.
+- **Missing attendance**: working days (already over, so never today), within the employment period, with no record at all (leave and explicit absences count as accounted for). `GET /attendance/missing` (range up to 62 days) and `POST /attendance/missing/mark-absent`, which records the gaps as explicit `absent` rows (source `system`; idempotent; a later punch or recompute turns them into real data).
+- **Summaries**: `daily-summary` (counts per status for everyone in scope, minute totals) and `monthly-summary` (per employee: working days, attended, present, late, half-day, on-leave, absent, missing, holiday, weekend days, and worked / late / early-leave / overtime minutes). Only finished working days without a record count as `missingDays`.
+- **Visibility**: employees see only their own data; `attendance.view` sees everyone within the user's branch scope; other companies' data is invisible (404, empty lists), also at the database level by row-level security.
+- **CSV export** (`GET /attendance/records/export?from&to[&employeeId]`, up to 93 days and 20,000 rows): times are written in the company time zone as `HH:MM`; cells starting with `= + - @` are neutralised against spreadsheet formula injection; served as a download with `nosniff`; audited.
+
+## Exported API for other modules
+- `AttendanceService.monthlySummary(tx, employeeId, year, month)` - for payroll. Call it inside your own tenant transaction; returns the counts and minute totals above plus `from`/`to`. No pay logic is included.
+- `AttendanceService.detectMissingForCompany(companyId, from, to)`, `markAbsentForCompany(companyId, from, to)` - for a scheduled job (not scheduled yet; **integrator note**: register a nightly job that calls `markAbsentForCompany(companyId, yesterday, yesterday)` per company if explicit absences are wanted; both methods open their own tenant transaction).
+- `AttendanceModule` exports `AttendanceService`; it imports `LeaveModule` (which now exports `LeaveConfigService`).
+
+## Endpoints (`/api/v1/attendance`)
+Self: `POST check-in`, `POST check-out`, `GET me/today`.
+Punches: `POST punches/manual`, `POST import`, `GET punches`.
+Records: `GET records`, `GET records/export`, `GET daily-summary`, `GET monthly-summary`, `GET missing`, `POST missing/mark-absent`, `POST recompute`.
+Shifts: `GET/POST shifts`, `GET/PATCH shifts/:id`; `GET/POST shift-assignments`, `PATCH/DELETE shift-assignments/:id`.
+Corrections: `POST/GET corrections`, `GET corrections/:id`, `POST corrections/:id/cancel`; approval via `GET /workflows/inbox`, `POST /workflows/instances/:id/act`.
+Lists paginate on the server with an allow-list of sort fields (unknown sort = 400).
+
+## Tables
+`shifts`, `shift_assignments`, `attendance_punches`, `attendance_records`, `attendance_corrections` (tenant tables with row-level security; migration `00000000000009_attendance`, which uses the `btree_gist` extension for the exclusion constraint).
+Sequence key `attendance_correction` (`ATC-00001`). Settings `attendance.correctionWindowDays`, `attendance.clockSkewMinutes`. Notification template `attendance.correction_decided`.
+
+## Events (outbox)
+Published: `attendance.corrected` (payload: correction id/number, employee, date, resulting status and minutes). Consumed: `leave.approved` (handler `attendance.leave_approved`), `leave.cancelled` (handler `attendance.leave_cancelled`).
+
+## Error codes
+`ALREADY_CHECKED_IN`, `NOT_CHECKED_IN`, `OUT_OF_ORDER` (409), `DUPLICATE_PUNCH` (409), `FUTURE_TIMESTAMP`, `BEFORE_HIRE`, `AFTER_TERMINATION`, `EMPLOYEE_INACTIVE`, `NO_EMPLOYEE_RECORD` (404), `ASSIGNMENT_OVERLAP` (409), `SHIFT_NOT_FOUND`, `SHIFT_INACTIVE`, `INVALID_RANGE`, `RANGE_TOO_LARGE`, `INVALID_PERIOD`, `TOO_MANY_ROWS`, `CORRECTION_PENDING` (409), `FUTURE_DATE`, `OUTSIDE_WINDOW`, `PROPOSAL_OUTSIDE_DAY`, `INVALID_STATE` (409), `NO_WORKFLOW`, `VERSION_MISMATCH` (409). Import rows additionally use `UNKNOWN_EMPLOYEE`, `INVALID_TIMESTAMP`, `INVALID_DIRECTION`.
+
+## Shared files touched
+`app.module.ts` (module registration), `bootstrap.ts` (a path-scoped 1 MB JSON body limit for `/api/v1/attendance/import`: a 1000-row import is about 100 KB and the global default is 100 KB), `leave.module.ts` (exports `LeaveConfigService`), `schema.prisma` (tail and back-relations), `sequence.keys.ts`, `settings.definitions.ts`, `notifications/templates.ts`.
+
+## Known limits
+- A shift ends on the day it starts: overnight shifts are not supported (a check-out after midnight belongs to the next day and has no open check-in there). Workaround: split the shift or have HR enter the closing punch.
+- No rotating-roster generator, shift swaps, geo-fencing or photo capture; check-in has no IP/device restriction.
+- Biometric devices authenticate as an HR user (session + CSRF). A dedicated device credential / API key is not built; devices cannot yet push without a user login.
+- Import rows with a punch sequence that is not strictly alternating are stored as received (devices are messy) and tolerated in the computation; there is no "suspicious punch" review queue.
+- Overtime is computed per day from the shift's threshold; weekly or monthly overtime caps and pay multipliers are payroll's concern and are not modelled.
+- Holiday changes made after a day was computed do not rewrite existing records by themselves (recompute the range); a company weekend change likewise.
+- Half-day leave has no morning/afternoon distinction in attendance (the day becomes `half_day` only when nothing else was recorded).
+- A correction proposes a first-in and/or last-out only; it cannot add a mid-day break. Approval is at most the steps of the configured workflow definition; no default definition is seeded.
+- The scheduled jobs (nightly `markAbsentForCompany`, a recompute after holiday edits) are exposed as service methods but not registered anywhere yet.
+- Leave records for days before an employee's hire date or after termination are ignored. Statutory working-hour limits are not enforced or hardcoded.
+
+## Acceptance (verified by 49 e2e tests and 26 unit tests)
+Shift validation, optimistic locking, permissions, company isolation; assignment overlap (application check, database exclusion constraint, simultaneous requests), adjacent and open-ended periods, branch scope; manual entry (reason, future, sequence, duplicate, pre-hire, scope), computed late / early / overtime / half day / several sessions / open session; raw punches append-only for owner and application role; shift rules as data (change, recompute, revert, idempotent recompute); self check-in/out (double tap, out-of-order, no employee record, six simultaneous check-ins -> one succeeds); 1000-row import above the default body limit, repeat import all duplicates, per-row rejection reasons, two simultaneous identical imports store each punch once, branch and company scoping; leave approved/cancelled marking, idempotent replay, leave day with punches, half day; corrections (no workflow rollback leaves no number burnt, validation matrix, manager approval recomputes while punches stay, one-sided correction, rejection, cancellation, on-behalf and scope, simultaneous requests, visibility); records visibility for employee / HR / branch manager / other company and row-level security below the application; daily and monthly summaries equal the stored records and the exported service method; missing-attendance detection (holidays, leave, today excluded; scheduled-job entry point), mark-absent idempotency; CSV export (permissions, validation, formula neutralisation, audit); audit chain integrity and database CHECK/unique constraints.
