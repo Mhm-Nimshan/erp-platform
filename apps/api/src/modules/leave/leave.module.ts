@@ -8,7 +8,7 @@ import { LEAVE_ENTITY, LeaveService } from './leave.service';
 @Module({
   controllers: [LeaveController],
   providers: [LeaveService, LeaveConfigService],
-  exports: [LeaveService],
+  exports: [LeaveService, LeaveConfigService], // LeaveConfigService: holiday calendar for attendance
 })
 export class LeaveModule implements OnModuleInit {
   constructor(

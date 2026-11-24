@@ -259,3 +259,83 @@ export function csvCell(v: unknown): string {
 }
 
 export const csvRow = (cells: readonly unknown[]): string => cells.map(csvCell).join(',');
+
+// ------------------------------------------------------------------------------------------------ shift lookup
+
+export interface Period {
+  validFrom: string;
+  validTo: string | null;
+}
+
+/** The entry of `periods` in force on `date` (assignments never overlap, so there is at most one). */
+export function pickPeriod<T extends Period>(periods: readonly T[], date: string): T | null {
+  return periods.find((p) => p.validFrom <= date && (p.validTo === null || date <= p.validTo)) ?? null;
+}
+
+/** True when two inclusive date ranges (open end = null) share a day. */
+export function periodsOverlap(a: Period, b: Period): boolean {
+  return a.validFrom <= (b.validTo ?? '9999-12-31') && b.validFrom <= (a.validTo ?? '9999-12-31');
+}
+
+// ------------------------------------------------------------------------------------------------ summaries
+
+export interface SummaryRecord {
+  status: DayStatus;
+  workedMinutes: number;
+  lateMinutes: number;
+  earlyLeaveMinutes: number;
+  overtimeMinutes: number;
+}
+
+export interface MonthSummary {
+  /** Scheduled working days in the period (holidays and weekends excluded), whether or not anyone showed up. */
+  workingDays: number;
+  /** present + late + half_day records. */
+  attendedDays: number;
+  presentDays: number;
+  lateDays: number;
+  halfDays: number;
+  onLeaveDays: number;
+  /** Days explicitly recorded as absent. */
+  absentDays: number;
+  /** Working days already over with no record at all: nobody has accounted for them yet. */
+  missingDays: number;
+  holidayDays: number;
+  weekendDays: number;
+  workedMinutes: number;
+  lateMinutes: number;
+  earlyLeaveMinutes: number;
+  overtimeMinutes: number;
+}
+
+/** Folds a period's days into counts and minute totals. `today` is the company's current date: only earlier days can be "missing". */
+export function summarizeDays(days: readonly { date: string; kind: DayKind; record: SummaryRecord | null }[], today: string): MonthSummary {
+  const s: MonthSummary = {
+    workingDays: 0, attendedDays: 0, presentDays: 0, lateDays: 0, halfDays: 0, onLeaveDays: 0, absentDays: 0, missingDays: 0,
+    holidayDays: 0, weekendDays: 0, workedMinutes: 0, lateMinutes: 0, earlyLeaveMinutes: 0, overtimeMinutes: 0,
+  };
+  for (const d of days) {
+    if (d.kind === 'working') s.workingDays++;
+    const r = d.record;
+    if (!r) {
+      if (d.kind === 'holiday') s.holidayDays++;
+      else if (d.kind === 'weekend') s.weekendDays++;
+      else if (d.date < today) s.missingDays++;
+      continue;
+    }
+    switch (r.status) {
+      case 'present': s.presentDays++; s.attendedDays++; break;
+      case 'late': s.lateDays++; s.attendedDays++; break;
+      case 'half_day': s.halfDays++; s.attendedDays++; break;
+      case 'on_leave': s.onLeaveDays++; break;
+      case 'absent': s.absentDays++; break;
+      case 'holiday': s.holidayDays++; break;
+      case 'weekend': s.weekendDays++; break;
+    }
+    s.workedMinutes += r.workedMinutes;
+    s.lateMinutes += r.lateMinutes;
+    s.earlyLeaveMinutes += r.earlyLeaveMinutes;
+    s.overtimeMinutes += r.overtimeMinutes;
+  }
+  return s;
+}

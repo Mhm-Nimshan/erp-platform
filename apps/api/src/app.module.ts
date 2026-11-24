@@ -15,6 +15,8 @@ import { CompaniesModule } from './modules/companies/companies.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { LeaveModule } from './modules/leave/leave.module';
+// --- attendance ---
+import { AttendanceModule } from './modules/attendance/attendance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -58,6 +60,8 @@ import { HealthController } from './health/health.controller';
     OrganizationModule,
     EmployeesModule,
     LeaveModule,
+    // --- attendance ---
+    AttendanceModule,
     BranchesModule,
     CompaniesModule,
     RolesModule,
