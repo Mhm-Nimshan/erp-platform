@@ -4,10 +4,19 @@
 
   - copies the (gitignored) .env files from the main checkout
   - junctions node_modules (root and apps/api) to the main checkout's, so no per-worktree install is needed
-    (a junction is a directory link: instant, zero disk). Do NOT run `pnpm install`/`pnpm add` in a worktree set up
-    this way: it would modify the shared node_modules. Use -OwnInstall for work that must change dependencies.
+    (a junction is a directory link: instant, zero disk).
   - generates the Prisma client into this worktree
   - creates a private database erp_test_<Name> and applies all migrations to it (scripts/agent-db.sh)
+
+  IMPORTANT: in a worktree set up this way NEVER run `pnpm` (install, add, exec, run ...): pnpm may decide node_modules
+  is stale and try to rebuild the SHARED directory. Call the binaries directly instead, from apps/api:
+      .\node_modules\.bin\tsc.cmd --noEmit
+      .\node_modules\.bin\eslint.cmd src test
+      .\node_modules\.bin\prisma.cmd <command>
+      $env:TEST_DB='erp_test_<Name>'; .\node_modules\.bin\jest.cmd --runInBand --silent <path>
+  (from Git Bash the same binaries are ./node_modules/.bin/tsc, ./node_modules/.bin/jest, ...)
+  Use -OwnInstall only for work that must change dependencies (then the worktree keeps its own node_modules and you
+  may run pnpm normally).
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Name,
@@ -23,7 +32,7 @@ Copy-Item (Join-Path $Main '.env') (Join-Path $wt '.env') -Force
 Copy-Item (Join-Path $Main 'apps\api\.env') (Join-Path $wt 'apps\api\.env') -Force
 
 if ($OwnInstall) {
-  Write-Host 'Own install requested: run `pnpm install` yourself (this worktree keeps its own node_modules).'
+  Write-Host 'Own install requested: run pnpm install yourself (this worktree keeps its own node_modules).'
 } else {
   foreach ($rel in @('node_modules', 'apps\api\node_modules')) {
     $link = Join-Path $wt $rel
@@ -35,9 +44,7 @@ if ($OwnInstall) {
 }
 
 Push-Location (Join-Path $wt 'apps\api')
-# never `pnpm exec` here: in a junctioned worktree pnpm would try to reinstall (and purge) node_modules
-try { & '.
-ode_modules\.bin\prisma.cmd' generate } finally { Pop-Location }
+try { & (Join-Path (Get-Location).Path 'node_modules\.bin\prisma.cmd') generate } finally { Pop-Location }
 
 & 'sh' (Join-Path $wt 'scripts/agent-db.sh') $Name
-Write-Host "Worktree ready. Run API tests with:  `$env:TEST_DB='erp_test_$Name'; cd apps\api; pnpm exec jest --runInBand --silent <path>"
+Write-Host "Worktree ready for database erp_test_$Name"
