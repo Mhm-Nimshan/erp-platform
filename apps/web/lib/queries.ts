@@ -18,6 +18,25 @@ export const useJobGrades = () =>
 /** Branch listing needs branches.manage; users without it get an empty list and the forms degrade gracefully. */
 export const useBranches = (enabled = true) =>
   useQuery({ queryKey: ['lookup', 'branches'], enabled, queryFn: async () => (await listOf<Branch>('/branches', { pageSize: 100, isActive: 'true' })).items });
+
+/**
+ * Branch choices for people without branch management access: the API has no lookup endpoint for them, so we offer
+ * the branches that employees they can see already belong to.
+ */
+export const useBranchChoices = (canManage: boolean) => {
+  const managed = useBranches(canManage);
+  const seen = useQuery({
+    queryKey: ['lookup', 'branches-from-employees'],
+    enabled: !canManage,
+    queryFn: async () => {
+      const { items } = await listOf<EmployeeBrief>('/employees', { pageSize: 100, sort: 'employeeNo' });
+      const map = new Map<string, { id: string; name: string }>();
+      for (const e of items) map.set(e.branch.id, { id: e.branch.id, name: e.branch.name });
+      return [...map.values()];
+    },
+  });
+  return canManage ? { data: managed.data?.map((b) => ({ id: b.id, name: b.name })) } : { data: seen.data };
+};
 export const useLeaveTypes = () =>
   useQuery({ queryKey: ['lookup', 'leave-types'], queryFn: async () => (await api.get<LeaveType[]>('/leave-types')).data });
 export const useEmployeeSearch = (q: string, enabled = true) =>

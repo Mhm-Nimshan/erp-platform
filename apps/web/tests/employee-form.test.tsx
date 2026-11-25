@@ -17,6 +17,7 @@ const lookups = {
   'GET /api/v1/branches': () => paged([{ id: 'b1', code: 'HO', name: 'Head Office', isActive: true }]),
   'GET /api/v1/teams': () => paged([]),
   'GET /api/v1/employees': () => paged([]),
+  'GET /api/v1/users': () => paged([{ id: 'u9', fullName: 'Login User', email: 'login@demo.invalid', status: 'active', roles: [{ roleName: 'Employee' }] }]),
 };
 
 const existing: EmployeeDetail = {
@@ -52,11 +53,13 @@ describe('EmployeeForm', () => {
     await userEvent.selectOptions(screen.getByLabelText(/Department/), 'd1');
     await userEvent.selectOptions(screen.getByLabelText(/Designation/), 'g1');
     await userEvent.selectOptions(screen.getByLabelText(/Branch/), 'b1');
+    await screen.findByRole('option', { name: /Login User/ });
+    await userEvent.selectOptions(screen.getByLabelText('Login (for self-service)'), 'u9');
     await userEvent.click(screen.getByRole('button', { name: 'Create employee' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith('new-id'));
     const post = calls.find((c) => c.method === 'POST')!;
     const body = JSON.parse(String(post.init.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ firstName: 'Kamal', lastName: 'Fernando', dateOfBirth: '1992-03-04', departmentId: 'd1', designationId: 'g1', branchId: 'b1', employmentType: 'permanent' });
+    expect(body).toMatchObject({ firstName: 'Kamal', lastName: 'Fernando', dateOfBirth: '1992-03-04', departmentId: 'd1', designationId: 'g1', branchId: 'b1', userId: 'u9', employmentType: 'permanent' });
     expect(body).not.toHaveProperty('workEmail');
     expect(body).not.toHaveProperty('teamId');
     expect(body).not.toHaveProperty('effectiveDate');

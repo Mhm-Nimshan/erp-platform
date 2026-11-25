@@ -9,8 +9,10 @@ import { EmployeePicker } from '@/components/data/pickers';
 import { Button } from '@/components/ui/button';
 import { Field, FormError, applyServerErrors, fieldAria } from '@/components/ui/form';
 import { Input, Select } from '@/components/ui/input';
-import { ApiError, api } from '@/lib/api';
-import { useBranches, useDepartments, useDesignations, useTeams } from '@/lib/queries';
+import { ApiError, api, listOf } from '@/lib/api';
+import { useQuery } from '@tanstack/react-query';
+import type { UserRow } from '@/lib/types';
+import { useBranchChoices, useDepartments, useDesignations, useTeams } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { EmployeeDetail } from '@/lib/types';
 import { humanize, todayIso } from '@/lib/utils';
@@ -42,6 +44,7 @@ export const employeeSchema = z
     hireDate: z.string().regex(DATE, 'Enter the hire date'),
     confirmationDate: z.string(),
     effectiveDate: z.string(),
+    userId: z.string(),
   })
   .superRefine((v, ctx) => {
     if (v.dateOfBirth && v.hireDate && v.dateOfBirth >= v.hireDate) ctx.addIssue({ code: 'custom', path: ['dateOfBirth'], message: 'Date of birth must be before the hire date' });
@@ -72,6 +75,7 @@ export function toDefaults(e?: EmployeeDetail): EmployeeValues {
     hireDate: e?.hireDate ?? todayIso(),
     confirmationDate: e?.confirmationDate ?? '',
     effectiveDate: '',
+    userId: '',
   };
 }
 
@@ -88,7 +92,7 @@ const NULLABLE = ['preferredName', 'gender', 'maritalStatus', 'nationalId', 'per
 export function toUpdateBody(v: EmployeeValues, initial: EmployeeValues, version: number): Record<string, unknown> {
   const body: Record<string, unknown> = { version };
   for (const key of Object.keys(v) as (keyof EmployeeValues)[]) {
-    if (key === 'effectiveDate') continue;
+    if (key === 'effectiveDate' || key === 'userId') continue; // the linked login is fixed at creation
     if (v[key] === initial[key]) continue;
     body[key] = v[key] === '' ? (NULLABLE.includes(key) ? null : undefined) : v[key];
   }
@@ -111,8 +115,14 @@ export function EmployeeForm({ employee, onSaved }: { employee?: EmployeeDetail;
   const departmentId = useWatch({ control, name: 'departmentId' });
   const departments = useDepartments();
   const designations = useDesignations();
-  const branches = useBranches(can('branches.manage'));
+  const branches = useBranchChoices(can('branches.manage'));
   const teams = useTeams(departmentId || undefined);
+  const canPickLogin = !editing && can('users.view');
+  const users = useQuery({
+    queryKey: ['users', 'login-pick'],
+    enabled: canPickLogin,
+    queryFn: async () => (await listOf<UserRow>('/users', { pageSize: 100, status: 'active', sort: 'fullName' })).items,
+  });
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
@@ -197,7 +207,7 @@ export function EmployeeForm({ employee, onSaved }: { employee?: EmployeeDetail;
             {designations.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
         </Field>
-        <Field label="Branch" htmlFor="branchId" error={errors.branchId} required hint={can('branches.manage') ? undefined : 'Branch list needs branch management access.'}>
+        <Field label="Branch" htmlFor="branchId" error={errors.branchId} required hint={can('branches.manage') ? undefined : 'Only branches that existing employees already belong to are listed.'}>
           <Select {...fieldAria('branchId', errors.branchId)} {...register('branchId')}>
             <option value="">Select a branch</option>
             {employee && !branches.data?.some((b) => b.id === employee.branch.id) ? <option value={employee.branch.id}>{employee.branch.name}</option> : null}
@@ -215,6 +225,14 @@ export function EmployeeForm({ employee, onSaved }: { employee?: EmployeeDetail;
           </Select>
         </Field>
         <Field label="Hire date" htmlFor="hireDate" error={errors.hireDate} required><Input type="date" readOnly={editing} {...fieldAria('hireDate', errors.hireDate)} {...register('hireDate')} /></Field>
+        {canPickLogin ? (
+          <Field label="Login (for self-service)" htmlFor="userId" error={errors.userId} hint="Link an existing user so this person can apply for leave and see their own record.">
+            <Select {...fieldAria('userId', errors.userId)} {...register('userId')}>
+              <option value="">No login</option>
+              {users.data?.filter((u) => u.roles.length > 0).map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>)}
+            </Select>
+          </Field>
+        ) : null}
         <Field label="Confirmation date" htmlFor="confirmationDate" error={errors.confirmationDate}><Input type="date" {...fieldAria('confirmationDate', errors.confirmationDate)} {...register('confirmationDate')} /></Field>
         {editing ? (
           <Field label="Change effective from" htmlFor="effectiveDate" error={errors.effectiveDate} hint="Recorded in the employment history for department, designation, branch, manager or type changes. Defaults to today.">
