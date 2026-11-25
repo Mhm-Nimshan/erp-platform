@@ -44,6 +44,17 @@ model Company {
   attendancePunches     AttendancePunch[]
   attendanceRecords     AttendanceRecord[]
   attendanceCorrections AttendanceCorrection[]
+  // --- crm ---
+  crmLeadSources        CrmLeadSource[]
+  crmScoringRules       CrmScoringRule[]
+  crmCustomerCategories CrmCustomerCategory[]
+  crmLeads              CrmLead[]
+  crmCustomers          CrmCustomer[]
+  crmPipelines          CrmPipeline[]
+  crmOpportunities      CrmOpportunity[]
+  crmActivities         CrmActivity[]
+  crmCampaigns          CrmCampaign[]
+  crmTickets            CrmTicket[]
 
   @@map("companies")
 }
@@ -915,4 +926,450 @@ model AttendanceCorrection {
   @@unique([companyId, correctionNo])
   @@index([employeeId, date])
   @@map("attendance_corrections")
+}
+
+// ---------------------------------------------------------------------------
+// --- crm ---  Leads, customers, pipeline, activities, campaigns, support. All tenant tables (RLS).
+// User and branch ids are plain UUID columns validated by the services (identity tables are global).
+// ---------------------------------------------------------------------------
+
+model CrmLeadSource {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  code      String
+  name      String
+  isActive  Boolean   @default(true) @map("is_active")
+  version   Int       @default(1)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company   @relation(fields: [companyId], references: [id])
+  leads     CrmLead[]
+
+  @@unique([companyId, code])
+  @@map("crm_lead_sources")
+}
+
+model CrmScoringRule {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  name      String
+  field     String
+  operator  String
+  value     String?
+  points    Int
+  isActive  Boolean  @default(true) @map("is_active")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company  @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, isActive])
+  @@map("crm_scoring_rules")
+}
+
+model CrmCustomerCategory {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  companyId String        @map("company_id") @db.Uuid
+  code      String
+  name      String
+  isActive  Boolean       @default(true) @map("is_active")
+  version   Int           @default(1)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company       @relation(fields: [companyId], references: [id])
+  customers CrmCustomer[]
+
+  @@unique([companyId, code])
+  @@map("crm_customer_categories")
+}
+
+model CrmLead {
+  id                     String              @id @default(uuid(7)) @db.Uuid
+  companyId              String              @map("company_id") @db.Uuid
+  leadNo                 String              @map("lead_no")
+  firstName              String              @map("first_name")
+  lastName               String              @map("last_name")
+  companyName            String?             @map("company_name")
+  jobTitle               String?             @map("job_title")
+  email                  String?
+  /// lower-cased, trimmed e-mail used for duplicate detection
+  emailNorm              String?             @map("email_norm")
+  phone                  String?
+  /// last 9 digits of the phone number (country and trunk prefixes ignored)
+  phoneKey               String?             @map("phone_key")
+  /// normalised "first last|company" used for name+company duplicate detection
+  nameKey                String              @map("name_key")
+  sourceId               String?             @map("source_id") @db.Uuid
+  campaignId             String?             @map("campaign_id") @db.Uuid
+  industry               String?
+  city                   String?
+  country                String?             @db.Char(2)
+  estimatedValue         Decimal?            @map("estimated_value") @db.Decimal(19, 4)
+  status                 String              @default("new") // new | contacted | qualified | unqualified | converted
+  statusReason           String?             @map("status_reason")
+  score                  Int                 @default(0)
+  scoreDetail            Json?               @map("score_detail")
+  ownerId                String?             @map("owner_id") @db.Uuid
+  branchId               String?             @map("branch_id") @db.Uuid
+  notes                  String?
+  convertedCustomerId    String?             @map("converted_customer_id") @db.Uuid
+  convertedOpportunityId String?             @map("converted_opportunity_id") @db.Uuid
+  convertedAt            DateTime?           @map("converted_at") @db.Timestamptz
+  version                Int                 @default(1)
+  createdBy              String?             @map("created_by") @db.Uuid
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  company                Company             @relation(fields: [companyId], references: [id])
+  source                 CrmLeadSource?      @relation(fields: [sourceId], references: [id])
+  campaign               CrmCampaign?        @relation("LeadCampaign", fields: [campaignId], references: [id])
+  convertedCustomer      CrmCustomer?        @relation("LeadConvertedCustomer", fields: [convertedCustomerId], references: [id])
+  convertedOpportunity   CrmOpportunity?     @relation("LeadConvertedOpportunity", fields: [convertedOpportunityId], references: [id])
+  history                CrmLeadHistory[]
+  sourceForCustomers     CrmCustomer[]       @relation("CustomerSourceLead")
+  opportunities          CrmOpportunity[]    @relation("OpportunityLead")
+  activities             CrmActivity[]
+  campaignMemberships    CrmCampaignMember[]
+
+  @@unique([companyId, leadNo])
+  @@index([companyId, status])
+  @@index([companyId, emailNorm])
+  @@index([companyId, phoneKey])
+  @@index([companyId, nameKey])
+  @@index([ownerId])
+  @@map("crm_leads")
+}
+
+/// Append-only (trigger + revoked grants in the migration).
+model CrmLeadHistory {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  seq        Int      @unique @default(autoincrement())
+  companyId  String   @map("company_id") @db.Uuid
+  leadId     String   @map("lead_id") @db.Uuid
+  changeType String   @map("change_type")
+  before     Json?
+  after      Json?
+  changedBy  String?  @map("changed_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  lead       CrmLead  @relation(fields: [leadId], references: [id])
+
+  @@index([leadId, seq])
+  @@map("crm_lead_history")
+}
+
+model CrmCustomer {
+  id                  String               @id @default(uuid(7)) @db.Uuid
+  companyId           String               @map("company_id") @db.Uuid
+  customerCode        String               @map("customer_code")
+  type                String // individual | business
+  name                String
+  legalName           String?              @map("legal_name")
+  categoryId          String?              @map("category_id") @db.Uuid
+  status              String               @default("active") // active | inactive | blocked | archived
+  email               String?
+  phone               String?
+  website             String?
+  /// business registration number; unique per company when present
+  registrationNo      String?              @map("registration_no")
+  /// tax identifier as issued (no rates or rules are encoded here)
+  taxId               String?              @map("tax_id")
+  creditLimit         Decimal              @default(0) @map("credit_limit") @db.Decimal(19, 4)
+  paymentTermsDays    Int                  @default(0) @map("payment_terms_days")
+  currency            String?              @db.Char(3)
+  ownerId             String?              @map("owner_id") @db.Uuid
+  branchId            String?              @map("branch_id") @db.Uuid
+  notes               String?
+  sourceLeadId        String?              @map("source_lead_id") @db.Uuid
+  archivedAt          DateTime?            @map("archived_at") @db.Timestamptz
+  version             Int                  @default(1)
+  createdBy           String?              @map("created_by") @db.Uuid
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  company             Company              @relation(fields: [companyId], references: [id])
+  category            CrmCustomerCategory? @relation(fields: [categoryId], references: [id])
+  sourceLead          CrmLead?             @relation("CustomerSourceLead", fields: [sourceLeadId], references: [id])
+  addresses           CrmCustomerAddress[]
+  contacts            CrmCustomerContact[]
+  convertedFrom       CrmLead[]            @relation("LeadConvertedCustomer")
+  opportunities       CrmOpportunity[]
+  activities          CrmActivity[]
+  tickets             CrmTicket[]
+  campaignMemberships CrmCampaignMember[]
+
+  @@unique([companyId, customerCode])
+  @@index([companyId, status])
+  @@index([companyId, name])
+  @@map("crm_customers")
+}
+
+model CrmCustomerAddress {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  companyId  String      @map("company_id") @db.Uuid
+  customerId String      @map("customer_id") @db.Uuid
+  type       String // billing | shipping
+  line1      String
+  line2      String?
+  city       String
+  district   String?
+  postalCode String?     @map("postal_code")
+  country    String      @default("LK") @db.Char(2)
+  updatedAt  DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+  customer   CrmCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, type])
+  @@map("crm_customer_addresses")
+}
+
+model CrmCustomerContact {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  companyId  String      @map("company_id") @db.Uuid
+  customerId String      @map("customer_id") @db.Uuid
+  name       String
+  jobTitle   String?     @map("job_title")
+  email      String?
+  phone      String?
+  isPrimary  Boolean     @default(false) @map("is_primary")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  customer   CrmCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("crm_customer_contacts")
+}
+
+model CrmPipeline {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  companyId     String             @map("company_id") @db.Uuid
+  name          String
+  isDefault     Boolean            @default(false) @map("is_default")
+  isActive      Boolean            @default(true) @map("is_active")
+  version       Int                @default(1)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  company       Company            @relation(fields: [companyId], references: [id])
+  stages        CrmPipelineStage[]
+  opportunities CrmOpportunity[]
+
+  @@unique([companyId, name])
+  @@map("crm_pipelines")
+}
+
+model CrmPipelineStage {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  companyId     String           @map("company_id") @db.Uuid
+  pipelineId    String           @map("pipeline_id") @db.Uuid
+  name          String
+  position      Int
+  /// win probability in percent (0-100)
+  probability   Decimal          @db.Decimal(9, 6)
+  isActive      Boolean          @default(true) @map("is_active")
+  version       Int              @default(1)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  pipeline      CrmPipeline      @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  opportunities CrmOpportunity[]
+
+  @@unique([pipelineId, name])
+  @@index([pipelineId, position])
+  @@map("crm_pipeline_stages")
+}
+
+model CrmOpportunity {
+  id                String                  @id @default(uuid(7)) @db.Uuid
+  companyId         String                  @map("company_id") @db.Uuid
+  name              String
+  pipelineId        String                  @map("pipeline_id") @db.Uuid
+  stageId           String                  @map("stage_id") @db.Uuid
+  customerId        String?                 @map("customer_id") @db.Uuid
+  leadId            String?                 @map("lead_id") @db.Uuid
+  value             Decimal                 @db.Decimal(19, 4)
+  currency          String?                 @db.Char(3)
+  expectedCloseDate DateTime?               @map("expected_close_date") @db.Date
+  /// win probability in percent; defaults from the stage, may be overridden
+  probability       Decimal                 @db.Decimal(9, 6)
+  status            String                  @default("open") // open | won | lost
+  ownerId           String?                 @map("owner_id") @db.Uuid
+  branchId          String?                 @map("branch_id") @db.Uuid
+  closeReason       String?                 @map("close_reason")
+  closedAt          DateTime?               @map("closed_at") @db.Timestamptz
+  stageEnteredAt    DateTime                @default(now()) @map("stage_entered_at") @db.Timestamptz
+  version           Int                     @default(1)
+  createdBy         String?                 @map("created_by") @db.Uuid
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime                @updatedAt @map("updated_at") @db.Timestamptz
+  company           Company                 @relation(fields: [companyId], references: [id])
+  pipeline          CrmPipeline             @relation(fields: [pipelineId], references: [id])
+  stage             CrmPipelineStage        @relation(fields: [stageId], references: [id])
+  customer          CrmCustomer?            @relation(fields: [customerId], references: [id])
+  lead              CrmLead?                @relation("OpportunityLead", fields: [leadId], references: [id])
+  history           CrmOpportunityHistory[]
+  convertedFrom     CrmLead[]               @relation("LeadConvertedOpportunity")
+  activities        CrmActivity[]
+
+  @@index([companyId, status])
+  @@index([pipelineId, stageId])
+  @@index([ownerId])
+  @@index([customerId])
+  @@map("crm_opportunities")
+}
+
+/// Append-only (trigger + revoked grants in the migration).
+model CrmOpportunityHistory {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  seq           Int            @unique @default(autoincrement())
+  companyId     String         @map("company_id") @db.Uuid
+  opportunityId String         @map("opportunity_id") @db.Uuid
+  changeType    String         @map("change_type") // created | stage_moved | won | lost
+  fromStageId   String?        @map("from_stage_id") @db.Uuid
+  toStageId     String?        @map("to_stage_id") @db.Uuid
+  note          String?
+  changedBy     String?        @map("changed_by") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  opportunity   CrmOpportunity @relation(fields: [opportunityId], references: [id])
+
+  @@index([opportunityId, seq])
+  @@map("crm_opportunity_history")
+}
+
+model CrmActivity {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  companyId      String          @map("company_id") @db.Uuid
+  type           String // call | email | meeting | note | task
+  subject        String
+  body           String?
+  leadId         String?         @map("lead_id") @db.Uuid
+  customerId     String?         @map("customer_id") @db.Uuid
+  opportunityId  String?         @map("opportunity_id") @db.Uuid
+  ticketId       String?         @map("ticket_id") @db.Uuid
+  ownerId        String?         @map("owner_id") @db.Uuid
+  /// when the call/meeting/e-mail took place (or will take place)
+  occurredAt     DateTime        @default(now()) @map("occurred_at") @db.Timestamptz
+  dueAt          DateTime?       @map("due_at") @db.Timestamptz
+  reminderAt     DateTime?       @map("reminder_at") @db.Timestamptz
+  reminderSentAt DateTime?       @map("reminder_sent_at") @db.Timestamptz
+  completedAt    DateTime?       @map("completed_at") @db.Timestamptz
+  version        Int             @default(1)
+  createdBy      String?         @map("created_by") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  company        Company         @relation(fields: [companyId], references: [id])
+  lead           CrmLead?        @relation(fields: [leadId], references: [id])
+  customer       CrmCustomer?    @relation(fields: [customerId], references: [id])
+  opportunity    CrmOpportunity? @relation(fields: [opportunityId], references: [id])
+  ticket         CrmTicket?      @relation(fields: [ticketId], references: [id])
+
+  @@index([companyId, ownerId, completedAt])
+  @@index([leadId])
+  @@index([customerId])
+  @@index([opportunityId])
+  @@index([ticketId])
+  @@index([reminderAt])
+  @@map("crm_activities")
+}
+
+model CrmCampaign {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  companyId   String              @map("company_id") @db.Uuid
+  name        String
+  channel     String // email | sms | social | event | print | web | other
+  budget      Decimal             @default(0) @db.Decimal(19, 4)
+  actualCost  Decimal             @default(0) @map("actual_cost") @db.Decimal(19, 4)
+  startDate   DateTime?           @map("start_date") @db.Date
+  endDate     DateTime?           @map("end_date") @db.Date
+  status      String              @default("draft") // draft | active | completed | cancelled
+  description String?
+  ownerId     String?             @map("owner_id") @db.Uuid
+  version     Int                 @default(1)
+  createdBy   String?             @map("created_by") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company             @relation(fields: [companyId], references: [id])
+  members     CrmCampaignMember[]
+  leads       CrmLead[]           @relation("LeadCampaign")
+
+  @@unique([companyId, name])
+  @@index([companyId, status])
+  @@map("crm_campaigns")
+}
+
+model CrmCampaignMember {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  companyId   String       @map("company_id") @db.Uuid
+  campaignId  String       @map("campaign_id") @db.Uuid
+  leadId      String?      @map("lead_id") @db.Uuid
+  customerId  String?      @map("customer_id") @db.Uuid
+  respondedAt DateTime?    @map("responded_at") @db.Timestamptz
+  note        String?
+  addedBy     String?      @map("added_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  campaign    CrmCampaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead        CrmLead?     @relation(fields: [leadId], references: [id])
+  customer    CrmCustomer? @relation(fields: [customerId], references: [id])
+
+  @@index([campaignId])
+  @@map("crm_campaign_members")
+}
+
+model CrmTicket {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  companyId   String             @map("company_id") @db.Uuid
+  ticketNo    String             @map("ticket_no")
+  customerId  String             @map("customer_id") @db.Uuid
+  subject     String
+  description String?
+  priority    String // low | medium | high | urgent
+  status      String             @default("open") // open | in_progress | waiting | resolved | closed
+  isComplaint Boolean            @default(false) @map("is_complaint")
+  assigneeId  String?            @map("assignee_id") @db.Uuid
+  branchId    String?            @map("branch_id") @db.Uuid
+  slaDueAt    DateTime           @map("sla_due_at") @db.Timestamptz
+  resolution  String?
+  resolvedAt  DateTime?          @map("resolved_at") @db.Timestamptz
+  closedAt    DateTime?          @map("closed_at") @db.Timestamptz
+  version     Int                @default(1)
+  createdBy   String?            @map("created_by") @db.Uuid
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company            @relation(fields: [companyId], references: [id])
+  customer    CrmCustomer        @relation(fields: [customerId], references: [id])
+  comments    CrmTicketComment[]
+  history     CrmTicketHistory[]
+  activities  CrmActivity[]
+
+  @@unique([companyId, ticketNo])
+  @@index([companyId, status])
+  @@index([assigneeId])
+  @@index([customerId])
+  @@map("crm_tickets")
+}
+
+/// Append-only (trigger + revoked grants in the migration): a comment is never rewritten.
+model CrmTicketComment {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  seq        Int       @unique @default(autoincrement())
+  companyId  String    @map("company_id") @db.Uuid
+  ticketId   String    @map("ticket_id") @db.Uuid
+  authorId   String?   @map("author_id") @db.Uuid
+  body       String
+  isInternal Boolean   @default(false) @map("is_internal")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  ticket     CrmTicket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId, seq])
+  @@map("crm_ticket_comments")
+}
+
+/// Append-only (trigger + revoked grants in the migration).
+model CrmTicketHistory {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  seq        Int       @unique @default(autoincrement())
+  companyId  String    @map("company_id") @db.Uuid
+  ticketId   String    @map("ticket_id") @db.Uuid
+  changeType String    @map("change_type")
+  before     Json?
+  after      Json?
+  changedBy  String?   @map("changed_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  ticket     CrmTicket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId, seq])
+  @@map("crm_ticket_history")
 }

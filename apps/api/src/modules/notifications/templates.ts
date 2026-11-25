@@ -32,6 +32,27 @@ export const DEFAULT_TEMPLATES: Record<string, TemplateDef> = {
     title: 'Approval delegated to you: {{entityLabel}}',
     body: '{{actorName}} delegated the approval of {{entityLabel}} to you (step: {{stepName}}).',
   },
+  // --- crm ---
+  'crm.ticket_assigned': {
+    title: 'Ticket assigned: {{ticketNo}}',
+    body: '{{actorName}} assigned you support ticket {{ticketNo}} ({{priority}}): {{subject}}. Due {{slaDueAt}}.',
+  },
+  'crm.ticket_comment': {
+    title: 'New comment on {{ticketNo}}',
+    body: '{{actorName}} commented on ticket {{ticketNo}}: {{subject}}',
+  },
+  'crm.task_assigned': {
+    title: 'Task assigned: {{subject}}',
+    body: '{{actorName}} assigned you a task: {{subject}}. Due {{dueAt}}.',
+  },
+  'crm.task_reminder': {
+    title: 'Reminder: {{subject}}',
+    body: 'Your {{activityType}} "{{subject}}" is due {{dueAt}}.',
+  },
+  'crm.lead_assigned': {
+    title: 'Lead assigned: {{leadNo}}',
+    body: '{{actorName}} assigned you the lead {{leadNo}} ({{leadName}}).',
+  },
 };
 
 export const NOTIFICATION_TYPES = Object.keys(DEFAULT_TEMPLATES);
