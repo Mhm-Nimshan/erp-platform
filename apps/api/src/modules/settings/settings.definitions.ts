@@ -44,6 +44,12 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
   'performance.reminderLeadDays': { schema: z.number().int().min(0).max(30), default: 3, description: 'Days before an appraisal due date when reminders start' },
   'performance.reminderIntervalDays': { schema: z.number().int().min(1).max(30), default: 3, description: 'Minimum days between two reminders for the same appraisal' },
   'performance.anonymousMinResponses': { schema: z.number().int().min(1).max(20), default: 3, description: 'Anonymous 360 feedback is shown only once this many responses exist' },
+  // --- inventory ---
+  'inventory.lowStockNotifyUserIds': {
+    schema: z.array(z.string().uuid()).max(50).refine((d) => new Set(d).size === d.length, 'user ids must be unique'),
+    default: [],
+    description: 'Users notified when stock falls to its reorder level',
+  },
 };
 
 export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);

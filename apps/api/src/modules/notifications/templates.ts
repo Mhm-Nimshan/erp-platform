@@ -84,6 +84,11 @@ export const DEFAULT_TEMPLATES: Record<string, TemplateDef> = {
     title: 'Feedback requested about {{subjectName}}',
     body: '{{requesterName}} asked you for feedback about {{subjectName}} ({{cycleName}}). {{anonymityNote}}',
   },
+  // --- inventory ---
+  'inventory.low_stock': {
+    title: 'Low stock: {{productName}}',
+    body: '{{productName}} ({{sku}}) is down to {{qtyOnHand}} at {{warehouse}}; the reorder level is {{reorderLevel}}.',
+  },
 };
 
 export const NOTIFICATION_TYPES = Object.keys(DEFAULT_TEMPLATES);

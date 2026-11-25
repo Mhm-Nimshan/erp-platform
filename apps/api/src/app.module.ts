@@ -22,6 +22,12 @@ import { AttendanceModule } from './modules/attendance/attendance.module';
 import { RecruitmentModule } from './modules/recruitment/recruitment.module';
 // --- performance ---
 import { PerformanceModule } from './modules/performance/performance.module';
+// --- projects ---
+import { ProjectsModule } from './modules/projects/projects.module';
+// --- finance ---
+import { FinanceModule } from './modules/finance/finance.module';
+// --- inventory ---
+import { InventoryModule } from './modules/inventory/inventory.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -73,6 +79,12 @@ import { HealthController } from './health/health.controller';
     RecruitmentModule,
     // --- performance ---
     PerformanceModule,
+    // --- projects ---
+    ProjectsModule,
+    // --- finance ---
+    FinanceModule,
+    // --- inventory ---
+    InventoryModule,
     BranchesModule,
     CompaniesModule,
     RolesModule,

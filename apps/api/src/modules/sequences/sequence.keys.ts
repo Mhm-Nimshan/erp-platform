@@ -35,6 +35,11 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   // --- performance ---
   appraisal: { prefix: 'APR-', padding: 5, resetPeriod: 'never', description: 'Performance appraisal' },
   training_record: { prefix: 'TRN-', padding: 5, resetPeriod: 'never', description: 'Training record' },
+  // --- inventory ---
+  stock_transfer: { prefix: 'TRF-', padding: 5, resetPeriod: 'yearly', description: 'Stock transfer' },
+  stock_adjustment: { prefix: 'ADJ-', padding: 5, resetPeriod: 'yearly', description: 'Stock adjustment' },
+  // --- projects ---
+  timesheet: { prefix: 'TS-', padding: 5, resetPeriod: 'never', description: 'Timesheet' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

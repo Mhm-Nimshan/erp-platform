@@ -89,6 +89,8 @@ export const PERMISSIONS = {
   'inventory.adjust': 'Create stock adjustments',
   'inventory.adjust.approve': 'Approve stock adjustments',
   'inventory.transfer': 'Transfer stock',
+  // --- inventory ---
+  'inventory.warehouses.manage': 'Manage warehouses and locations',
   // procurement
   'procurement.suppliers.manage': 'Manage suppliers',
   'procurement.requisitions.create': 'Create purchase requisitions',
@@ -105,7 +107,11 @@ export const PERMISSIONS = {
   'accounting.payments.manage': 'Manage payments',
   'accounting.periods.close': 'Close financial periods',
   'accounting.reports.view': 'View financial reports',
+  // --- finance ---
+  'accounting.bank.manage': 'Manage bank accounts and reconciliations',
+  'accounting.config.manage': 'Manage fiscal years, tax codes and posting rules',
   // projects
+  'projects.view': 'View all projects in scope (members always see their own)',
   'projects.manage': 'Manage projects',
   'projects.tasks.manage': 'Manage tasks',
   'projects.timesheets.submit': 'Submit timesheets',
@@ -142,7 +148,7 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
   ],
   Accountant: [
     'accounting.accounts.manage', 'accounting.journals.create', 'accounting.journals.post',
-    'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.reports.view',
+    'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.bank.manage', 'accounting.reports.view',
     'ess.access', 'reports.view',
   ],
   'Sales Manager': [

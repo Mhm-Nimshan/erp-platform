@@ -67,6 +67,50 @@ model Company {
   perfGoals             PerfGoal[]
   perfFeedback          PerfFeedback[]
   trainingRecords       TrainingRecord[]
+  // --- inventory ---
+  productCategories     ProductCategory[]
+  units                 Unit[]
+  unitConversions       UnitConversion[]
+  products              Product[]
+  productVariants       ProductVariant[]
+  barcodes              Barcode[]
+  warehouses            Warehouse[]
+  warehouseLocations    WarehouseLocation[]
+  stockBalances         StockBalance[]
+  stockLedger           StockLedger[]
+  stockReservations     StockReservation[]
+  stockTransfers        StockTransfer[]
+  stockAdjustments      StockAdjustment[]
+  reorderLevels         ReorderLevel[]
+  // --- finance ---
+  glAccounts            GlAccount[]
+  glAccountCategories   GlAccountCategory[]
+  fiscalYears           FiscalYear[]
+  fiscalPeriods         FiscalPeriod[]
+  journalEntries        JournalEntry[]
+  journalLines          JournalLine[]
+  postingRules          PostingRule[]
+  postingFailures       PostingFailure[]
+  finBankAccounts       FinBankAccount[]
+  finTaxCodes           FinTaxCode[]
+  finSubledgerDocs      FinSubledgerDoc[]
+  finPayments           FinPayment[]
+  finAllocations        FinAllocation[]
+  finStatementLines     FinStatementLine[]
+  finReconciliations    FinReconciliation[]
+  // --- projects ---
+  projects              Project[]
+  projectMembers        ProjectMember[]
+  projectTasks          ProjectTask[]
+  projectTaskDeps       ProjectTaskDependency[]
+  projectMilestones     ProjectMilestone[]
+  projectTaskComments   ProjectTaskComment[]
+  projectBudgetLines    ProjectBudgetLine[]
+  projectCostEntries    ProjectCostEntry[]
+  timesheets            Timesheet[]
+  timeEntries           TimeEntry[]
+  projectExpenses       ProjectExpense[]
+  projectCostRates      ProjectCostRate[]
 
   @@map("companies")
 }
@@ -81,8 +125,11 @@ model Branch {
   createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz
   company     Company              @relation(fields: [companyId], references: [id])
-  assignments UserRoleAssignment[]
-  employees   Employee[]
+  assignments  UserRoleAssignment[]
+  employees    Employee[]
+  warehouses   Warehouse[] // inventory
+  journalLines JournalLine[] // finance
+  projects     Project[] // projects
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -568,7 +615,8 @@ model Department {
   children       Department[] @relation("DepartmentTree")
   head           Employee?    @relation("DepartmentHead", fields: [headEmployeeId], references: [id])
   teams          Team[]
-  employees      Employee[]   @relation("EmployeeDepartment")
+  employees      Employee[]    @relation("EmployeeDepartment")
+  journalLines   JournalLine[] // finance
 
   @@unique([companyId, code])
   @@index([parentId])
@@ -652,8 +700,16 @@ model Employee {
   perfAppraisals    PerfAppraisal[]
   perfGoals         PerfGoal[]
   perfFeedbackAbout PerfFeedback[]   @relation("FeedbackSubject")
-  perfFeedbackGiven PerfFeedback[]   @relation("FeedbackReviewer")
-  trainingRecords   TrainingRecord[]
+  perfFeedbackGiven  PerfFeedback[]     @relation("FeedbackReviewer")
+  trainingRecords    TrainingRecord[]
+  // --- projects ---
+  managedProjects    Project[]          @relation("ProjectManager")
+  projectMemberships ProjectMember[]
+  assignedTasks      ProjectTask[]      @relation("TaskAssignee")
+  timesheets         Timesheet[]
+  timeEntries        TimeEntry[]
+  projectCostRates   ProjectCostRate[]
+  projectCostEntries ProjectCostEntry[]
 
   @@unique([companyId, employeeNo])
   @@unique([companyId, nationalIdHash])
@@ -1882,3 +1938,1028 @@ model TrainingRecord {
   @@map("training_records")
 }
 
+
+
+// ---------------------------------------------------------------------------
+// --- inventory --- (migration 13). Quantities and costs NUMERIC(19,4). Stock is tracked per variant and warehouse.
+// ---------------------------------------------------------------------------
+
+model ProductCategory {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  companyId String            @map("company_id") @db.Uuid
+  parentId  String?           @map("parent_id") @db.Uuid
+  code      String
+  name      String
+  isActive  Boolean           @default(true) @map("is_active")
+  version   Int               @default(1)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company           @relation(fields: [companyId], references: [id])
+  parent    ProductCategory?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children  ProductCategory[] @relation("CategoryTree")
+  products  Product[]
+
+  @@unique([companyId, code])
+  @@index([parentId])
+  @@map("product_categories")
+}
+
+model Unit {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  companyId String           @map("company_id") @db.Uuid
+  code      String
+  name      String
+  /// Number of decimal places a quantity in this unit may have (0 for "each", 3 for kg).
+  decimals  Int              @default(0)
+  isActive  Boolean          @default(true) @map("is_active")
+  version   Int              @default(1)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company          @relation(fields: [companyId], references: [id])
+  products  Product[]
+  from      UnitConversion[] @relation("ConversionFrom")
+  to        UnitConversion[] @relation("ConversionTo")
+
+  @@unique([companyId, code])
+  @@map("units")
+}
+
+/// 1 `fromUnit` = `factor` x `toUnit` (e.g. 1 box = 12 each).
+model UnitConversion {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  fromUnitId String   @map("from_unit_id") @db.Uuid
+  toUnitId   String   @map("to_unit_id") @db.Uuid
+  factor     Decimal  @db.Decimal(19, 6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  company    Company  @relation(fields: [companyId], references: [id])
+  fromUnit   Unit     @relation("ConversionFrom", fields: [fromUnitId], references: [id])
+  toUnit     Unit     @relation("ConversionTo", fields: [toUnitId], references: [id])
+
+  @@unique([companyId, fromUnitId, toUnitId])
+  @@index([toUnitId])
+  @@map("unit_conversions")
+}
+
+model Product {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  companyId      String           @map("company_id") @db.Uuid
+  code           String
+  name           String
+  description    String?
+  categoryId     String?          @map("category_id") @db.Uuid
+  unitId         String           @map("unit_id") @db.Uuid
+  /// false = service / non-stock item: sellable but never in the stock ledger.
+  isStockTracked Boolean          @default(true) @map("is_stock_tracked")
+  costPrice      Decimal          @default(0) @map("cost_price") @db.Decimal(19, 4)
+  sellingPrice   Decimal          @default(0) @map("selling_price") @db.Decimal(19, 4)
+  isActive       Boolean          @default(true) @map("is_active")
+  version        Int              @default(1)
+  createdBy      String?          @map("created_by") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt      DateTime?        @map("deleted_at") @db.Timestamptz
+  company        Company          @relation(fields: [companyId], references: [id])
+  category       ProductCategory? @relation(fields: [categoryId], references: [id])
+  unit           Unit             @relation(fields: [unitId], references: [id])
+  variants       ProductVariant[]
+
+  @@index([companyId, isActive])
+  @@index([categoryId])
+  @@index([unitId])
+  @@map("products")
+}
+
+model ProductVariant {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  companyId       String                @map("company_id") @db.Uuid
+  productId       String                @map("product_id") @db.Uuid
+  sku             String
+  /// Variant label, e.g. "Red / L". The default variant carries the product name.
+  name            String
+  attributes      Json                  @default("{}")
+  isDefault       Boolean               @default(false) @map("is_default")
+  /// null = inherit the product's price.
+  costPrice       Decimal?              @map("cost_price") @db.Decimal(19, 4)
+  sellingPrice    Decimal?              @map("selling_price") @db.Decimal(19, 4)
+  isActive        Boolean               @default(true) @map("is_active")
+  version         Int                   @default(1)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime?             @map("deleted_at") @db.Timestamptz
+  company         Company               @relation(fields: [companyId], references: [id])
+  product         Product               @relation(fields: [productId], references: [id])
+  barcodes        Barcode[]
+  balances        StockBalance[]
+  ledger          StockLedger[]
+  reservations    StockReservation[]
+  reorderLevels   ReorderLevel[]
+  transferLines   StockTransferLine[]
+  adjustmentLines StockAdjustmentLine[]
+
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model Barcode {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  companyId String         @map("company_id") @db.Uuid
+  variantId String         @map("variant_id") @db.Uuid
+  code      String
+  isPrimary Boolean        @default(false) @map("is_primary")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  company   Company        @relation(fields: [companyId], references: [id])
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@unique([companyId, code])
+  @@index([variantId])
+  @@map("barcodes")
+}
+
+model Warehouse {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  companyId     String              @map("company_id") @db.Uuid
+  /// null = company-wide (visible to every branch); otherwise visible to users scoped to that branch.
+  branchId      String?             @map("branch_id") @db.Uuid
+  code          String
+  name          String
+  address       String?
+  isActive      Boolean             @default(true) @map("is_active")
+  version       Int                 @default(1)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  company       Company             @relation(fields: [companyId], references: [id])
+  branch        Branch?             @relation(fields: [branchId], references: [id])
+  locations     WarehouseLocation[]
+  balances      StockBalance[]
+  ledger        StockLedger[]
+  reservations  StockReservation[]
+  reorderLevels ReorderLevel[]
+  transfersOut  StockTransfer[]     @relation("TransferFrom")
+  transfersIn   StockTransfer[]     @relation("TransferTo")
+  adjustments   StockAdjustment[]
+
+  @@unique([companyId, code])
+  @@index([branchId])
+  @@map("warehouses")
+}
+
+model WarehouseLocation {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  companyId   String        @map("company_id") @db.Uuid
+  warehouseId String        @map("warehouse_id") @db.Uuid
+  code        String
+  name        String?
+  isActive    Boolean       @default(true) @map("is_active")
+  version     Int           @default(1)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company       @relation(fields: [companyId], references: [id])
+  warehouse   Warehouse     @relation(fields: [warehouseId], references: [id])
+  ledger      StockLedger[]
+
+  @@unique([warehouseId, code])
+  @@index([companyId])
+  @@map("warehouse_locations")
+}
+
+/// Maintained from the ledger inside the same transaction as every ledger row (never edited directly).
+/// available = qty_on_hand - qty_reserved.
+model StockBalance {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  companyId   String         @map("company_id") @db.Uuid
+  variantId   String         @map("variant_id") @db.Uuid
+  warehouseId String         @map("warehouse_id") @db.Uuid
+  qtyOnHand   Decimal        @default(0) @map("qty_on_hand") @db.Decimal(19, 4)
+  qtyReserved Decimal        @default(0) @map("qty_reserved") @db.Decimal(19, 4)
+  /// Weighted-average unit cost of the stock on hand.
+  avgCost     Decimal        @default(0) @map("avg_cost") @db.Decimal(19, 4)
+  updatedAt   DateTime       @default(now()) @map("updated_at") @db.Timestamptz
+  company     Company        @relation(fields: [companyId], references: [id])
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  warehouse   Warehouse      @relation(fields: [warehouseId], references: [id])
+
+  @@unique([variantId, warehouseId])
+  @@index([companyId, warehouseId])
+  @@map("stock_balances")
+}
+
+/// Append-only source of truth (trigger + revoked grants in the migration). Positive qty_change = stock in.
+model StockLedger {
+  id           String             @id @default(uuid(7)) @db.Uuid
+  seq          Int                @unique @default(autoincrement())
+  companyId    String             @map("company_id") @db.Uuid
+  variantId    String             @map("variant_id") @db.Uuid
+  warehouseId  String             @map("warehouse_id") @db.Uuid
+  locationId   String?            @map("location_id") @db.Uuid
+  /// opening | receipt | issue | return_in | return_out | adjustment | transfer_out | transfer_in
+  movementType String             @map("movement_type")
+  qtyChange    Decimal            @map("qty_change") @db.Decimal(19, 4)
+  unitCost     Decimal            @map("unit_cost") @db.Decimal(19, 4)
+  /// On-hand quantity after this row (for statement views).
+  balanceAfter Decimal            @map("balance_after") @db.Decimal(19, 4)
+  refType      String             @map("ref_type")
+  refId        String             @map("ref_id")
+  refNo        String?            @map("ref_no")
+  /// Optional idempotency key within a reference (e.g. a document line id): unique per (company, ref_type, ref_id) when set.
+  lineRef      String?            @map("line_ref")
+  note         String?
+  createdBy    String?            @map("created_by") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  company      Company            @relation(fields: [companyId], references: [id])
+  variant      ProductVariant     @relation(fields: [variantId], references: [id])
+  warehouse    Warehouse          @relation(fields: [warehouseId], references: [id])
+  location     WarehouseLocation? @relation(fields: [locationId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@index([variantId, warehouseId])
+  @@index([refType, refId])
+  @@index([warehouseId])
+  @@index([locationId])
+  @@map("stock_ledger")
+}
+
+model StockReservation {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  companyId   String         @map("company_id") @db.Uuid
+  variantId   String         @map("variant_id") @db.Uuid
+  warehouseId String         @map("warehouse_id") @db.Uuid
+  qtyReserved Decimal        @map("qty_reserved") @db.Decimal(19, 4)
+  /// Still held against the balance. Falls as stock is issued against the reservation or part of it is released.
+  qtyOpen     Decimal        @map("qty_open") @db.Decimal(19, 4)
+  /// active | released | fulfilled
+  status      String         @default("active")
+  refType     String         @map("ref_type")
+  refId       String         @map("ref_id")
+  createdBy   String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  closedAt    DateTime?      @map("closed_at") @db.Timestamptz
+  company     Company        @relation(fields: [companyId], references: [id])
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  warehouse   Warehouse      @relation(fields: [warehouseId], references: [id])
+
+  @@index([companyId, status])
+  @@index([variantId, warehouseId])
+  @@index([refType, refId])
+  @@index([warehouseId])
+  @@map("stock_reservations")
+}
+
+model ReorderLevel {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  variantId    String         @map("variant_id") @db.Uuid
+  warehouseId  String         @map("warehouse_id") @db.Uuid
+  /// Low-stock alert when on-hand falls to or below this.
+  reorderLevel Decimal        @map("reorder_level") @db.Decimal(19, 4)
+  /// Suggested purchase quantity.
+  reorderQty   Decimal        @default(0) @map("reorder_qty") @db.Decimal(19, 4)
+  version      Int            @default(1)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  company      Company        @relation(fields: [companyId], references: [id])
+  variant      ProductVariant @relation(fields: [variantId], references: [id])
+  warehouse    Warehouse      @relation(fields: [warehouseId], references: [id])
+
+  @@unique([variantId, warehouseId])
+  @@index([companyId])
+  @@index([warehouseId])
+  @@map("reorder_levels")
+}
+
+model StockTransfer {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  companyId       String              @map("company_id") @db.Uuid
+  transferNo      String              @map("transfer_no")
+  fromWarehouseId String              @map("from_warehouse_id") @db.Uuid
+  toWarehouseId   String              @map("to_warehouse_id") @db.Uuid
+  /// draft | in_transit | received | cancelled
+  status          String              @default("draft")
+  note            String?
+  dispatchedAt    DateTime?           @map("dispatched_at") @db.Timestamptz
+  dispatchedBy    String?             @map("dispatched_by") @db.Uuid
+  receivedAt      DateTime?           @map("received_at") @db.Timestamptz
+  receivedBy      String?             @map("received_by") @db.Uuid
+  cancelledAt     DateTime?           @map("cancelled_at") @db.Timestamptz
+  version         Int                 @default(1)
+  createdBy       String?             @map("created_by") @db.Uuid
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  company         Company             @relation(fields: [companyId], references: [id])
+  fromWarehouse   Warehouse           @relation("TransferFrom", fields: [fromWarehouseId], references: [id])
+  toWarehouse     Warehouse           @relation("TransferTo", fields: [toWarehouseId], references: [id])
+  lines           StockTransferLine[]
+
+  @@unique([companyId, transferNo])
+  @@index([companyId, status])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  companyId  String         @map("company_id") @db.Uuid
+  transferId String         @map("transfer_id") @db.Uuid
+  variantId  String         @map("variant_id") @db.Uuid
+  qty        Decimal        @db.Decimal(19, 4)
+  /// Cost of the stock that left the source warehouse (set at dispatch); the destination receives it at this cost.
+  unitCost   Decimal?       @map("unit_cost") @db.Decimal(19, 4)
+  transfer   StockTransfer  @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  variant    ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@unique([transferId, variantId])
+  @@index([companyId])
+  @@index([variantId])
+  @@map("stock_transfer_lines")
+}
+
+model StockAdjustment {
+  id                 String                @id @default(uuid(7)) @db.Uuid
+  companyId          String                @map("company_id") @db.Uuid
+  adjustmentNo       String                @map("adjustment_no")
+  warehouseId        String                @map("warehouse_id") @db.Uuid
+  /// count | damage | loss | found | expiry | other
+  reason             String
+  /// draft | pending_approval | posted | rejected | cancelled
+  status             String                @default("draft")
+  note               String?
+  workflowInstanceId String?               @map("workflow_instance_id") @db.Uuid
+  postedAt           DateTime?             @map("posted_at") @db.Timestamptz
+  version            Int                   @default(1)
+  createdBy          String?               @map("created_by") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company               @relation(fields: [companyId], references: [id])
+  warehouse          Warehouse             @relation(fields: [warehouseId], references: [id])
+  lines              StockAdjustmentLine[]
+
+  @@unique([companyId, adjustmentNo])
+  @@index([companyId, status])
+  @@index([warehouseId])
+  @@map("stock_adjustments")
+}
+
+model StockAdjustmentLine {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  companyId    String          @map("company_id") @db.Uuid
+  adjustmentId String          @map("adjustment_id") @db.Uuid
+  variantId    String          @map("variant_id") @db.Uuid
+  /// Signed: positive adds stock, negative removes it.
+  qtyChange    Decimal         @map("qty_change") @db.Decimal(19, 4)
+  /// Cost for increases; null = current average cost. Ignored for decreases (they leave at average cost).
+  unitCost     Decimal?        @map("unit_cost") @db.Decimal(19, 4)
+  adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  variant      ProductVariant  @relation(fields: [variantId], references: [id])
+
+  @@unique([adjustmentId, variantId])
+  @@index([companyId])
+  @@index([variantId])
+  @@map("stock_adjustment_lines")
+}
+
+
+// --- finance core ---------------------------------------------------------------------------------------------
+// Double-entry general ledger. Posted journal entries are immutable (triggers in migration 12); corrections are reversals.
+
+model GlAccountCategory {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  companyId       String      @map("company_id") @db.Uuid
+  code            String
+  name            String
+  /// operating | investing | financing: how accounts of this category appear in the cash flow statement (null = by account type).
+  cashFlowSection String?     @map("cash_flow_section")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  company         Company     @relation(fields: [companyId], references: [id])
+  accounts        GlAccount[]
+
+  @@unique([companyId, code])
+  @@map("gl_account_categories")
+}
+
+model GlAccount {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  companyId     String             @map("company_id") @db.Uuid
+  code          String
+  name          String
+  type          String // asset | liability | equity | revenue | expense
+  categoryId    String?            @map("category_id") @db.Uuid
+  parentId      String?            @map("parent_id") @db.Uuid
+  isPostable    Boolean            @default(true) @map("is_postable")
+  normalBalance String             @map("normal_balance") // debit | credit
+  isCash        Boolean            @default(false) @map("is_cash")
+  isActive      Boolean            @default(true) @map("is_active")
+  description   String?
+  version       Int                @default(1)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  company       Company            @relation(fields: [companyId], references: [id])
+  category      GlAccountCategory? @relation(fields: [categoryId], references: [id])
+  parent        GlAccount?         @relation("GlAccountTree", fields: [parentId], references: [id])
+  children      GlAccount[]        @relation("GlAccountTree")
+  lines         JournalLine[]
+  bankAccount   FinBankAccount?
+  payments      FinPayment[]
+
+  @@unique([companyId, code])
+  @@index([parentId])
+  @@map("gl_accounts")
+}
+
+model FiscalYear {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  companyId String         @map("company_id") @db.Uuid
+  name      String
+  startDate DateTime       @map("start_date") @db.Date
+  endDate   DateTime       @map("end_date") @db.Date
+  createdBy String?        @map("created_by") @db.Uuid
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  company   Company        @relation(fields: [companyId], references: [id])
+  periods   FiscalPeriod[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, startDate])
+  @@map("fiscal_years")
+}
+
+model FiscalPeriod {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  fiscalYearId String         @map("fiscal_year_id") @db.Uuid
+  number       Int
+  name         String
+  startDate    DateTime       @map("start_date") @db.Date
+  endDate      DateTime       @map("end_date") @db.Date
+  status       String         @default("open") // open | closed
+  closedAt     DateTime?      @map("closed_at") @db.Timestamptz
+  closedBy     String?        @map("closed_by") @db.Uuid
+  version      Int            @default(1)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  company      Company        @relation(fields: [companyId], references: [id])
+  fiscalYear   FiscalYear     @relation(fields: [fiscalYearId], references: [id])
+  entries      JournalEntry[]
+
+  @@unique([fiscalYearId, number])
+  @@index([companyId, startDate])
+  @@map("fiscal_periods")
+}
+
+model JournalEntry {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  companyId    String        @map("company_id") @db.Uuid
+  /// Allocated from the journal sequence when the entry is posted (drafts have none, so discarded drafts never burn numbers).
+  entryNo      String?       @map("entry_no")
+  entryDate    DateTime      @map("entry_date") @db.Date
+  periodId     String        @map("period_id") @db.Uuid
+  status       String        @default("draft") // draft | posted | reversed
+  sourceType   String?       @map("source_type")
+  sourceId     String?       @map("source_id")
+  reversesId   String?       @unique @map("reverses_id") @db.Uuid
+  reversedById String?       @map("reversed_by_id") @db.Uuid
+  description  String
+  postedAt     DateTime?     @map("posted_at") @db.Timestamptz
+  postedBy     String?       @map("posted_by") @db.Uuid
+  createdBy    String?       @map("created_by") @db.Uuid
+  version      Int           @default(1)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  company      Company       @relation(fields: [companyId], references: [id])
+  period       FiscalPeriod  @relation(fields: [periodId], references: [id])
+  reverses     JournalEntry? @relation("JournalReversal", fields: [reversesId], references: [id])
+  reversal     JournalEntry? @relation("JournalReversal")
+  lines        JournalLine[]
+  subledgerDocs FinSubledgerDoc[]
+  payments     FinPayment[]
+
+  @@unique([companyId, entryNo])
+  @@index([companyId, entryDate])
+  @@index([periodId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  companyId    String       @map("company_id") @db.Uuid
+  entryId      String       @map("entry_id") @db.Uuid
+  lineNo       Int          @map("line_no")
+  accountId    String       @map("account_id") @db.Uuid
+  debit        Decimal      @default(0) @db.Decimal(19, 4)
+  credit       Decimal      @default(0) @db.Decimal(19, 4)
+  memo         String?
+  branchId     String?      @map("branch_id") @db.Uuid
+  departmentId String?      @map("department_id") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  company      Company      @relation(fields: [companyId], references: [id])
+  entry        JournalEntry @relation(fields: [entryId], references: [id])
+  account      GlAccount    @relation(fields: [accountId], references: [id])
+  branch       Branch?      @relation(fields: [branchId], references: [id])
+  department   Department?  @relation(fields: [departmentId], references: [id])
+  bankMatch    FinStatementLine?
+
+  @@unique([entryId, lineNo])
+  @@index([companyId, accountId])
+  @@map("journal_lines")
+}
+
+/// Versioned: a rule set is never edited, a new version is created and activated (one active version per event type).
+model PostingRule {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  eventType     String    @map("event_type")
+  version       Int
+  name          String
+  mapping       Json
+  isActive      Boolean   @default(false) @map("is_active")
+  createdBy     String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deactivatedAt DateTime? @map("deactivated_at") @db.Timestamptz
+  company       Company   @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, eventType, version])
+  @@map("posting_rules")
+}
+
+model PostingFailure {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  eventId        String?   @map("event_id") @db.Uuid
+  eventType      String    @map("event_type")
+  payload        Json
+  errorCode      String    @map("error_code")
+  errorMessage   String    @map("error_message")
+  status         String    @default("open") // open | resolved
+  attempts       Int       @default(1)
+  lastAttemptAt  DateTime  @default(now()) @map("last_attempt_at") @db.Timestamptz
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz
+  journalEntryId String?   @map("journal_entry_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  company        Company   @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, eventId])
+  @@index([companyId, status])
+  @@map("posting_failures")
+}
+
+model FinBankAccount {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  glAccountId        String    @unique @map("gl_account_id") @db.Uuid
+  name               String
+  bankName           String    @map("bank_name")
+  branchName         String?   @map("branch_name")
+  /// AES-256-GCM ciphertext; the clear number is only returned to holders of accounting.bank.manage on explicit request.
+  accountNumberEnc   String    @map("account_number_enc")
+  /// HMAC blind index: uniqueness per company without storing the number in clear.
+  accountNumberHash  String    @map("account_number_hash")
+  accountNumberLast4 String    @map("account_number_last4")
+  currency           String    @db.Char(3)
+  isActive           Boolean   @default(true) @map("is_active")
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company   @relation(fields: [companyId], references: [id])
+  glAccount          GlAccount @relation(fields: [glAccountId], references: [id])
+  statementLines     FinStatementLine[]
+  reconciliations    FinReconciliation[]
+
+  @@unique([companyId, accountNumberHash])
+  @@map("fin_bank_accounts")
+}
+
+/// Pure configuration: no rate is ever seeded. A rate change is a new row with a later effective_from.
+model FinTaxCode {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  code            String
+  name            String
+  rate            Decimal   @db.Decimal(9, 6)
+  isInclusive     Boolean   @default(false) @map("is_inclusive")
+  effectiveFrom   DateTime  @map("effective_from") @db.Date
+  effectiveTo     DateTime? @map("effective_to") @db.Date
+  inputAccountId  String?   @map("input_account_id") @db.Uuid
+  outputAccountId String?   @map("output_account_id") @db.Uuid
+  isActive        Boolean   @default(true) @map("is_active")
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company         Company   @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, code, effectiveFrom])
+  @@map("fin_tax_codes")
+}
+
+/// AR (customer) and AP (supplier) open items. The counterparty is an opaque id owned by the CRM/procurement modules
+/// (no foreign key: finance never reads their tables); the name is a snapshot for statements.
+model FinSubledgerDoc {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  companyId      String          @map("company_id") @db.Uuid
+  ledger         String // ar | ap
+  kind           String // invoice | credit_note (ar); bill | debit_note (ap)
+  docNo          String          @map("doc_no")
+  partyId        String          @map("party_id") @db.Uuid
+  partyName      String          @map("party_name")
+  docDate        DateTime        @map("doc_date") @db.Date
+  dueDate        DateTime        @map("due_date") @db.Date
+  amount         Decimal         @db.Decimal(19, 4)
+  /// Sum of allocations against this document (settled for an invoice/bill, consumed for a note). Never above amount.
+  allocated      Decimal         @default(0) @db.Decimal(19, 4)
+  status         String          @default("open") // open | partial | settled | void
+  reference      String?
+  description    String?
+  sourceType     String?         @map("source_type")
+  sourceId       String?         @map("source_id")
+  journalEntryId String          @map("journal_entry_id") @db.Uuid
+  voidedAt       DateTime?       @map("voided_at") @db.Timestamptz
+  version        Int             @default(1)
+  createdBy      String?         @map("created_by") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  company        Company         @relation(fields: [companyId], references: [id])
+  journalEntry   JournalEntry    @relation(fields: [journalEntryId], references: [id])
+  receivedAllocs FinAllocation[] @relation("AllocTo")
+  givenAllocs    FinAllocation[] @relation("AllocFrom")
+
+  @@unique([companyId, ledger, partyId, docNo])
+  @@index([companyId, ledger, partyId, status])
+  @@index([companyId, ledger, dueDate])
+  @@map("fin_subledger_docs")
+}
+
+model FinPayment {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  companyId      String          @map("company_id") @db.Uuid
+  direction      String // receipt (money in, AR) | payment (money out, AP)
+  paymentNo      String          @map("payment_no")
+  partyId        String          @map("party_id") @db.Uuid
+  partyName      String          @map("party_name")
+  paymentDate    DateTime        @map("payment_date") @db.Date
+  amount         Decimal         @db.Decimal(19, 4)
+  allocated      Decimal         @default(0) @db.Decimal(19, 4)
+  method         String
+  reference      String?
+  cashAccountId  String          @map("cash_account_id") @db.Uuid
+  status         String          @default("posted") // posted | void
+  sourceType     String?         @map("source_type")
+  sourceId       String?         @map("source_id")
+  journalEntryId String          @map("journal_entry_id") @db.Uuid
+  voidedAt       DateTime?       @map("voided_at") @db.Timestamptz
+  version        Int             @default(1)
+  createdBy      String?         @map("created_by") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  company        Company         @relation(fields: [companyId], references: [id])
+  cashAccount    GlAccount       @relation(fields: [cashAccountId], references: [id])
+  journalEntry   JournalEntry    @relation(fields: [journalEntryId], references: [id])
+  allocations    FinAllocation[]
+
+  @@unique([companyId, direction, paymentNo])
+  @@index([companyId, direction, partyId])
+  @@map("fin_payments")
+}
+
+/// Append-only. Exactly one of payment_id (cash applied) or from_doc_id (credit/debit note applied) is set.
+model FinAllocation {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  companyId   String           @map("company_id") @db.Uuid
+  paymentId   String?          @map("payment_id") @db.Uuid
+  fromDocId   String?          @map("from_doc_id") @db.Uuid
+  toDocId     String           @map("to_doc_id") @db.Uuid
+  amount      Decimal          @db.Decimal(19, 4)
+  allocatedAt DateTime         @default(now()) @map("allocated_at") @db.Timestamptz
+  allocatedBy String?          @map("allocated_by") @db.Uuid
+  company     Company          @relation(fields: [companyId], references: [id])
+  payment     FinPayment?      @relation(fields: [paymentId], references: [id])
+  fromDoc     FinSubledgerDoc? @relation("AllocFrom", fields: [fromDocId], references: [id])
+  toDoc       FinSubledgerDoc  @relation("AllocTo", fields: [toDocId], references: [id])
+
+  @@index([toDocId])
+  @@index([paymentId])
+  @@map("fin_allocations")
+}
+
+model FinReconciliation {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  companyId        String             @map("company_id") @db.Uuid
+  bankAccountId    String             @map("bank_account_id") @db.Uuid
+  statementDate    DateTime           @map("statement_date") @db.Date
+  statementBalance Decimal            @map("statement_balance") @db.Decimal(19, 4)
+  /// General ledger balance of the bank account at statement_date, frozen when the reconciliation is completed.
+  bookBalance      Decimal?           @map("book_balance") @db.Decimal(19, 4)
+  status           String             @default("draft") // draft | completed
+  completedAt      DateTime?          @map("completed_at") @db.Timestamptz
+  completedBy      String?            @map("completed_by") @db.Uuid
+  createdBy        String?            @map("created_by") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  company          Company            @relation(fields: [companyId], references: [id])
+  bankAccount      FinBankAccount     @relation(fields: [bankAccountId], references: [id])
+  lines            FinStatementLine[]
+
+  @@index([bankAccountId, status])
+  @@map("fin_reconciliations")
+}
+
+model FinStatementLine {
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  companyId            String             @map("company_id") @db.Uuid
+  bankAccountId        String             @map("bank_account_id") @db.Uuid
+  lineDate             DateTime           @map("line_date") @db.Date
+  description          String
+  /// Signed from the company's point of view: positive = money into the account (a GL debit).
+  amount               Decimal            @db.Decimal(19, 4)
+  reference            String?
+  lineHash             String             @map("line_hash")
+  matchedJournalLineId String?            @unique @map("matched_journal_line_id") @db.Uuid
+  matchedAt            DateTime?          @map("matched_at") @db.Timestamptz
+  matchedBy            String?            @map("matched_by") @db.Uuid
+  reconciliationId     String?            @map("reconciliation_id") @db.Uuid
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  company              Company            @relation(fields: [companyId], references: [id])
+  bankAccount          FinBankAccount     @relation(fields: [bankAccountId], references: [id])
+  matchedJournalLine   JournalLine?       @relation(fields: [matchedJournalLineId], references: [id])
+  reconciliation       FinReconciliation? @relation(fields: [reconciliationId], references: [id])
+
+  @@unique([bankAccountId, lineHash])
+  @@index([bankAccountId, lineDate])
+  @@map("fin_statement_lines")
+}
+
+
+// --- projects ---------------------------------------------------------------
+model Project {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  projectNo   String   @map("project_no")
+  name        String
+  description String?
+  clientName  String?  @map("client_name")
+  status      String   @default("planning") // planning | active | on_hold | completed | cancelled
+  startDate   DateTime? @map("start_date") @db.Date
+  endDate     DateTime? @map("end_date") @db.Date
+  managerId   String?  @map("manager_id") @db.Uuid
+  branchId    String?  @map("branch_id") @db.Uuid
+  isBillable  Boolean  @default(true) @map("is_billable")
+  /// Planned effort; the money budget lives in project_budget_lines.
+  budgetHours Decimal? @map("budget_hours") @db.Decimal(10, 2)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+  version     Int      @default(1)
+  createdBy   String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company  @relation(fields: [companyId], references: [id])
+  manager     Employee? @relation("ProjectManager", fields: [managerId], references: [id])
+  branch      Branch?  @relation(fields: [branchId], references: [id])
+  members     ProjectMember[]
+  tasks       ProjectTask[]
+  milestones  ProjectMilestone[]
+  budgetLines ProjectBudgetLine[]
+  expenses    ProjectExpense[]
+  costEntries ProjectCostEntry[]
+  timeEntries TimeEntry[]
+
+  @@unique([companyId, projectNo])
+  @@index([companyId, status])
+  @@index([managerId])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  projectId     String    @map("project_id") @db.Uuid
+  employeeId    String    @map("employee_id") @db.Uuid
+  role          String    @default("member") // lead | member
+  /// Optional per-project cost rate; overrides the employee general cost rate. Sensitive: never shown to plain members.
+  costRate      Decimal?  @map("cost_rate") @db.Decimal(19, 4)
+  allocationPct Decimal   @default(100) @map("allocation_pct") @db.Decimal(5, 2)
+  isActive      Boolean   @default(true) @map("is_active")
+  joinedOn      DateTime  @default(now()) @map("joined_on") @db.Date
+  version       Int       @default(1)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company       Company   @relation(fields: [companyId], references: [id])
+  project       Project   @relation(fields: [projectId], references: [id])
+  employee      Employee  @relation(fields: [employeeId], references: [id])
+
+  @@unique([projectId, employeeId])
+  @@index([employeeId])
+  @@map("project_members")
+}
+
+model ProjectMilestone {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  projectId   String    @map("project_id") @db.Uuid
+  name        String
+  description String?
+  dueDate     DateTime  @map("due_date") @db.Date
+  status      String    @default("pending") // pending | achieved
+  achievedAt  DateTime? @map("achieved_at") @db.Timestamptz
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company   @relation(fields: [companyId], references: [id])
+  project     Project   @relation(fields: [projectId], references: [id])
+  tasks       ProjectTask[]
+
+  @@index([projectId, dueDate])
+  @@map("project_milestones")
+}
+
+model ProjectTask {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  projectId     String    @map("project_id") @db.Uuid
+  taskNo        Int       @map("task_no")
+  milestoneId   String?   @map("milestone_id") @db.Uuid
+  title         String
+  description   String?
+  status        String    @default("todo") // todo | in_progress | blocked | in_review | done | cancelled
+  priority      String    @default("medium") // low | medium | high | urgent
+  assigneeId    String?   @map("assignee_id") @db.Uuid
+  estimateHours Decimal?  @map("estimate_hours") @db.Decimal(8, 2)
+  startDate     DateTime? @map("start_date") @db.Date
+  dueDate       DateTime? @map("due_date") @db.Date
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz
+  version       Int       @default(1)
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company       Company   @relation(fields: [companyId], references: [id])
+  project       Project   @relation(fields: [projectId], references: [id])
+  milestone     ProjectMilestone? @relation(fields: [milestoneId], references: [id])
+  assignee      Employee? @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  predecessors  ProjectTaskDependency[] @relation("DependentTask")
+  successors    ProjectTaskDependency[] @relation("PredecessorTask")
+  comments      ProjectTaskComment[]
+  timeEntries   TimeEntry[]
+
+  @@unique([projectId, taskNo])
+  @@index([projectId, status])
+  @@index([assigneeId, status])
+  @@map("project_tasks")
+}
+
+/// "taskId cannot start until dependsOnTaskId is done" (finish-to-start). Cycles are refused by the service under a project lock.
+model ProjectTaskDependency {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  companyId       String      @map("company_id") @db.Uuid
+  projectId       String      @map("project_id") @db.Uuid
+  taskId          String      @map("task_id") @db.Uuid
+  dependsOnTaskId String      @map("depends_on_task_id") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  company         Company     @relation(fields: [companyId], references: [id])
+  task            ProjectTask @relation("DependentTask", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn       ProjectTask @relation("PredecessorTask", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@index([dependsOnTaskId])
+  @@map("project_task_dependencies")
+}
+
+model ProjectTaskComment {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  companyId String      @map("company_id") @db.Uuid
+  taskId    String      @map("task_id") @db.Uuid
+  authorId  String      @map("author_id") @db.Uuid
+  body      String
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  company   Company     @relation(fields: [companyId], references: [id])
+  task      ProjectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@map("project_task_comments")
+}
+
+/// Budget per cost category (labour, materials, travel, subcontract, other). The total budget is their sum.
+model ProjectBudgetLine {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  category  String
+  amount    Decimal  @db.Decimal(19, 4)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  company   Company  @relation(fields: [companyId], references: [id])
+  project   Project  @relation(fields: [projectId], references: [id])
+
+  @@unique([projectId, category])
+  @@map("project_budget_lines")
+}
+
+/// Effective-dated general cost rate per employee (cost to the company per hour, not a billing rate). Sensitive.
+model ProjectCostRate {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  employeeId    String   @map("employee_id") @db.Uuid
+  hourlyRate    Decimal  @map("hourly_rate") @db.Decimal(19, 4)
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  createdBy     String   @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  company       Company  @relation(fields: [companyId], references: [id])
+  employee      Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, effectiveFrom])
+  @@map("project_cost_rates")
+}
+
+model Timesheet {
+  id                 String      @id @default(uuid(7)) @db.Uuid
+  companyId          String      @map("company_id") @db.Uuid
+  timesheetNo        String      @map("timesheet_no")
+  employeeId         String      @map("employee_id") @db.Uuid
+  periodStart        DateTime    @map("period_start") @db.Date
+  periodEnd          DateTime    @map("period_end") @db.Date
+  status             String      @default("draft") // draft | submitted | approved | rejected | cancelled
+  totalHours         Decimal     @default(0) @map("total_hours") @db.Decimal(8, 2)
+  workflowInstanceId String?     @map("workflow_instance_id") @db.Uuid
+  submittedAt        DateTime?   @map("submitted_at") @db.Timestamptz
+  decidedAt          DateTime?   @map("decided_at") @db.Timestamptz
+  reversedAt         DateTime?   @map("reversed_at") @db.Timestamptz
+  version            Int         @default(1)
+  createdBy          String      @map("created_by") @db.Uuid
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company     @relation(fields: [companyId], references: [id])
+  employee           Employee    @relation(fields: [employeeId], references: [id])
+  entries            TimeEntry[]
+
+  @@unique([companyId, timesheetNo])
+  @@index([employeeId, status])
+  @@index([companyId, periodStart])
+  @@map("timesheets")
+}
+
+model TimeEntry {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  companyId   String      @map("company_id") @db.Uuid
+  timesheetId String      @map("timesheet_id") @db.Uuid
+  employeeId  String      @map("employee_id") @db.Uuid
+  projectId   String      @map("project_id") @db.Uuid
+  taskId      String?     @map("task_id") @db.Uuid
+  workDate    DateTime    @map("work_date") @db.Date
+  hours       Decimal     @db.Decimal(5, 2)
+  isBillable  Boolean     @default(true) @map("is_billable")
+  description String?
+  /// Frozen when the timesheet is approved (the cost rate then in force); null before approval.
+  costRate    Decimal?    @map("cost_rate") @db.Decimal(19, 4)
+  costAmount  Decimal?    @map("cost_amount") @db.Decimal(19, 4)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  company     Company     @relation(fields: [companyId], references: [id])
+  timesheet   Timesheet   @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
+  employee    Employee    @relation(fields: [employeeId], references: [id])
+  project     Project     @relation(fields: [projectId], references: [id])
+  task        ProjectTask? @relation(fields: [taskId], references: [id])
+
+  @@index([timesheetId])
+  @@index([projectId, workDate])
+  @@index([employeeId, workDate])
+  @@map("time_entries")
+}
+
+model ProjectExpense {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  projectId   String    @map("project_id") @db.Uuid
+  category    String // materials | travel | subcontract | other
+  expenseDate DateTime  @map("expense_date") @db.Date
+  description String
+  amount      Decimal   @db.Decimal(19, 4)
+  reference   String?
+  status      String    @default("recorded") // recorded | voided
+  voidedAt    DateTime? @map("voided_at") @db.Timestamptz
+  voidReason  String?   @map("void_reason")
+  createdBy   String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  company     Company   @relation(fields: [companyId], references: [id])
+  project     Project   @relation(fields: [projectId], references: [id])
+
+  @@index([projectId, expenseDate])
+  @@map("project_expenses")
+}
+
+/// Append-only cost actuals. Labour rows come from approved timesheets (I16), expense rows from recorded expenses;
+/// undoing either posts a reversal row with negated amount and hours. Actuals are always the SUM of these rows.
+model ProjectCostEntry {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  seq           Int       @unique @default(autoincrement())
+  companyId     String    @map("company_id") @db.Uuid
+  projectId     String    @map("project_id") @db.Uuid
+  employeeId    String?   @map("employee_id") @db.Uuid
+  category      String // labour | materials | travel | subcontract | other
+  kind          String // posting | reversal
+  sourceType    String    @map("source_type") // time_entry | expense
+  sourceId      String    @map("source_id") @db.Uuid
+  amount        Decimal   @db.Decimal(19, 4)
+  hours         Decimal   @default(0) @db.Decimal(10, 2)
+  effectiveDate DateTime  @map("effective_date") @db.Date
+  note          String?
+  createdBy     String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  company       Company   @relation(fields: [companyId], references: [id])
+  project       Project   @relation(fields: [projectId], references: [id])
+  employee      Employee? @relation(fields: [employeeId], references: [id])
+
+  @@index([projectId, category])
+  @@index([projectId, effectiveDate])
+  @@map("project_cost_entries")
+}
