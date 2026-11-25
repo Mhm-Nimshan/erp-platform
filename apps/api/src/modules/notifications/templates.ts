@@ -53,6 +53,37 @@ export const DEFAULT_TEMPLATES: Record<string, TemplateDef> = {
     title: 'Lead assigned: {{leadNo}}',
     body: '{{actorName}} assigned you the lead {{leadNo}} ({{leadName}}).',
   },
+  // --- recruitment ---
+  'recruitment.interview_scheduled': {
+    title: 'Interview scheduled: {{candidateName}}',
+    body: 'You are on the panel for {{candidateName}} ({{vacancyTitle}}) on {{scheduledAt}} ({{mode}}, {{location}}).',
+    emailSubject: 'Interview scheduled: {{candidateName}}',
+  },
+  'recruitment.interview_cancelled': {
+    title: 'Interview cancelled: {{candidateName}}',
+    body: 'The interview for {{candidateName}} ({{vacancyTitle}}) planned for {{scheduledAt}} was cancelled.',
+  },
+  'recruitment.stage_changed': {
+    title: 'Candidate moved: {{candidateName}}',
+    body: '{{candidateName}} moved from {{fromStage}} to {{toStage}} for {{vacancyTitle}} ({{vacancyNo}}).',
+  },
+  // --- performance ---
+  'performance.self_assessment_due': {
+    title: 'Self assessment due: {{cycleName}}',
+    body: 'Your self assessment for "{{cycleName}}" ({{appraisalNo}}) is due on {{dueDate}}. Please complete and submit it.',
+  },
+  'performance.manager_assessment_due': {
+    title: 'Manager assessment due: {{employeeName}}',
+    body: 'The assessment of {{employeeName}} for "{{cycleName}}" ({{appraisalNo}}) is due on {{dueDate}}.',
+  },
+  'performance.appraisal_finalized': {
+    title: 'Your appraisal is ready: {{cycleName}}',
+    body: 'Your appraisal {{appraisalNo}} for "{{cycleName}}" has been finalised. Please review it and acknowledge it.',
+  },
+  'performance.feedback_requested': {
+    title: 'Feedback requested about {{subjectName}}',
+    body: '{{requesterName}} asked you for feedback about {{subjectName}} ({{cycleName}}). {{anonymityNote}}',
+  },
 };
 
 export const NOTIFICATION_TYPES = Object.keys(DEFAULT_TEMPLATES);

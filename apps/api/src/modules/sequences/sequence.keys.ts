@@ -30,6 +30,11 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   project: { prefix: 'PRJ-', padding: 4, resetPeriod: 'never', description: 'Project' },
   // --- attendance ---
   attendance_correction: { prefix: 'ATC-', padding: 5, resetPeriod: 'never', description: 'Attendance correction' },
+  // --- recruitment ---
+  vacancy: { prefix: 'VAC-', padding: 5, resetPeriod: 'never', description: 'Job vacancy' },
+  // --- performance ---
+  appraisal: { prefix: 'APR-', padding: 5, resetPeriod: 'never', description: 'Performance appraisal' },
+  training_record: { prefix: 'TRN-', padding: 5, resetPeriod: 'never', description: 'Training record' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

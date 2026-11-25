@@ -55,6 +55,18 @@ model Company {
   crmActivities         CrmActivity[]
   crmCampaigns          CrmCampaign[]
   crmTickets            CrmTicket[]
+  // --- performance ---
+  perfRatingLevels      PerfRatingLevel[]
+  perfCompetencies      PerfCompetency[]
+  perfKpis              PerfKpi[]
+  perfCycles            PerfCycle[]
+  perfCycleCompetencies PerfCycleCompetency[]
+  perfAppraisals        PerfAppraisal[]
+  perfAppraisalRatings  PerfAppraisalRating[]
+  perfAppraisalHistory  PerfAppraisalHistory[]
+  perfGoals             PerfGoal[]
+  perfFeedback          PerfFeedback[]
+  trainingRecords       TrainingRecord[]
 
   @@map("companies")
 }
@@ -636,6 +648,12 @@ model Employee {
   attPunches       AttendancePunch[]
   attRecords       AttendanceRecord[]
   attCorrections   AttendanceCorrection[]
+  // --- performance ---
+  perfAppraisals    PerfAppraisal[]
+  perfGoals         PerfGoal[]
+  perfFeedbackAbout PerfFeedback[]   @relation("FeedbackSubject")
+  perfFeedbackGiven PerfFeedback[]   @relation("FeedbackReviewer")
+  trainingRecords   TrainingRecord[]
 
   @@unique([companyId, employeeNo])
   @@unique([companyId, nationalIdHash])
@@ -1373,3 +1391,494 @@ model CrmTicketHistory {
   @@index([ticketId, seq])
   @@map("crm_ticket_history")
 }
+
+
+// ---------------------------------------------------------------------------
+// --- recruitment ---
+// HRM: recruitment. Foreign keys to companies, employees and branches are declared in the migration SQL only
+// (no back-relations on shared models), so this block merges without touching Company/Employee/Branch.
+// ---------------------------------------------------------------------------
+
+/// A company hiring pipeline, editable. kind = initial | in_progress | hired | rejected; at most one active initial/hired/rejected stage.
+model RecruitmentStage {
+  id           String                   @id @default(uuid(7)) @db.Uuid
+  companyId    String                   @map("company_id") @db.Uuid
+  code         String
+  name         String
+  kind         String                   @default("in_progress")
+  position     Int
+  isActive     Boolean                  @default(true) @map("is_active")
+  version      Int                      @default(1)
+  createdAt    DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+  applications RecruitmentApplication[]
+
+  @@unique([companyId, code])
+  @@map("recruitment_stages")
+}
+
+model Vacancy {
+  id                 String                   @id @default(uuid(7)) @db.Uuid
+  companyId          String                   @map("company_id") @db.Uuid
+  vacancyNo          String                   @map("vacancy_no")
+  title              String
+  departmentId       String                   @map("department_id") @db.Uuid
+  designationId      String                   @map("designation_id") @db.Uuid
+  branchId           String                   @map("branch_id") @db.Uuid
+  hiringManagerId    String?                  @map("hiring_manager_id") @db.Uuid
+  headcount          Int
+  /// Number of hires made against this vacancy; only changed by the hire flow under a row lock.
+  filledCount        Int                      @default(0) @map("filled_count")
+  employmentType     String                   @map("employment_type")
+  description        String?
+  status             String                   @default("draft") // draft | pending_approval | open | on_hold | closed | filled
+  workflowInstanceId String?                  @map("workflow_instance_id") @db.Uuid
+  openedAt           DateTime?                @map("opened_at") @db.Timestamptz
+  closedAt           DateTime?                @map("closed_at") @db.Timestamptz
+  closeReason        String?                  @map("close_reason")
+  version            Int                      @default(1)
+  createdBy          String                   @map("created_by") @db.Uuid
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+  applications       RecruitmentApplication[]
+
+  @@unique([companyId, vacancyNo])
+  @@index([companyId, status])
+  @@map("vacancies")
+}
+
+/// Personal data (PII). Anonymising wipes the personal fields and keeps source/status for statistics.
+model Candidate {
+  id              String                   @id @default(uuid(7)) @db.Uuid
+  companyId       String                   @map("company_id") @db.Uuid
+  firstName       String                   @map("first_name")
+  lastName        String                   @map("last_name")
+  email           String?
+  /// lower-cased, trimmed email used for duplicate detection
+  emailNorm       String?                  @map("email_norm")
+  phone           String?
+  /// digits only with the country calling code, used for duplicate detection
+  phoneNorm       String?                  @map("phone_norm")
+  source          String
+  sourceDetail    String?                  @map("source_detail")
+  currentEmployer String?                  @map("current_employer")
+  notes           String?
+  consentGiven    Boolean                  @default(false) @map("consent_given")
+  consentAt       DateTime?                @map("consent_at") @db.Timestamptz
+  retentionUntil  DateTime?                @map("retention_until") @db.Date
+  status          String                   @default("active") // active | anonymised
+  anonymisedAt    DateTime?                @map("anonymised_at") @db.Timestamptz
+  version         Int                      @default(1)
+  createdBy       String                   @map("created_by") @db.Uuid
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+  applications    RecruitmentApplication[]
+
+  @@index([companyId, status])
+  @@map("candidates")
+}
+
+model RecruitmentApplication {
+  id              String                    @id @default(uuid(7)) @db.Uuid
+  companyId       String                    @map("company_id") @db.Uuid
+  candidateId     String                    @map("candidate_id") @db.Uuid
+  vacancyId       String                    @map("vacancy_id") @db.Uuid
+  stageId         String                    @map("stage_id") @db.Uuid
+  status          String                    @default("active") // active | rejected | hired (follows the stage kind)
+  rejectionReason String?                   @map("rejection_reason")
+  notes           String?
+  appliedAt       DateTime                  @default(now()) @map("applied_at") @db.Timestamptz
+  decidedAt       DateTime?                 @map("decided_at") @db.Timestamptz
+  hiredEmployeeId String?                   @map("hired_employee_id") @db.Uuid
+  version         Int                       @default(1)
+  createdBy       String                    @map("created_by") @db.Uuid
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                  @updatedAt @map("updated_at") @db.Timestamptz
+  candidate       Candidate                 @relation(fields: [candidateId], references: [id])
+  vacancy         Vacancy                   @relation(fields: [vacancyId], references: [id])
+  stage           RecruitmentStage          @relation(fields: [stageId], references: [id])
+  history         ApplicationStageHistory[]
+  interviews      Interview[]
+  offers          JobOffer[]
+
+  @@unique([candidateId, vacancyId])
+  @@index([vacancyId, status])
+  @@index([companyId, stageId])
+  @@map("recruitment_applications")
+}
+
+/// Append-only (trigger + revoked grants in the migration). Stage codes are snapshotted so reports survive renames.
+model ApplicationStageHistory {
+  id            String                 @id @default(uuid(7)) @db.Uuid
+  seq           Int                    @unique @default(autoincrement())
+  companyId     String                 @map("company_id") @db.Uuid
+  applicationId String                 @map("application_id") @db.Uuid
+  fromStageId   String?                @map("from_stage_id") @db.Uuid
+  toStageId     String                 @map("to_stage_id") @db.Uuid
+  fromCode      String?                @map("from_code")
+  toCode        String                 @map("to_code")
+  changedBy     String?                @map("changed_by") @db.Uuid
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  application   RecruitmentApplication @relation(fields: [applicationId], references: [id])
+
+  @@index([applicationId, seq])
+  @@index([companyId, toCode])
+  @@map("application_stage_history")
+}
+
+model Interview {
+  id              String                 @id @default(uuid(7)) @db.Uuid
+  companyId       String                 @map("company_id") @db.Uuid
+  applicationId   String                 @map("application_id") @db.Uuid
+  scheduledAt     DateTime               @map("scheduled_at") @db.Timestamptz
+  durationMinutes Int                    @map("duration_minutes")
+  mode            String // in_person | phone | video
+  location        String?
+  status          String                 @default("scheduled") // scheduled | completed | cancelled
+  version         Int                    @default(1)
+  createdBy       String                 @map("created_by") @db.Uuid
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+  application     RecruitmentApplication @relation(fields: [applicationId], references: [id])
+  panel           InterviewPanelMember[]
+  feedback        InterviewFeedback[]
+
+  @@index([applicationId])
+  @@index([companyId, scheduledAt])
+  @@map("interviews")
+}
+
+model InterviewPanelMember {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  interviewId String    @map("interview_id") @db.Uuid
+  employeeId  String    @map("employee_id") @db.Uuid
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  @@unique([interviewId, employeeId])
+  @@index([employeeId])
+  @@map("interview_panel_members")
+}
+
+model InterviewFeedback {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  interviewId    String    @map("interview_id") @db.Uuid
+  interviewerId  String    @map("interviewer_id") @db.Uuid
+  rating         Int
+  recommendation String // strong_yes | yes | no | strong_no
+  comments       String?
+  status         String    @default("draft") // draft | submitted (submitted is final)
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  interview      Interview @relation(fields: [interviewId], references: [id])
+
+  @@unique([interviewId, interviewerId])
+  @@map("interview_feedback")
+}
+
+/// The offered salary is an amount only (no pay structure); it is never copied to the employee record.
+model JobOffer {
+  id                 String                 @id @default(uuid(7)) @db.Uuid
+  companyId          String                 @map("company_id") @db.Uuid
+  applicationId      String                 @map("application_id") @db.Uuid
+  offeredSalary      Decimal                @map("offered_salary") @db.Decimal(19, 4)
+  currency           String                 @db.Char(3)
+  startDate          DateTime               @map("start_date") @db.Date
+  expiryDate         DateTime               @map("expiry_date") @db.Date
+  notes              String?
+  status             String                 @default("draft") // draft | pending_approval | approved | sent | accepted | declined | expired | cancelled
+  workflowInstanceId String?                @map("workflow_instance_id") @db.Uuid
+  sentAt             DateTime?              @map("sent_at") @db.Timestamptz
+  respondedAt        DateTime?              @map("responded_at") @db.Timestamptz
+  declineReason      String?                @map("decline_reason")
+  hiredEmployeeId    String?                @map("hired_employee_id") @db.Uuid
+  hiredAt            DateTime?              @map("hired_at") @db.Timestamptz
+  version            Int                    @default(1)
+  createdBy          String                 @map("created_by") @db.Uuid
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+  application        RecruitmentApplication @relation(fields: [applicationId], references: [id])
+
+  @@index([applicationId])
+  @@index([companyId, status])
+  @@map("job_offers")
+}
+
+
+// ============================================================================
+// --- performance --- (HR performance management and training; migration 00000000000015)
+// ============================================================================
+
+/// One level of the company rating scale; values are 1..N without gaps.
+model PerfRatingLevel {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  value       Int
+  label       String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company  @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, value])
+  @@map("performance_rating_levels")
+}
+
+model PerfCompetency {
+  id          String                @id @default(uuid(7)) @db.Uuid
+  companyId   String                @map("company_id") @db.Uuid
+  code        String
+  name        String
+  description String?
+  isActive    Boolean               @default(true) @map("is_active")
+  version     Int                   @default(1)
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company               @relation(fields: [companyId], references: [id])
+  cycles      PerfCycleCompetency[]
+  ratings     PerfAppraisalRating[]
+
+  @@unique([companyId, code])
+  @@map("performance_competencies")
+}
+
+model PerfKpi {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  companyId   String     @map("company_id") @db.Uuid
+  code        String
+  name        String
+  unit        String
+  /// higher_better | lower_better | target
+  targetType  String     @map("target_type")
+  description String?
+  isActive    Boolean    @default(true) @map("is_active")
+  version     Int        @default(1)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  company     Company    @relation(fields: [companyId], references: [id])
+  goals       PerfGoal[]
+
+  @@unique([companyId, code])
+  @@map("performance_kpis")
+}
+
+model PerfCycle {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  companyId      String                @map("company_id") @db.Uuid
+  name           String
+  periodStart    DateTime              @map("period_start") @db.Date
+  periodEnd      DateTime              @map("period_end") @db.Date
+  /// draft | open | closed
+  status         String                @default("draft")
+  selfDueDate    DateTime?             @map("self_due_date") @db.Date
+  managerDueDate DateTime?             @map("manager_due_date") @db.Date
+  /// Share of the overall score that comes from goals (the rest from competencies), in percent.
+  goalsShare     Decimal               @default(70) @map("goals_share") @db.Decimal(5, 2)
+  /// { departmentIds?, branchIds?, employmentTypes?, employeeIds? }; empty means every live employee.
+  scope          Json                  @default("{}")
+  openedAt       DateTime?             @map("opened_at") @db.Timestamptz
+  closedAt       DateTime?             @map("closed_at") @db.Timestamptz
+  version        Int                   @default(1)
+  createdBy      String?               @map("created_by") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  company        Company               @relation(fields: [companyId], references: [id])
+  competencies   PerfCycleCompetency[]
+  appraisals     PerfAppraisal[]
+  goals          PerfGoal[]
+  feedback       PerfFeedback[]
+
+  @@unique([companyId, name])
+  @@index([companyId, status])
+  @@map("performance_cycles")
+}
+
+model PerfCycleCompetency {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  cycleId      String         @map("cycle_id") @db.Uuid
+  competencyId String         @map("competency_id") @db.Uuid
+  weight       Decimal        @db.Decimal(5, 2)
+  company      Company        @relation(fields: [companyId], references: [id])
+  cycle        PerfCycle      @relation(fields: [cycleId], references: [id])
+  competency   PerfCompetency @relation(fields: [competencyId], references: [id])
+
+  @@unique([cycleId, competencyId])
+  @@map("performance_cycle_competencies")
+}
+
+model PerfAppraisal {
+  id                 String                 @id @default(uuid(7)) @db.Uuid
+  companyId          String                 @map("company_id") @db.Uuid
+  appraisalNo        String                 @map("appraisal_no")
+  cycleId            String                 @map("cycle_id") @db.Uuid
+  employeeId         String                 @map("employee_id") @db.Uuid
+  /// draft | self_submitted | manager_submitted | calibrated | finalized | acknowledged
+  status             String                 @default("draft")
+  selfScore          Decimal?               @map("self_score") @db.Decimal(6, 2)
+  managerScore       Decimal?               @map("manager_score") @db.Decimal(6, 2)
+  calibratedScore    Decimal?               @map("calibrated_score") @db.Decimal(6, 2)
+  calibrationNote    String?                @map("calibration_note")
+  finalScore         Decimal?               @map("final_score") @db.Decimal(6, 2)
+  finalRatingValue   Int?                   @map("final_rating_value")
+  finalRatingLabel   String?                @map("final_rating_label")
+  selfComment        String?                @map("self_comment")
+  managerComment     String?                @map("manager_comment")
+  finalSummary       String?                @map("final_summary")
+  ackComment         String?                @map("ack_comment")
+  selfSubmittedAt    DateTime?              @map("self_submitted_at") @db.Timestamptz
+  managerSubmittedAt DateTime?              @map("manager_submitted_at") @db.Timestamptz
+  managerSubmittedBy String?                @map("manager_submitted_by") @db.Uuid
+  calibratedAt       DateTime?              @map("calibrated_at") @db.Timestamptz
+  calibratedBy       String?                @map("calibrated_by") @db.Uuid
+  finalizedAt        DateTime?              @map("finalized_at") @db.Timestamptz
+  finalizedBy        String?                @map("finalized_by") @db.Uuid
+  acknowledgedAt     DateTime?              @map("acknowledged_at") @db.Timestamptz
+  selfRemindedAt     DateTime?              @map("self_reminded_at") @db.Timestamptz
+  managerRemindedAt  DateTime?              @map("manager_reminded_at") @db.Timestamptz
+  version            Int                    @default(1)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company                @relation(fields: [companyId], references: [id])
+  cycle              PerfCycle              @relation(fields: [cycleId], references: [id])
+  employee           Employee               @relation(fields: [employeeId], references: [id])
+  ratings            PerfAppraisalRating[]
+  history            PerfAppraisalHistory[]
+
+  @@unique([cycleId, employeeId])
+  @@unique([companyId, appraisalNo])
+  @@index([employeeId])
+  @@index([companyId, status])
+  @@map("performance_appraisals")
+}
+
+model PerfAppraisalRating {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  companyId    String          @map("company_id") @db.Uuid
+  appraisalId  String          @map("appraisal_id") @db.Uuid
+  /// self | manager
+  raterRole    String          @map("rater_role")
+  goalId       String?         @map("goal_id") @db.Uuid
+  competencyId String?         @map("competency_id") @db.Uuid
+  rating       Int
+  comment      String?
+  /// Weight in force when the assessment was submitted (0 while it is still a draft).
+  weight       Decimal         @default(0) @db.Decimal(5, 2)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  company      Company         @relation(fields: [companyId], references: [id])
+  appraisal    PerfAppraisal   @relation(fields: [appraisalId], references: [id])
+  goal         PerfGoal?       @relation(fields: [goalId], references: [id])
+  competency   PerfCompetency? @relation(fields: [competencyId], references: [id])
+
+  @@index([appraisalId, raterRole])
+  @@map("performance_appraisal_ratings")
+}
+
+/// Append-only: every appraisal transition is one row (trigger + revoked grants in the migration).
+model PerfAppraisalHistory {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  seq         Int           @unique @default(autoincrement())
+  companyId   String        @map("company_id") @db.Uuid
+  appraisalId String        @map("appraisal_id") @db.Uuid
+  fromStatus  String?       @map("from_status")
+  toStatus    String        @map("to_status")
+  actorUserId String        @map("actor_user_id") @db.Uuid
+  note        String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  company     Company       @relation(fields: [companyId], references: [id])
+  appraisal   PerfAppraisal @relation(fields: [appraisalId], references: [id])
+
+  @@index([appraisalId, seq])
+  @@map("performance_appraisal_history")
+}
+
+model PerfGoal {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  companyId       String                @map("company_id") @db.Uuid
+  cycleId         String                @map("cycle_id") @db.Uuid
+  employeeId      String                @map("employee_id") @db.Uuid
+  title           String
+  description     String?
+  /// Percent of the employee goal total; the active goals of one employee in one cycle sum to at most 100.
+  weight          Decimal               @db.Decimal(5, 2)
+  targetValue     Decimal?              @map("target_value") @db.Decimal(19, 4)
+  dueDate         DateTime              @map("due_date") @db.Date
+  progressPercent Decimal               @default(0) @map("progress_percent") @db.Decimal(5, 2)
+  /// not_started | in_progress | achieved | missed | cancelled
+  status          String                @default("not_started")
+  kpiId           String?               @map("kpi_id") @db.Uuid
+  version         Int                   @default(1)
+  createdBy       String                @map("created_by") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  company         Company               @relation(fields: [companyId], references: [id])
+  cycle           PerfCycle             @relation(fields: [cycleId], references: [id])
+  employee        Employee              @relation(fields: [employeeId], references: [id])
+  kpi             PerfKpi?              @relation(fields: [kpiId], references: [id])
+  ratings         PerfAppraisalRating[]
+
+  @@index([cycleId, employeeId])
+  @@index([companyId, status])
+  @@map("performance_goals")
+}
+
+model PerfFeedback {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  cycleId            String    @map("cycle_id") @db.Uuid
+  subjectEmployeeId  String    @map("subject_employee_id") @db.Uuid
+  reviewerEmployeeId String    @map("reviewer_employee_id") @db.Uuid
+  requestedByUserId  String    @map("requested_by_user_id") @db.Uuid
+  isAnonymous        Boolean   @default(false) @map("is_anonymous")
+  /// requested | submitted | declined
+  status             String    @default("requested")
+  dueDate            DateTime? @map("due_date") @db.Date
+  rating             Int?
+  strengths          String?
+  improvements       String?
+  respondedAt        DateTime? @map("responded_at") @db.Timestamptz
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company            Company   @relation(fields: [companyId], references: [id])
+  cycle              PerfCycle @relation(fields: [cycleId], references: [id])
+  subject            Employee  @relation("FeedbackSubject", fields: [subjectEmployeeId], references: [id])
+  reviewer           Employee  @relation("FeedbackReviewer", fields: [reviewerEmployeeId], references: [id])
+
+  @@unique([cycleId, subjectEmployeeId, reviewerEmployeeId])
+  @@index([reviewerEmployeeId, status])
+  @@index([subjectEmployeeId])
+  @@map("performance_feedback")
+}
+
+model TrainingRecord {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  recordNo   String    @map("record_no")
+  employeeId String    @map("employee_id") @db.Uuid
+  course     String
+  provider   String?
+  startDate  DateTime  @map("start_date") @db.Date
+  endDate    DateTime? @map("end_date") @db.Date
+  /// planned | in_progress | completed | cancelled
+  status     String    @default("planned")
+  hours      Decimal?  @db.Decimal(7, 2)
+  notes      String?
+  /// hr = recorded by HR; self = reported by the employee
+  source     String    @default("hr")
+  version    Int       @default(1)
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  company    Company   @relation(fields: [companyId], references: [id])
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+
+  @@unique([companyId, recordNo])
+  @@index([employeeId, status])
+  @@map("training_records")
+}
+

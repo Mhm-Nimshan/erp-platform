@@ -37,6 +37,13 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
     description: 'Support ticket resolution target in hours, per priority (calendar hours)',
   },
   'crm.leadDuplicateCheck': { schema: z.boolean(), default: true, description: 'Refuse new leads that look like existing leads or customers unless explicitly overridden' },
+  // --- recruitment ---
+  'recruitment.defaultCountryCallingCode': { schema: z.string().regex(/^[1-9][0-9]{0,3}$/), default: '94', description: 'Country calling code (digits only) assumed for candidate phone numbers written in national format, used for duplicate detection' },
+  'recruitment.candidateRetentionMonths': { schema: z.number().int().min(1).max(120), default: 24, description: 'Months a candidate who gave consent is kept before they become due for anonymisation' },
+  // --- performance ---
+  'performance.reminderLeadDays': { schema: z.number().int().min(0).max(30), default: 3, description: 'Days before an appraisal due date when reminders start' },
+  'performance.reminderIntervalDays': { schema: z.number().int().min(1).max(30), default: 3, description: 'Minimum days between two reminders for the same appraisal' },
+  'performance.anonymousMinResponses': { schema: z.number().int().min(1).max(20), default: 3, description: 'Anonymous 360 feedback is shown only once this many responses exist' },
 };
 
 export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);

@@ -41,9 +41,18 @@ export const PERMISSIONS = {
   'payroll.approve': 'Approve payroll',
   'payroll.post': 'Post payroll to accounting',
   'recruitment.manage': 'Manage recruitment',
+  // --- recruitment ---
+  'recruitment.view': 'View vacancies, candidates, applications and recruitment reports',
+  'recruitment.interview': 'Take part in interviews and submit interview feedback',
+  // --- end recruitment ---
   'performance.view': 'View performance',
   'performance.manage': 'Manage performance reviews',
   'ess.access': 'Employee self-service',
+  // --- performance ---
+  'performance.participate': 'Take part in performance reviews: own goals, self assessment, feedback and direct-report assessments',
+  'training.view': 'View all training records and certificates',
+  'training.manage': 'Manage training records for any employee',
+  // --- end performance ---
   // crm
   'crm.leads.view': 'View leads',
   'crm.leads.create': 'Create leads',
@@ -119,12 +128,13 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
   'Super Admin': [...ALL_PERMISSION_KEYS],
   'Company Admin': except('platform.'),
   'HR Manager': [
-    ...withPrefix('employees.', 'attendance.', 'leave.', 'payroll.', 'recruitment.', 'performance.'),
+    ...withPrefix('employees.', 'attendance.', 'leave.', 'payroll.', 'recruitment.', 'performance.', 'training.'),
     'organization.manage', 'documents.view', 'documents.upload', 'users.view', 'ess.access', 'reports.view', 'reports.export',
   ],
   'HR Officer': [
     'employees.view', 'employees.create', 'employees.update', 'attendance.view', 'attendance.manage',
-    'leave.view', 'leave.manage', 'recruitment.manage', 'performance.view', 'ess.access', 'reports.view',
+    'leave.view', 'leave.manage', 'recruitment.manage', 'recruitment.view', 'recruitment.interview',
+    'performance.view', 'performance.participate', 'training.view', 'training.manage', 'ess.access', 'reports.view',
   ],
   'Finance Manager': [
     ...withPrefix('accounting.'), 'payroll.view', 'crm.customers.view', 'inventory.view',
@@ -161,5 +171,5 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
   'Project Manager': [
     ...withPrefix('projects.'), 'employees.view', 'ess.access', 'reports.view',
   ],
-  Employee: ['ess.access', 'leave.apply', 'projects.timesheets.submit'],
+  Employee: ['ess.access', 'leave.apply', 'projects.timesheets.submit', 'recruitment.interview', 'performance.participate'],
 };

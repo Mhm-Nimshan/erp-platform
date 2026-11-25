@@ -220,42 +220,7 @@ export class EmployeesService {
   // ------------------------------------------------------------------ create
 
   async create(ctx: RequestContext, meta: RequestMetadata, dto: CreateEmployeeDto) {
-    const dob = parseDate(dto.dateOfBirth, 'dateOfBirth');
-    const hire = parseDate(dto.hireDate, 'hireDate');
-    const confirmation = dto.confirmationDate ? parseDate(dto.confirmationDate, 'confirmationDate') : null;
-    if (dob >= hire) throw invalid('dateOfBirth', 'must be before the hire date');
-    if (confirmation && confirmation < hire) throw invalid('confirmationDate', 'cannot be before the hire date');
-    const addressTypes = (dto.addresses ?? []).map((a) => a.type);
-    if (new Set(addressTypes).size !== addressTypes.length) throw invalid('addresses', 'only one address per type is allowed');
-    const workEmail = dto.workEmail?.trim().toLowerCase();
-    const nid = this.nationalIdFields(dto.nationalId);
-
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await this.assertRefs(tx, ctx, dto);
-      await this.assertManager(tx, dto.managerId, null);
-      if (dto.userId) await this.assertLinkableUser(tx, dto.userId, ctx.companyId);
-      await this.assertUnique(tx, ctx, { hash: nid?.nationalIdHash, workEmail });
-
-      const { formatted } = await this.sequences.next(tx, ctx.companyId, 'employee');
-      const e = await tx.employee.create({
-        data: {
-          companyId: ctx.companyId, employeeNo: formatted, userId: dto.userId, firstName: dto.firstName.trim(), lastName: dto.lastName.trim(),
-          preferredName: dto.preferredName, dateOfBirth: dob, gender: dto.gender, maritalStatus: dto.maritalStatus, ...nid,
-          personalEmail: dto.personalEmail?.toLowerCase(), workEmail, phone: dto.phone, departmentId: dto.departmentId, teamId: dto.teamId,
-          designationId: dto.designationId, branchId: dto.branchId, managerId: dto.managerId, employmentType: dto.employmentType,
-          hireDate: hire, confirmationDate: confirmation, createdBy: ctx.userId,
-          addresses: { create: (dto.addresses ?? []).map((a) => ({ companyId: ctx.companyId, type: a.type, line1: a.line1, line2: a.line2, city: a.city, district: a.district, postalCode: a.postalCode, country: a.country ?? 'LK' })) },
-          emergencyContacts: { create: (dto.emergencyContacts ?? []).map((c) => ({ companyId: ctx.companyId, ...c })) },
-        },
-        include,
-      });
-      await tx.employmentHistory.create({
-        data: { companyId: ctx.companyId, employeeId: e.id, effectiveDate: hire, changeType: 'hire', after: this.snapshot(e) as Prisma.InputJsonValue, changedBy: ctx.userId },
-      });
-      await this.audit.recordInTx(tx, auditEntry(ctx, meta, { module: 'employees', action: 'create', entityType: 'employee', entityId: e.id, after: this.snapshot(e) }));
-      await this.outbox.publishInTx(tx, { companyId: ctx.companyId, type: 'employee.created', payload: { employeeId: e.id, employeeNo: e.employeeNo, userId: e.userId, branchId: e.branchId, departmentId: e.departmentId } });
-      return this.detail(e, ctx);
-    });
+    return this.prisma.withTenant(toTenant(ctx), (tx) => this.createInTx(tx, ctx, meta, dto));
   }
 
   // ------------------------------------------------------------------ update
@@ -445,5 +410,54 @@ export class EmployeesService {
 
   async ownEmployeeId(ctx: RequestContext): Promise<string> {
     return this.prisma.withTenant(toTenant(ctx), (tx) => this.ownId(tx, ctx));
+  }
+
+  // --- recruitment: additive (hire flow) ---
+  /**
+   * Same as create() but joins the caller's open tenant transaction, so a hire can commit atomically with the
+   * recruitment records. Validation, history, audit and the employee.created event are identical to create().
+   */
+  async createInTx(tx: Tx, ctx: RequestContext, meta: RequestMetadata, dto: CreateEmployeeDto) {
+    const dob = parseDate(dto.dateOfBirth, 'dateOfBirth');
+    const hire = parseDate(dto.hireDate, 'hireDate');
+    const confirmation = dto.confirmationDate ? parseDate(dto.confirmationDate, 'confirmationDate') : null;
+    if (dob >= hire) throw invalid('dateOfBirth', 'must be before the hire date');
+    if (confirmation && confirmation < hire) throw invalid('confirmationDate', 'cannot be before the hire date');
+    const addressTypes = (dto.addresses ?? []).map((a) => a.type);
+    if (new Set(addressTypes).size !== addressTypes.length) throw invalid('addresses', 'only one address per type is allowed');
+    const workEmail = dto.workEmail?.trim().toLowerCase();
+    const nid = this.nationalIdFields(dto.nationalId);
+
+    await this.assertRefs(tx, ctx, dto);
+    await this.assertManager(tx, dto.managerId, null);
+    if (dto.userId) await this.assertLinkableUser(tx, dto.userId, ctx.companyId);
+    await this.assertUnique(tx, ctx, { hash: nid?.nationalIdHash, workEmail });
+
+    const { formatted } = await this.sequences.next(tx, ctx.companyId, 'employee');
+    const e = await tx.employee.create({
+      data: {
+        companyId: ctx.companyId, employeeNo: formatted, userId: dto.userId, firstName: dto.firstName.trim(), lastName: dto.lastName.trim(),
+        preferredName: dto.preferredName, dateOfBirth: dob, gender: dto.gender, maritalStatus: dto.maritalStatus, ...nid,
+        personalEmail: dto.personalEmail?.toLowerCase(), workEmail, phone: dto.phone, departmentId: dto.departmentId, teamId: dto.teamId,
+        designationId: dto.designationId, branchId: dto.branchId, managerId: dto.managerId, employmentType: dto.employmentType,
+        hireDate: hire, confirmationDate: confirmation, createdBy: ctx.userId,
+        addresses: { create: (dto.addresses ?? []).map((a) => ({ companyId: ctx.companyId, type: a.type, line1: a.line1, line2: a.line2, city: a.city, district: a.district, postalCode: a.postalCode, country: a.country ?? 'LK' })) },
+        emergencyContacts: { create: (dto.emergencyContacts ?? []).map((c) => ({ companyId: ctx.companyId, ...c })) },
+      },
+      include,
+    });
+    await tx.employmentHistory.create({
+      data: { companyId: ctx.companyId, employeeId: e.id, effectiveDate: hire, changeType: 'hire', after: this.snapshot(e) as Prisma.InputJsonValue, changedBy: ctx.userId },
+    });
+    await this.audit.recordInTx(tx, auditEntry(ctx, meta, { module: 'employees', action: 'create', entityType: 'employee', entityId: e.id, after: this.snapshot(e) }));
+    await this.outbox.publishInTx(tx, { companyId: ctx.companyId, type: 'employee.created', payload: { employeeId: e.id, employeeNo: e.employeeNo, userId: e.userId, branchId: e.branchId, departmentId: e.departmentId } });
+    return this.detail(e, ctx);
+  }
+
+  // --- performance ---
+  /** Ids of the live employees who report directly to `managerEmployeeId` (current manager relationship). */
+  async directReportIds(tx: Tx, managerEmployeeId: string): Promise<string[]> {
+    const rows = await tx.employee.findMany({ where: { managerId: managerEmployeeId, status: { in: LIVE } }, select: { id: true } });
+    return rows.map((r) => r.id);
   }
 }

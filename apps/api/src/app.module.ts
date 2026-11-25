@@ -18,6 +18,10 @@ import { EmployeesModule } from './modules/employees/employees.module';
 import { LeaveModule } from './modules/leave/leave.module';
 // --- attendance ---
 import { AttendanceModule } from './modules/attendance/attendance.module';
+// --- recruitment ---
+import { RecruitmentModule } from './modules/recruitment/recruitment.module';
+// --- performance ---
+import { PerformanceModule } from './modules/performance/performance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -65,6 +69,10 @@ import { HealthController } from './health/health.controller';
     AttendanceModule,
     // --- crm ---
     CrmModule,
+    // --- recruitment ---
+    RecruitmentModule,
+    // --- performance ---
+    PerformanceModule,
     BranchesModule,
     CompaniesModule,
     RolesModule,
