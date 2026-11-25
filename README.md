@@ -1,7 +1,7 @@
 # ERP Platform
 
 Modular monolith ERP (NestJS API + Next.js web + PostgreSQL + Redis). Design docs are in [docs/](docs/).
-Current status: **All core platform and business modules + Web UI implemented**: Core (auth, RBAC, users/roles/branches/companies, audit trail, notifications, approval workflows, settings, document numbering, transactional outbox, documents), HRM (organization, employees, leave, attendance, payroll, recruitment, performance & training), CRM, Inventory & Warehouse, Procurement, Sales & POS (with offline sync), Finance & Accounting, Projects & Timesheets, and Cross-Module Reporting & Analytics — with full Next.js web screens for every module.
+Current status: **All core platform and business modules + Web UI implemented**: Core (auth, RBAC, users/roles/branches/companies, audit trail, notifications, approval workflows, settings, document numbering, transactional outbox, documents), HRM (organization, employees, leave, attendance, payroll, recruitment, performance & training), CRM, Inventory & Warehouse, Manufacturing (BOMs, work orders, costing & margin, warehouse & inter-branch transfers), Procurement, Sales & POS (with offline sync), Finance & Accounting, Projects & Timesheets, and Cross-Module Reporting & Analytics — with full Next.js web screens for every module.
 
 ## Prerequisites
 Node 22+ (developed on 24), pnpm 11, Docker.
@@ -49,4 +49,4 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 - Documents (`/documents`): metadata in Postgres, bytes behind `ObjectStorage` (local disk now, S3 driver written but not yet run against a live S3 service). Extension allow-list plus magic-byte check, server-chosen MIME type, random storage keys, owner-type permission policies, downloads always as attachments with `nosniff`, soft delete.
 - HR (see `docs/modules/hr-organization-employees.md`): departments, teams, designations, job grades; employee master with generated numbers, encrypted national IDs (AES-256-GCM, needs `ENCRYPTION_KEY`), append-only employment history, loop-free reporting hierarchy and org chart, termination with safeguards and instant access revocation, self-service, employee documents.
 - Leave (see `docs/modules/hr-leave.md`): append-only ledger balances, manager approval via the workflow engine (new `manager` approver), pro-rated and monthly accrual, holiday calendar and configurable weekends, race-proof overlap (DB exclusion constraint) and balance checks, year-end rollover, automatic entitlements from the `employee.created` outbox event.
-- Not yet implemented: MFA (TOTP), password reset/invite emails, global user disable (platform level), Redis-backed permission cache, HRM attendance/payroll/recruitment/performance, and the other business modules (CRM, inventory, procurement, POS, sales, finance, projects, reporting) plus the web UI.
+- Not yet implemented: MFA (TOTP), password reset/invite emails, global user disable (platform level), Redis-backed permission cache.

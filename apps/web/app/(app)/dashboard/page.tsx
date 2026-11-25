@@ -8,6 +8,7 @@ import {
   BarChart3,
   Boxes,
   Clock,
+  Factory,
   Handshake,
   Landmark,
   ShoppingCart,
@@ -77,6 +78,13 @@ const ERP_MODULES: QuickModuleLink[] = [
     description: 'Catalog, warehouses, and stock moves',
     icon: Boxes,
     anyOf: ['inventory.view', 'inventory.products.manage', 'inventory.warehouses.manage', 'inventory.transfer', 'inventory.adjust'],
+  },
+  {
+    href: '/manufacturing',
+    label: 'Manufacturing',
+    description: 'BOMs, work orders, costing, and branch transfers',
+    icon: Factory,
+    anyOf: ['manufacturing.view', 'manufacturing.bom.manage', 'manufacturing.orders.manage'],
   },
   {
     href: '/finance',

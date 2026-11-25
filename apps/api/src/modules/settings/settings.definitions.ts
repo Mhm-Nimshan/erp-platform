@@ -57,6 +57,8 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
   'procurement.threeWayMatchTolerancePercent': { schema: z.number().min(0).max(20), default: 2, description: 'Allowed percentage variance between PO/GRN and supplier invoice before flagging mismatch' },
   // --- pos ---
   'pos.loyaltyPointsPerUnit': { schema: z.number().min(0).max(100), default: 0.01, description: 'Loyalty points earned per currency unit spent on POS sales' },
+  // --- manufacturing ---
+  'manufacturing.defaultMarginPercent': { schema: z.number().min(0).max(1000), default: 20, description: 'Default manufacturing profit margin percentage applied to new BOMs and work orders' },
 };
 
 export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);

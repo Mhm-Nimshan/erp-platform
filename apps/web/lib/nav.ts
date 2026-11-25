@@ -1,5 +1,5 @@
 import {
-  Award, BadgeDollarSign, Banknote, BarChart3, Boxes, Building2, CalendarCheck, CalendarDays, CalendarRange, CheckSquare, Clock, FileClock,
+  Award, BadgeDollarSign, Banknote, BarChart3, Boxes, Building2, CalendarCheck, CalendarDays, CalendarRange, CheckSquare, Clock, Factory, FileClock,
   GitBranch, Handshake, KeyRound, LayoutDashboard, Landmark, Network, Palmtree, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal,
   Bell, UserCog, UserPlus, UserRound, Users, Briefcase, Layers, Medal, Store, type LucideIcon,
 } from 'lucide-react';
@@ -63,6 +63,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/purchasing', label: 'Purchasing', icon: ShoppingCart, anyOf: ['procurement.view', 'procurement.suppliers.manage', 'procurement.requisitions.create', 'procurement.po.manage', 'procurement.grn.manage', 'procurement.invoices.manage'] },
       { href: '/inventory', label: 'Inventory', icon: Boxes, anyOf: ['inventory.view', 'inventory.products.manage', 'inventory.warehouses.manage', 'inventory.transfer', 'inventory.adjust'] },
+      { href: '/manufacturing', label: 'Manufacturing', icon: Factory, anyOf: ['manufacturing.view', 'manufacturing.bom.manage', 'manufacturing.orders.manage'] },
       { href: '/projects', label: 'Projects', icon: BadgeDollarSign, anyOf: ['projects.view', 'projects.manage', 'projects.tasks.manage', 'projects.timesheets.submit', 'ess.access'] },
     ],
   },
@@ -105,6 +106,6 @@ export const SEGMENT_LABELS: Record<string, string> = {
   roles: 'Roles & permissions', audit: 'Audit log', settings: 'Settings', workflows: 'Workflows', delegations: 'Delegations',
   notifications: 'Notifications', profile: 'My profile',
   attendance: 'Attendance', payroll: 'Payroll', recruitment: 'Recruitment', performance: 'Performance',
-  crm: 'CRM', 'sales-pos': 'Sales & POS', purchasing: 'Purchasing', inventory: 'Inventory',
+  crm: 'CRM', 'sales-pos': 'Sales & POS', purchasing: 'Purchasing', inventory: 'Inventory', manufacturing: 'Manufacturing',
   finance: 'Finance', projects: 'Projects', reports: 'Reports',
 };

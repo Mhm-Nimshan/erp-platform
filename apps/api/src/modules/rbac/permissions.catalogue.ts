@@ -94,6 +94,10 @@ export const PERMISSIONS = {
   'inventory.transfer': 'Transfer stock',
   // --- inventory ---
   'inventory.warehouses.manage': 'Manage warehouses and locations',
+  // --- manufacturing ---
+  'manufacturing.view': 'View bills of materials, work orders, costs and production transfers',
+  'manufacturing.bom.manage': 'Create and manage bills of materials, cost items and margins',
+  'manufacturing.orders.manage': 'Create, release, complete work orders and transfer finished goods across warehouses and branches',
   // procurement
   'procurement.view': 'View suppliers, requisitions, RFQs, POs, GRNs and supplier invoices',
   'procurement.suppliers.manage': 'Manage suppliers',
@@ -172,10 +176,10 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
     'crm.customers.create', 'inventory.view', 'ess.access',
   ],
   'Inventory Manager': [
-    ...withPrefix('inventory.'), 'procurement.grn.manage', 'ess.access', 'reports.view',
+    ...withPrefix('inventory.', 'manufacturing.'), 'procurement.grn.manage', 'ess.access', 'reports.view',
   ],
   'Warehouse Officer': [
-    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'procurement.grn.manage', 'ess.access',
+    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'manufacturing.view', 'manufacturing.orders.manage', 'procurement.grn.manage', 'ess.access',
   ],
   'Procurement Manager': [
     ...withPrefix('procurement.'), 'inventory.view', 'ess.access', 'reports.view',

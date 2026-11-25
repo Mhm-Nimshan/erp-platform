@@ -3887,3 +3887,183 @@ model ReportExecution {
   @@index([companyId, executedAt])
   @@map("report_executions")
 }
+
+
+// ============================================================================
+// --- manufacturing --- (BOM, Work Orders, Manufacturing Cost & Margin, Branch/Warehouse Transfers; migration 00000000000020)
+// ============================================================================
+
+model BillOfMaterial {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  companyId         String        @map("company_id") @db.Uuid
+  code              String
+  name              String
+  finishedVariantId String        @map("finished_variant_id") @db.Uuid
+  /// Units of finished product produced per standard batch (default 1).
+  outputQty         Decimal       @default(1) @map("output_qty") @db.Decimal(19, 4)
+  /// percent | fixed (profit margin added on top of total manufacturing cost)
+  marginType        String        @default("percent") @map("margin_type")
+  marginValue       Decimal       @default(0) @map("margin_value") @db.Decimal(19, 4)
+  isActive          Boolean       @default(true) @map("is_active")
+  notes             String?
+  version           Int           @default(1)
+  createdBy         String        @map("created_by") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  lines             BomLine[]
+  costItems         BomCostItem[]
+  workOrders        WorkOrder[]
+
+  @@unique([companyId, code])
+  @@index([companyId, finishedVariantId])
+  @@map("boms")
+}
+
+model BomLine {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  companyId          String         @map("company_id") @db.Uuid
+  bomId              String         @map("bom_id") @db.Uuid
+  componentVariantId String         @map("component_variant_id") @db.Uuid
+  qtyRequired        Decimal        @map("qty_required") @db.Decimal(19, 4)
+  scrapPercent       Decimal        @default(0) @map("scrap_percent") @db.Decimal(9, 6)
+  notes              String?
+  bom                BillOfMaterial @relation(fields: [bomId], references: [id], onDelete: Cascade)
+
+  @@unique([bomId, componentVariantId])
+  @@index([bomId])
+  @@map("bom_lines")
+}
+
+model BomCostItem {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  companyId   String         @map("company_id") @db.Uuid
+  bomId       String         @map("bom_id") @db.Uuid
+  /// labour | overhead | packaging | utility | machine | other
+  costType    String         @map("cost_type")
+  description String
+  amount      Decimal        @db.Decimal(19, 4)
+  /// per_unit | per_batch
+  basis       String         @default("per_unit")
+  bom         BillOfMaterial @relation(fields: [bomId], references: [id], onDelete: Cascade)
+
+  @@index([bomId])
+  @@map("bom_cost_items")
+}
+
+model WorkOrder {
+  id                     String                  @id @default(uuid(7)) @db.Uuid
+  companyId              String                  @map("company_id") @db.Uuid
+  branchId               String?                 @map("branch_id") @db.Uuid
+  workOrderNo            String                  @map("work_order_no")
+  bomId                  String                  @map("bom_id") @db.Uuid
+  finishedVariantId      String                  @map("finished_variant_id") @db.Uuid
+  sourceWarehouseId      String                  @map("source_warehouse_id") @db.Uuid
+  destinationWarehouseId String                  @map("destination_warehouse_id") @db.Uuid
+  plannedQty             Decimal                 @map("planned_qty") @db.Decimal(19, 4)
+  producedQty            Decimal                 @default(0) @map("produced_qty") @db.Decimal(19, 4)
+  scrapQty               Decimal                 @default(0) @map("scrap_qty") @db.Decimal(19, 4)
+  /// draft | released | in_progress | completed | cancelled
+  status                 String                  @default("draft")
+  materialsIssued        Boolean                 @default(false) @map("materials_issued")
+  /// percent | fixed
+  marginType             String                  @default("percent") @map("margin_type")
+  marginValue            Decimal                 @default(0) @map("margin_value") @db.Decimal(19, 4)
+  materialCost           Decimal                 @default(0) @map("material_cost") @db.Decimal(19, 4)
+  additionalCost         Decimal                 @default(0) @map("additional_cost") @db.Decimal(19, 4)
+  totalManufacturingCost Decimal                 @default(0) @map("total_manufacturing_cost") @db.Decimal(19, 4)
+  unitManufacturingCost  Decimal                 @default(0) @map("unit_manufacturing_cost") @db.Decimal(19, 4)
+  unitMargin             Decimal                 @default(0) @map("unit_margin") @db.Decimal(19, 4)
+  unitSellingPrice       Decimal                 @default(0) @map("unit_selling_price") @db.Decimal(19, 4)
+  plannedStartDate       DateTime?               @map("planned_start_date") @db.Date
+  plannedEndDate         DateTime?               @map("planned_end_date") @db.Date
+  startedAt              DateTime?               @map("started_at") @db.Timestamptz
+  completedAt            DateTime?               @map("completed_at") @db.Timestamptz
+  batchNo                String?                 @map("batch_no")
+  expiryDate             DateTime?               @map("expiry_date") @db.Date
+  notes                  String?
+  version                Int                     @default(1)
+  createdBy              String                  @map("created_by") @db.Uuid
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz
+  bom                    BillOfMaterial          @relation(fields: [bomId], references: [id])
+  materials              WorkOrderMaterial[]
+  costs                  WorkOrderCost[]
+  transfers              ManufacturingTransfer[]
+
+  @@unique([companyId, workOrderNo])
+  @@index([companyId, status])
+  @@map("work_orders")
+}
+
+model WorkOrderMaterial {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  workOrderId        String    @map("work_order_id") @db.Uuid
+  componentVariantId String    @map("component_variant_id") @db.Uuid
+  plannedQty         Decimal   @map("planned_qty") @db.Decimal(19, 4)
+  issuedQty          Decimal   @default(0) @map("issued_qty") @db.Decimal(19, 4)
+  actualUnitCost     Decimal   @default(0) @map("actual_unit_cost") @db.Decimal(19, 4)
+  totalCost          Decimal   @default(0) @map("total_cost") @db.Decimal(19, 4)
+  workOrder          WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([workOrderId, componentVariantId])
+  @@index([workOrderId])
+  @@map("work_order_materials")
+}
+
+model WorkOrderCost {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  workOrderId   String    @map("work_order_id") @db.Uuid
+  /// labour | overhead | packaging | utility | machine | other
+  costType      String    @map("cost_type")
+  description   String
+  amount        Decimal   @db.Decimal(19, 4)
+  /// per_unit | per_batch
+  basis         String    @default("per_unit")
+  computedTotal Decimal   @default(0) @map("computed_total") @db.Decimal(19, 4)
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  workOrder     WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("work_order_costs")
+}
+
+model ManufacturingTransfer {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  companyId             String    @map("company_id") @db.Uuid
+  transferNo            String    @map("transfer_no")
+  workOrderId           String    @map("work_order_id") @db.Uuid
+  finishedVariantId     String    @map("finished_variant_id") @db.Uuid
+  fromWarehouseId       String    @map("from_warehouse_id") @db.Uuid
+  fromBranchId          String?   @map("from_branch_id") @db.Uuid
+  toWarehouseId         String    @map("to_warehouse_id") @db.Uuid
+  toBranchId            String?   @map("to_branch_id") @db.Uuid
+  qty                   Decimal   @db.Decimal(19, 4)
+  unitManufacturingCost Decimal   @map("unit_manufacturing_cost") @db.Decimal(19, 4)
+  includeMargin         Boolean   @default(false) @map("include_margin")
+  /// percent | fixed
+  marginType            String    @default("percent") @map("margin_type")
+  marginValue           Decimal   @default(0) @map("margin_value") @db.Decimal(19, 4)
+  unitMargin            Decimal   @default(0) @map("unit_margin") @db.Decimal(19, 4)
+  unitTransferPrice     Decimal   @map("unit_transfer_price") @db.Decimal(19, 4)
+  totalCost             Decimal   @map("total_cost") @db.Decimal(19, 4)
+  totalMargin           Decimal   @default(0) @map("total_margin") @db.Decimal(19, 4)
+  totalTransferValue    Decimal   @map("total_transfer_value") @db.Decimal(19, 4)
+  /// draft | in_transit | received | cancelled
+  status                String    @default("draft")
+  dispatchedAt          DateTime? @map("dispatched_at") @db.Timestamptz
+  receivedAt            DateTime? @map("received_at") @db.Timestamptz
+  notes                 String?
+  version               Int       @default(1)
+  createdBy             String    @map("created_by") @db.Uuid
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  workOrder             WorkOrder @relation(fields: [workOrderId], references: [id])
+
+  @@unique([companyId, transferNo])
+  @@index([companyId, status])
+  @@index([workOrderId])
+  @@map("manufacturing_transfers")
+}

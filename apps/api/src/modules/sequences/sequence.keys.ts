@@ -51,6 +51,10 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   delivery_note: { prefix: 'DN-', padding: 5, resetPeriod: 'yearly', description: 'Sales delivery note' },
   pos_shift: { prefix: 'SHF-', padding: 5, resetPeriod: 'yearly', description: 'POS register shift' },
   pos_refund: { prefix: 'PRFD-', padding: 5, resetPeriod: 'yearly', description: 'POS refund' },
+  // --- manufacturing ---
+  bom: { prefix: 'BOM-', padding: 5, resetPeriod: 'never', description: 'Bill of materials' },
+  work_order: { prefix: 'WO-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing work order' },
+  manufacturing_transfer: { prefix: 'MTR-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing branch/warehouse transfer' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

@@ -36,6 +36,8 @@ import { PayrollModule } from './modules/payroll/payroll.module';
 import { ProcurementModule } from './modules/procurement/procurement.module';
 // --- sales & pos ---
 import { SalesPosModule } from './modules/sales-pos/sales-pos.module';
+// --- manufacturing ---
+import { ManufacturingModule } from './modules/manufacturing/manufacturing.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -101,6 +103,8 @@ import { HealthController } from './health/health.controller';
     ProcurementModule,
     // --- sales & pos ---
     SalesPosModule,
+    // --- manufacturing ---
+    ManufacturingModule,
     BranchesModule,
     CompaniesModule,
     RolesModule,
