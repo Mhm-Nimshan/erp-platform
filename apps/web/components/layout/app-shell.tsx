@@ -51,18 +51,20 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           </ul>
         </div>
       ))}
-      <div>
-        <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60">Coming later</p>
-        <ul className="flex flex-col gap-0.5">
-          {UNAVAILABLE.map((i) => (
-            <li key={i.label} className="flex items-center gap-2.5 px-2 py-1.5 text-sm text-sidebar-foreground/45">
-              <i.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="flex-1">{i.label}</span>
-              <span className="rounded bg-sidebar-active px-1.5 text-[10px] uppercase">Unavailable</span>
-            </li>
-          ))}
-        </ul>
-      </div>
+      {UNAVAILABLE.length > 0 ? (
+        <div>
+          <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60">Coming later</p>
+          <ul className="flex flex-col gap-0.5">
+            {UNAVAILABLE.map((i) => (
+              <li key={i.label} className="flex items-center gap-2.5 px-2 py-1.5 text-sm text-sidebar-foreground/45">
+                <i.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="flex-1">{i.label}</span>
+                <span className="rounded bg-sidebar-active px-1.5 text-[10px] uppercase">Unavailable</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </nav>
   );
 }

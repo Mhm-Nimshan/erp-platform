@@ -1,7 +1,7 @@
 # ERP Platform
 
 Modular monolith ERP (NestJS API + Next.js web + PostgreSQL + Redis). Design docs are in [docs/](docs/).
-Current status: **Phase 05 (HRM) in progress: organization, employees and leave done; core platform (Phase 04) complete**: auth, RBAC, user/role/branch/company APIs, audit trail, notifications, approval workflows, settings, document numbering, transactional outbox, documents. Business modules (HR, CRM, POS, ...) are not built yet.
+Current status: **All core platform and business modules + Web UI implemented**: Core (auth, RBAC, users/roles/branches/companies, audit trail, notifications, approval workflows, settings, document numbering, transactional outbox, documents), HRM (organization, employees, leave, attendance, payroll, recruitment, performance & training), CRM, Inventory & Warehouse, Procurement, Sales & POS (with offline sync), Finance & Accounting, Projects & Timesheets, and Cross-Module Reporting & Analytics — with full Next.js web screens for every module.
 
 ## Prerequisites
 Node 22+ (developed on 24), pnpm 11, Docker.

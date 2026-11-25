@@ -1,0 +1,1626 @@
+import { Injectable } from '@nestjs/common';
+import { RequestContext, toTenant } from '../../common/auth/request-context';
+import { auditEntry, RequestMetadata } from '../../common/auth/request-meta';
+import { BusinessRuleException } from '../../common/errors/business.exception';
+import { buildOrderBy, pageArgs, toPage } from '../../common/http/pagination';
+import { PrismaService } from '../../database/prisma.service';
+import { Prisma } from '../../generated/prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { StockLedgerService } from '../inventory/stock-ledger.service';
+import { OutboxService } from '../outbox/outbox.service';
+import { notFound, versionMismatch } from '../rbac/guards';
+import { SequencesService } from '../sequences/sequences.service';
+import { SettingsService } from '../settings/settings.service';
+import {
+  ApproveSupplierInvoiceDto,
+  CreateGrnDto,
+  CreatePurchaseReturnDto,
+  CreateSupplierInvoiceDto,
+  GrnActionDto,
+  GrnLineDto,
+  ListGrnsDto,
+  ListPurchaseReturnsDto,
+  ListSupplierInvoicesDto,
+  PurchaseReturnActionDto,
+  PurchaseReturnLineDto,
+  SupplierInvoiceActionDto,
+  SupplierInvoiceLineDto,
+  UpdateGrnDto,
+  UpdatePurchaseReturnDto,
+  UpdateSupplierInvoiceDto,
+} from './dto/grn-invoice.dto';
+import {
+  computeDocumentTotals,
+  computeRemainingReceivable,
+  D,
+  derivePoReceiveStatus,
+  evaluateThreeWayMatch,
+  fmtMoney,
+  fmtQty,
+  fmtRate,
+  ZERO,
+} from './procurement.logic';
+import {
+  addDaysUtc,
+  assertBranch,
+  branchScope,
+  companyToday,
+  invalid,
+  isBranchInScope,
+  isoDate,
+  loadActiveSupplier,
+  loadActiveWarehouse,
+  MatchStatus,
+  parseDate,
+  Tx,
+  validateActiveVariants,
+} from './procurement.shared';
+
+// ------------------------------------------------------------------ Views
+
+const grnInclude = {
+  purchaseOrder: { select: { id: true, poNo: true, currency: true, status: true } },
+  supplier: { select: { id: true, supplierNo: true, name: true } },
+  lines: { orderBy: { id: 'asc' as const } },
+} satisfies Prisma.GoodsReceivedNoteInclude;
+
+type GrnRow = Prisma.GoodsReceivedNoteGetPayload<{ include: typeof grnInclude }>;
+
+function grnView(g: GrnRow) {
+  return {
+    id: g.id,
+    grnNo: g.grnNo,
+    branchId: g.branchId,
+    purchaseOrderId: g.purchaseOrderId,
+    purchaseOrder: g.purchaseOrder,
+    supplierId: g.supplierId,
+    supplier: g.supplier,
+    warehouseId: g.warehouseId,
+    receivedDate: isoDate(g.receivedDate),
+    status: g.status,
+    totalCost: fmtMoney(g.totalCost),
+    notes: g.notes,
+    postedAt: g.postedAt,
+    version: g.version,
+    createdBy: g.createdBy,
+    createdAt: g.createdAt,
+    updatedAt: g.updatedAt,
+    lines: g.lines.map((l) => ({
+      id: l.id,
+      purchaseOrderLineId: l.purchaseOrderLineId,
+      variantId: l.variantId,
+      qtyReceived: fmtQty(l.qtyReceived),
+      unitCost: fmtMoney(l.unitCost),
+      batchNo: l.batchNo,
+      expiryDate: isoDate(l.expiryDate),
+    })),
+  };
+}
+
+const invoiceInclude = {
+  supplier: { select: { id: true, supplierNo: true, name: true } },
+  purchaseOrder: { select: { id: true, poNo: true, status: true } },
+  lines: { orderBy: { id: 'asc' as const } },
+} satisfies Prisma.SupplierInvoiceInclude;
+
+type InvoiceRow = Prisma.SupplierInvoiceGetPayload<{ include: typeof invoiceInclude }>;
+
+function invoiceView(inv: InvoiceRow) {
+  return {
+    id: inv.id,
+    invoiceNo: inv.invoiceNo,
+    supplierRef: inv.supplierRef,
+    branchId: inv.branchId,
+    supplierId: inv.supplierId,
+    supplier: inv.supplier,
+    purchaseOrderId: inv.purchaseOrderId,
+    purchaseOrder: inv.purchaseOrder,
+    grnId: inv.grnId,
+    invoiceDate: isoDate(inv.invoiceDate),
+    dueDate: isoDate(inv.dueDate),
+    currency: inv.currency,
+    subtotal: fmtMoney(inv.subtotal),
+    taxAmount: fmtMoney(inv.taxAmount),
+    totalAmount: fmtMoney(inv.totalAmount),
+    matchStatus: inv.matchStatus,
+    matchDetails: inv.matchDetails,
+    status: inv.status,
+    approvedAt: inv.approvedAt,
+    version: inv.version,
+    createdBy: inv.createdBy,
+    createdAt: inv.createdAt,
+    updatedAt: inv.updatedAt,
+    lines: inv.lines.map((l) => ({
+      id: l.id,
+      purchaseOrderLineId: l.purchaseOrderLineId,
+      variantId: l.variantId,
+      description: l.description,
+      qty: fmtQty(l.qty),
+      unitCost: fmtMoney(l.unitCost),
+      taxRate: fmtRate(l.taxRate),
+      lineTotal: fmtMoney(l.lineTotal),
+    })),
+  };
+}
+
+const returnInclude = {
+  supplier: { select: { id: true, supplierNo: true, name: true } },
+  lines: { orderBy: { id: 'asc' as const } },
+} satisfies Prisma.PurchaseReturnInclude;
+
+type ReturnRow = Prisma.PurchaseReturnGetPayload<{ include: typeof returnInclude }>;
+
+function returnView(r: ReturnRow) {
+  return {
+    id: r.id,
+    returnNo: r.returnNo,
+    branchId: r.branchId,
+    supplierId: r.supplierId,
+    supplier: r.supplier,
+    warehouseId: r.warehouseId,
+    grnId: r.grnId,
+    returnDate: isoDate(r.returnDate),
+    reason: r.reason,
+    status: r.status,
+    totalAmount: fmtMoney(r.totalAmount),
+    postedAt: r.postedAt,
+    version: r.version,
+    createdBy: r.createdBy,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    lines: r.lines.map((l) => ({
+      id: l.id,
+      variantId: l.variantId,
+      qty: fmtQty(l.qty),
+      unitCost: fmtMoney(l.unitCost),
+    })),
+  };
+}
+
+@Injectable()
+export class GrnInvoicesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly sequences: SequencesService,
+    private readonly settings: SettingsService,
+    private readonly stock: StockLedgerService,
+    private readonly outbox: OutboxService,
+  ) {}
+
+  // ================================================================ Goods Received Notes (GRN)
+
+  private validateGrnLinesAgainstPo(
+    poLines: { id: string; variantId: string; qtyOrdered: Prisma.Decimal; qtyReceived: Prisma.Decimal; unitCost: Prisma.Decimal }[],
+    inputLines: GrnLineDto[],
+  ) {
+    const poLineById = new Map(poLines.map((l) => [l.id, l]));
+    const seen = new Set<string>();
+    const prepared: {
+      purchaseOrderLineId: string;
+      variantId: string;
+      qtyReceived: Prisma.Decimal;
+      unitCost: Prisma.Decimal;
+      batchNo: string | null;
+      expiryDate: Date | null;
+    }[] = [];
+    let totalCost = ZERO;
+
+    for (const [i, l] of inputLines.entries()) {
+      if (seen.has(l.purchaseOrderLineId)) {
+        throw invalid(`lines.${i}.purchaseOrderLineId`, 'duplicate purchaseOrderLineId in GRN');
+      }
+      seen.add(l.purchaseOrderLineId);
+
+      const poLine = poLineById.get(l.purchaseOrderLineId);
+      if (!poLine) {
+        throw new BusinessRuleException(
+          'PO_LINE_NOT_FOUND',
+          `Purchase order line ${l.purchaseOrderLineId} does not belong to this PO`,
+          422,
+        );
+      }
+
+      const qty = D(l.qtyReceived);
+      if (qty.lte(0)) throw invalid(`lines.${i}.qtyReceived`, 'qtyReceived must be positive');
+
+      const remaining = computeRemainingReceivable(poLine.qtyOrdered, poLine.qtyReceived);
+      if (qty.gt(remaining)) {
+        throw new BusinessRuleException(
+          'OVER_RECEIPT',
+          `Cannot receive ${fmtQty(qty)} for PO line ${poLine.id}; only ${fmtQty(remaining)} remaining`,
+          409,
+        );
+      }
+
+      const unitCost = l.unitCost !== undefined ? D(l.unitCost) : poLine.unitCost;
+      if (unitCost.lt(0)) throw invalid(`lines.${i}.unitCost`, 'unitCost cannot be negative');
+
+      const expiryDate = l.expiryDate ? parseDate(l.expiryDate, `lines.${i}.expiryDate`) : null;
+      totalCost = totalCost.plus(qty.mul(unitCost).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP));
+
+      prepared.push({
+        purchaseOrderLineId: poLine.id,
+        variantId: poLine.variantId,
+        qtyReceived: qty.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP),
+        unitCost: unitCost.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP),
+        batchNo: l.batchNo?.trim() || null,
+        expiryDate,
+      });
+    }
+
+    return { prepared, totalCost: totalCost.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP) };
+  }
+
+  async listGrns(ctx: RequestContext, q: ListGrnsDto) {
+    const where: Prisma.GoodsReceivedNoteWhereInput = {
+      companyId: ctx.companyId,
+      ...branchScope(ctx),
+      ...(q.purchaseOrderId ? { purchaseOrderId: q.purchaseOrderId } : {}),
+      ...(q.supplierId ? { supplierId: q.supplierId } : {}),
+      ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.q ? { grnNo: { contains: q.q, mode: 'insensitive' } } : {}),
+    };
+    const orderBy = buildOrderBy(q.sort, ['grnNo', 'receivedDate', 'status', 'totalCost', 'createdAt', 'postedAt'], '-createdAt');
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [rows, total] = await Promise.all([
+        tx.goodsReceivedNote.findMany({ where, include: grnInclude, orderBy, ...pageArgs(q) }),
+        tx.goodsReceivedNote.count({ where }),
+      ]);
+      return toPage(rows.map(grnView), total, q);
+    });
+  }
+
+  async getGrn(ctx: RequestContext, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const g = await tx.goodsReceivedNote.findFirst({
+        where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
+        include: grnInclude,
+      });
+      if (!g) throw notFound('Goods received note');
+      return grnView(g);
+    });
+  }
+
+  async createGrn(ctx: RequestContext, meta: RequestMetadata, dto: CreateGrnDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      // Lock PO row while checking receivable quantities
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${dto.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const po = await tx.purchaseOrder.findFirst({
+        where: { id: dto.purchaseOrderId, companyId: ctx.companyId },
+        include: { lines: true },
+      });
+      if (!po || !isBranchInScope(ctx, po.branchId)) throw notFound('Purchase order');
+      if (po.status !== 'approved' && po.status !== 'partially_received') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Goods can only be received against an approved or partially_received PO (current: ${po.status})`,
+          409,
+        );
+      }
+
+      const receivedDate = dto.receivedDate
+        ? parseDate(dto.receivedDate, 'receivedDate')
+        : parseDate(await companyToday(tx, ctx.companyId), 'receivedDate');
+
+      const { prepared, totalCost } = this.validateGrnLinesAgainstPo(po.lines, dto.lines);
+      const { formatted } = await this.sequences.next(tx, ctx.companyId, 'grn');
+
+      const created = await tx.goodsReceivedNote.create({
+        data: {
+          companyId: ctx.companyId,
+          branchId: po.branchId,
+          grnNo: formatted,
+          purchaseOrderId: po.id,
+          supplierId: po.supplierId,
+          warehouseId: po.warehouseId,
+          receivedDate,
+          status: 'draft',
+          totalCost,
+          notes: dto.notes?.trim() || null,
+          createdBy: ctx.userId,
+          lines: {
+            create: prepared.map((l) => ({
+              companyId: ctx.companyId,
+              purchaseOrderLineId: l.purchaseOrderLineId,
+              variantId: l.variantId,
+              qtyReceived: l.qtyReceived,
+              unitCost: l.unitCost,
+              batchNo: l.batchNo,
+              expiryDate: l.expiryDate,
+            })),
+          },
+        },
+        include: grnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'create_grn',
+          entityType: 'goods_received_note',
+          entityId: created.id,
+          after: {
+            grnNo: created.grnNo,
+            purchaseOrderId: po.id,
+            poNo: po.poNo,
+            totalCost: fmtMoney(totalCost),
+            lineCount: prepared.length,
+          },
+        }),
+      );
+      return grnView(created);
+    });
+  }
+
+  async updateGrn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateGrnDto) {
+    const receivedDate = dto.receivedDate ? parseDate(dto.receivedDate, 'receivedDate') : undefined;
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.goodsReceivedNote.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, purchaseOrderId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Goods received note');
+
+      // Consistent lock order: PO first, then GRN
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const existing = await tx.goodsReceivedNote.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: grnInclude,
+      });
+      if (existing.status !== 'draft') {
+        throw new BusinessRuleException('INVALID_STATE', `Only draft GRNs can be edited (current: ${existing.status})`, 409);
+      }
+      if (existing.version !== dto.version) throw versionMismatch();
+
+      let totalCost = existing.totalCost;
+      if (dto.lines) {
+        const po = await tx.purchaseOrder.findUniqueOrThrow({
+          where: { id: existing.purchaseOrderId },
+          include: { lines: true },
+        });
+        const validated = this.validateGrnLinesAgainstPo(po.lines, dto.lines);
+        totalCost = validated.totalCost;
+
+        await tx.goodsReceivedNoteLine.deleteMany({ where: { grnId: id } });
+        await tx.goodsReceivedNoteLine.createMany({
+          data: validated.prepared.map((l) => ({
+            companyId: ctx.companyId,
+            grnId: id,
+            purchaseOrderLineId: l.purchaseOrderLineId,
+            variantId: l.variantId,
+            qtyReceived: l.qtyReceived,
+            unitCost: l.unitCost,
+            batchNo: l.batchNo,
+            expiryDate: l.expiryDate,
+          })),
+        });
+      }
+
+      const updated = await tx.goodsReceivedNote.update({
+        where: { id },
+        data: {
+          ...(receivedDate !== undefined ? { receivedDate } : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
+          totalCost,
+          version: { increment: 1 },
+        },
+        include: grnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'update_grn',
+          entityType: 'goods_received_note',
+          entityId: id,
+          after: { grnNo: updated.grnNo, totalCost: fmtMoney(updated.totalCost) },
+        }),
+      );
+      return grnView(updated);
+    });
+  }
+
+  /**
+   * Integration I13: Atomically posts a draft GRN inside ONE transaction:
+   * - Locks PO & GRN (preventing concurrent over-receipt races)
+   * - Calls `StockLedgerService.receive(tx, ...)` for every line (updating ledger & weighted-avg cost)
+   * - Increments `qtyReceived` on every `PurchaseOrderLine`
+   * - Transitions PO status (`approved` -> `partially_received` -> `received`)
+   * - Marks GRN `posted`, writes audit, and publishes `grn.posted` outbox event (consumed by Finance).
+   */
+  async postGrn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: GrnActionDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.goodsReceivedNote.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, purchaseOrderId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Goods received note');
+
+      // Consistent lock ordering (PO then GRN) eliminates deadlocks across concurrent GRN posts on the same PO
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const grn = await tx.goodsReceivedNote.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: grnInclude,
+      });
+      if (dto.version !== undefined && grn.version !== dto.version) throw versionMismatch();
+      if (grn.status !== 'draft') {
+        throw new BusinessRuleException('INVALID_STATE', `Only draft GRNs can be posted (current: ${grn.status})`, 409);
+      }
+
+      const po = await tx.purchaseOrder.findUniqueOrThrow({
+        where: { id: grn.purchaseOrderId },
+        include: { lines: true },
+      });
+      if (po.status !== 'approved' && po.status !== 'partially_received') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Cannot post GRN against a ${po.status} purchase order`,
+          409,
+        );
+      }
+
+      const poLineById = new Map(po.lines.map((l) => [l.id, l]));
+      for (const line of grn.lines) {
+        const poLine = poLineById.get(line.purchaseOrderLineId);
+        if (!poLine) {
+          throw new BusinessRuleException('PO_LINE_NOT_FOUND', `PO line ${line.purchaseOrderLineId} not found`, 422);
+        }
+        const remaining = computeRemainingReceivable(poLine.qtyOrdered, poLine.qtyReceived);
+        if (line.qtyReceived.gt(remaining)) {
+          throw new BusinessRuleException(
+            'OVER_RECEIPT',
+            `Cannot post GRN "${grn.grnNo}": receiving ${fmtQty(line.qtyReceived)} exceeds remaining ${fmtQty(remaining)} on PO line ${poLine.id}`,
+            409,
+          );
+        }
+      }
+
+      // Deterministic sort by variantId avoids lock-order deadlocks on stock_balances
+      const sortedLines = [...grn.lines].sort((a, b) => a.variantId.localeCompare(b.variantId));
+      const postedLines: {
+        grnLineId: string;
+        purchaseOrderLineId: string;
+        variantId: string;
+        qtyReceived: string;
+        unitCost: string;
+        balanceAfter: string;
+        avgCostAfter: string;
+      }[] = [];
+
+      for (const line of sortedLines) {
+        const received = await this.stock.receive(tx, {
+          companyId: ctx.companyId,
+          variantId: line.variantId,
+          warehouseId: grn.warehouseId,
+          qty: line.qtyReceived,
+          unitCost: line.unitCost,
+          movementType: 'receipt',
+          refType: 'grn',
+          refId: grn.id,
+          refNo: grn.grnNo,
+          lineRef: line.id,
+          note: grn.notes ?? `GRN ${grn.grnNo} for PO ${po.poNo}`,
+          createdBy: ctx.userId,
+        });
+
+        await tx.purchaseOrderLine.update({
+          where: { id: line.purchaseOrderLineId },
+          data: { qtyReceived: { increment: line.qtyReceived } },
+        });
+
+        postedLines.push({
+          grnLineId: line.id,
+          purchaseOrderLineId: line.purchaseOrderLineId,
+          variantId: line.variantId,
+          qtyReceived: fmtQty(line.qtyReceived),
+          unitCost: fmtMoney(line.unitCost),
+          balanceAfter: received.balance.qtyOnHand,
+          avgCostAfter: received.balance.avgCost,
+        });
+      }
+
+      const refreshedPoLines = await tx.purchaseOrderLine.findMany({
+        where: { purchaseOrderId: po.id },
+        select: { qtyOrdered: true, qtyReceived: true },
+      });
+      const nextPoStatus = derivePoReceiveStatus(refreshedPoLines);
+
+      await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: { status: nextPoStatus, version: { increment: 1 } },
+      });
+
+      const now = new Date();
+      const updatedGrn = await tx.goodsReceivedNote.update({
+        where: { id: grn.id },
+        data: { status: 'posted', postedAt: now, version: { increment: 1 } },
+        include: grnInclude,
+      });
+
+      await this.outbox.publishInTx(tx, {
+        companyId: ctx.companyId,
+        type: 'grn.posted',
+        payload: {
+          id: updatedGrn.id,
+          sourceId: updatedGrn.id,
+          grnId: updatedGrn.id,
+          grnNo: updatedGrn.grnNo,
+          purchaseOrderId: po.id,
+          poNo: po.poNo,
+          poStatusAfter: nextPoStatus,
+          supplierId: updatedGrn.supplierId,
+          warehouseId: updatedGrn.warehouseId,
+          branchId: updatedGrn.branchId,
+          date: isoDate(updatedGrn.receivedDate),
+          entryDate: isoDate(updatedGrn.receivedDate),
+          currency: po.currency,
+          totalCost: fmtMoney(updatedGrn.totalCost),
+          amount: fmtMoney(updatedGrn.totalCost),
+          postedAt: now.toISOString(),
+          lines: postedLines,
+        },
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'post_grn',
+          entityType: 'goods_received_note',
+          entityId: updatedGrn.id,
+          before: { status: 'draft', poStatus: po.status },
+          after: {
+            status: 'posted',
+            grnNo: updatedGrn.grnNo,
+            poStatus: nextPoStatus,
+            totalCost: fmtMoney(updatedGrn.totalCost),
+            lines: postedLines,
+          },
+        }),
+      );
+
+      return grnView(updatedGrn);
+    });
+  }
+
+  async cancelGrn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: GrnActionDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const grn = await tx.goodsReceivedNote.findFirst({ where: { id, companyId: ctx.companyId }, include: grnInclude });
+      if (!grn || !isBranchInScope(ctx, grn.branchId)) throw notFound('Goods received note');
+      if (dto.version !== undefined && grn.version !== dto.version) throw versionMismatch();
+      if (grn.status !== 'draft') {
+        throw new BusinessRuleException('INVALID_STATE', `Only draft GRNs can be cancelled (current: ${grn.status})`, 409);
+      }
+
+      const updated = await tx.goodsReceivedNote.update({
+        where: { id },
+        data: { status: 'cancelled', version: { increment: 1 } },
+        include: grnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'cancel_grn',
+          entityType: 'goods_received_note',
+          entityId: id,
+          before: { status: 'draft' },
+          after: { status: 'cancelled', comment: dto.comment ?? null },
+        }),
+      );
+      return grnView(updated);
+    });
+  }
+
+  // ================================================================ Supplier Invoices & 3-Way Match
+
+  private async runThreeWayMatchInTx(
+    tx: Tx,
+    companyId: string,
+    purchaseOrderId: string | null,
+    grnId: string | null,
+    lines: {
+      purchaseOrderLineId: string | null;
+      variantId: string | null;
+      description: string;
+      qty: Prisma.Decimal;
+      unitCost: Prisma.Decimal;
+    }[],
+  ): Promise<{ matchStatus: MatchStatus; matchDetails: Record<string, unknown> }> {
+    if (!purchaseOrderId) {
+      return { matchStatus: 'not_applicable', matchDetails: {} };
+    }
+
+    const tolerancePercent = await this.settings.getInTx<number>(
+      tx,
+      companyId,
+      'procurement.threeWayMatchTolerancePercent',
+    );
+    const poLines = await tx.purchaseOrderLine.findMany({
+      where: { companyId, purchaseOrderId },
+    });
+    const poLineById = new Map(poLines.map((l) => [l.id, l]));
+
+    const grnQtyByPoLine = new Map<string, Prisma.Decimal>();
+    if (grnId) {
+      const grnLines = await tx.goodsReceivedNoteLine.findMany({
+        where: { companyId, grnId },
+      });
+      for (const gl of grnLines) {
+        const cur = grnQtyByPoLine.get(gl.purchaseOrderLineId) ?? ZERO;
+        grnQtyByPoLine.set(gl.purchaseOrderLineId, cur.plus(gl.qtyReceived));
+      }
+    }
+
+    const res = evaluateThreeWayMatch({
+      tolerancePercent,
+      lines: lines.map((l) => {
+        const poLine = l.purchaseOrderLineId ? poLineById.get(l.purchaseOrderLineId) : undefined;
+        const grnReceivedQty = poLine
+          ? grnId
+            ? (grnQtyByPoLine.get(poLine.id) ?? ZERO)
+            : poLine.qtyReceived
+          : null;
+        return {
+          purchaseOrderLineId: poLine ? poLine.id : null,
+          variantId: l.variantId,
+          description: l.description,
+          invoicedQty: l.qty,
+          invoicedUnitCost: l.unitCost,
+          poOrderedQty: poLine ? poLine.qtyOrdered : null,
+          poUnitCost: poLine ? poLine.unitCost : null,
+          grnReceivedQty,
+          previouslyInvoicedQty: poLine ? poLine.qtyInvoiced : ZERO,
+        };
+      }),
+    });
+
+    return { matchStatus: res.status, matchDetails: res.details as unknown as Record<string, unknown> };
+  }
+
+  private async validateInvoiceLines(
+    tx: Tx,
+    companyId: string,
+    purchaseOrderId: string | null,
+    lines: SupplierInvoiceLineDto[],
+  ) {
+    for (const [i, l] of lines.entries()) {
+      if (D(l.qty).lte(0)) throw invalid(`lines.${i}.qty`, 'qty must be positive');
+      if (D(l.unitCost).lt(0)) throw invalid(`lines.${i}.unitCost`, 'unitCost cannot be negative');
+      if (l.taxRate !== undefined && (D(l.taxRate).lt(0) || D(l.taxRate).gt(100))) {
+        throw invalid(`lines.${i}.taxRate`, 'taxRate must be between 0 and 100');
+      }
+    }
+
+    const variantIds = lines.map((l) => l.variantId).filter((v): v is string => Boolean(v));
+    if (variantIds.length > 0) {
+      await validateActiveVariants(tx, companyId, variantIds);
+    }
+
+    if (purchaseOrderId) {
+      const poLines = await tx.purchaseOrderLine.findMany({
+        where: { companyId, purchaseOrderId },
+        select: { id: true, variantId: true },
+      });
+      const validPoLineIds = new Map(poLines.map((l) => [l.id, l.variantId]));
+      for (const l of lines) {
+        if (l.purchaseOrderLineId && !validPoLineIds.has(l.purchaseOrderLineId)) {
+          throw new BusinessRuleException(
+            'PO_LINE_NOT_FOUND',
+            `PO line ${l.purchaseOrderLineId} does not belong to the linked purchase order`,
+            422,
+          );
+        }
+      }
+    } else {
+      for (const [i, l] of lines.entries()) {
+        if (l.purchaseOrderLineId) {
+          throw invalid(`lines.${i}.purchaseOrderLineId`, 'purchaseOrderLineId requires purchaseOrderId on the invoice');
+        }
+      }
+    }
+
+    return computeDocumentTotals(lines.map((l) => ({ qty: l.qty, unitCost: l.unitCost, taxRate: l.taxRate })));
+  }
+
+  async listInvoices(ctx: RequestContext, q: ListSupplierInvoicesDto) {
+    const where: Prisma.SupplierInvoiceWhereInput = {
+      companyId: ctx.companyId,
+      ...branchScope(ctx),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.matchStatus ? { matchStatus: q.matchStatus } : {}),
+      ...(q.supplierId ? { supplierId: q.supplierId } : {}),
+      ...(q.purchaseOrderId ? { purchaseOrderId: q.purchaseOrderId } : {}),
+      ...(q.grnId ? { grnId: q.grnId } : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { invoiceNo: { contains: q.q, mode: 'insensitive' } },
+              { supplierRef: { contains: q.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const orderBy = buildOrderBy(
+      q.sort,
+      ['invoiceNo', 'supplierRef', 'invoiceDate', 'dueDate', 'totalAmount', 'status', 'matchStatus', 'createdAt'],
+      '-createdAt',
+    );
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [rows, total] = await Promise.all([
+        tx.supplierInvoice.findMany({ where, include: invoiceInclude, orderBy, ...pageArgs(q) }),
+        tx.supplierInvoice.count({ where }),
+      ]);
+      return toPage(rows.map(invoiceView), total, q);
+    });
+  }
+
+  async getInvoice(ctx: RequestContext, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const inv = await tx.supplierInvoice.findFirst({
+        where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
+        include: invoiceInclude,
+      });
+      if (!inv) throw notFound('Supplier invoice');
+      return invoiceView(inv);
+    });
+  }
+
+  async createInvoice(ctx: RequestContext, meta: RequestMetadata, dto: CreateSupplierInvoiceDto) {
+    const supplierRef = dto.supplierRef.trim();
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const supplier = await loadActiveSupplier(tx, ctx.companyId, dto.supplierId);
+
+      const dupRef = await tx.supplierInvoice.findFirst({
+        where: { companyId: ctx.companyId, supplierId: supplier.id, supplierRef },
+        select: { id: true },
+      });
+      if (dupRef) {
+        throw new BusinessRuleException(
+          'DUPLICATE_SUPPLIER_REF',
+          `Supplier invoice reference "${supplierRef}" already exists for this supplier`,
+          409,
+        );
+      }
+
+      let effectiveBranchId = dto.branchId ?? null;
+      let effectiveCurrency = dto.currency ?? supplier.currency;
+      let linkedPoId = dto.purchaseOrderId ?? null;
+      const linkedGrnId = dto.grnId ?? null;
+
+      if (linkedPoId) {
+        const po = await tx.purchaseOrder.findFirst({
+          where: { id: linkedPoId, companyId: ctx.companyId },
+          select: { id: true, poNo: true, supplierId: true, branchId: true, currency: true, status: true },
+        });
+        if (!po || !isBranchInScope(ctx, po.branchId)) {
+          throw new BusinessRuleException('PO_NOT_FOUND', 'Purchase order not found', 422);
+        }
+        if (po.supplierId !== supplier.id) {
+          throw new BusinessRuleException('SUPPLIER_MISMATCH', 'Purchase order belongs to a different supplier', 422);
+        }
+        if (!['approved', 'partially_received', 'received', 'closed'].includes(po.status)) {
+          throw new BusinessRuleException(
+            'INVALID_STATE',
+            `Cannot invoice against a ${po.status} purchase order`,
+            409,
+          );
+        }
+        if (!effectiveBranchId) effectiveBranchId = po.branchId;
+        if (!dto.currency) effectiveCurrency = po.currency;
+      }
+
+      if (linkedGrnId) {
+        const grn = await tx.goodsReceivedNote.findFirst({
+          where: { id: linkedGrnId, companyId: ctx.companyId },
+          select: { id: true, grnNo: true, purchaseOrderId: true, supplierId: true, branchId: true, status: true },
+        });
+        if (!grn || !isBranchInScope(ctx, grn.branchId)) {
+          throw new BusinessRuleException('GRN_NOT_FOUND', 'Goods received note not found', 422);
+        }
+        if (grn.supplierId !== supplier.id) {
+          throw new BusinessRuleException('SUPPLIER_MISMATCH', 'GRN belongs to a different supplier', 422);
+        }
+        if (grn.status !== 'posted') {
+          throw new BusinessRuleException(
+            'GRN_NOT_POSTED',
+            `GRN "${grn.grnNo}" must be posted before linking to a supplier invoice`,
+            409,
+          );
+        }
+        if (linkedPoId && grn.purchaseOrderId !== linkedPoId) {
+          throw new BusinessRuleException('PO_GRN_MISMATCH', 'GRN does not belong to the specified purchase order', 422);
+        }
+        if (!linkedPoId) linkedPoId = grn.purchaseOrderId;
+        if (!effectiveBranchId) effectiveBranchId = grn.branchId;
+      }
+
+      await assertBranch(tx, ctx, effectiveBranchId);
+
+      const invoiceDate = dto.invoiceDate
+        ? parseDate(dto.invoiceDate, 'invoiceDate')
+        : parseDate(await companyToday(tx, ctx.companyId), 'invoiceDate');
+      const dueDate = dto.dueDate
+        ? parseDate(dto.dueDate, 'dueDate')
+        : addDaysUtc(invoiceDate, supplier.paymentTermDays);
+      if (dueDate < invoiceDate) {
+        throw invalid('dueDate', 'dueDate cannot be earlier than invoiceDate');
+      }
+
+      const totals = await this.validateInvoiceLines(tx, ctx.companyId, linkedPoId, dto.lines);
+
+      const preparedLines = dto.lines.map((l, idx) => {
+        const calc = totals.lines[idx]!;
+        return {
+          purchaseOrderLineId: l.purchaseOrderLineId ?? null,
+          variantId: l.variantId ?? null,
+          description: l.description.trim(),
+          qty: calc.qty,
+          unitCost: calc.unitCost,
+          taxRate: calc.taxRate,
+          lineTotal: calc.lineTotal,
+        };
+      });
+
+      const match = await this.runThreeWayMatchInTx(tx, ctx.companyId, linkedPoId, linkedGrnId, preparedLines);
+      const { formatted } = await this.sequences.next(tx, ctx.companyId, 'supplier_invoice');
+
+      const created = await tx.supplierInvoice.create({
+        data: {
+          companyId: ctx.companyId,
+          branchId: effectiveBranchId,
+          invoiceNo: formatted,
+          supplierRef,
+          supplierId: supplier.id,
+          purchaseOrderId: linkedPoId,
+          grnId: linkedGrnId,
+          invoiceDate,
+          dueDate,
+          currency: effectiveCurrency,
+          subtotal: totals.subtotal,
+          taxAmount: totals.taxAmount,
+          totalAmount: totals.totalAmount,
+          matchStatus: match.matchStatus,
+          matchDetails: match.matchDetails as Prisma.InputJsonValue,
+          status: 'draft',
+          createdBy: ctx.userId,
+          lines: {
+            create: preparedLines.map((l) => ({
+              companyId: ctx.companyId,
+              purchaseOrderLineId: l.purchaseOrderLineId,
+              variantId: l.variantId,
+              description: l.description,
+              qty: l.qty,
+              unitCost: l.unitCost,
+              taxRate: l.taxRate,
+              lineTotal: l.lineTotal,
+            })),
+          },
+        },
+        include: invoiceInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'create_supplier_invoice',
+          entityType: 'supplier_invoice',
+          entityId: created.id,
+          after: {
+            invoiceNo: created.invoiceNo,
+            supplierRef: created.supplierRef,
+            supplierId: supplier.id,
+            totalAmount: fmtMoney(totals.totalAmount),
+            matchStatus: match.matchStatus,
+          },
+        }),
+      );
+      return invoiceView(created);
+    });
+  }
+
+  async updateInvoice(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateSupplierInvoiceDto) {
+    const invoiceDate = dto.invoiceDate ? parseDate(dto.invoiceDate, 'invoiceDate') : undefined;
+    const dueDate = dto.dueDate ? parseDate(dto.dueDate, 'dueDate') : undefined;
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const existing = await tx.supplierInvoice.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: invoiceInclude,
+      });
+      if (!existing || !isBranchInScope(ctx, existing.branchId)) throw notFound('Supplier invoice');
+      if (existing.status !== 'draft') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Only draft supplier invoices can be edited (current: ${existing.status})`,
+          409,
+        );
+      }
+      if (existing.version !== dto.version) throw versionMismatch();
+
+      const nextSupplierRef = dto.supplierRef !== undefined ? dto.supplierRef.trim() : existing.supplierRef;
+      if (nextSupplierRef !== existing.supplierRef) {
+        const dup = await tx.supplierInvoice.findFirst({
+          where: { companyId: ctx.companyId, supplierId: existing.supplierId, supplierRef: nextSupplierRef, id: { not: id } },
+          select: { id: true },
+        });
+        if (dup) {
+          throw new BusinessRuleException(
+            'DUPLICATE_SUPPLIER_REF',
+            `Supplier invoice reference "${nextSupplierRef}" already exists for this supplier`,
+            409,
+          );
+        }
+      }
+
+      const nextInvDate = invoiceDate ?? existing.invoiceDate;
+      const nextDueDate = dueDate ?? existing.dueDate;
+      if (nextDueDate < nextInvDate) throw invalid('dueDate', 'dueDate cannot be earlier than invoiceDate');
+
+      let subtotal = existing.subtotal;
+      let taxAmount = existing.taxAmount;
+      let totalAmount = existing.totalAmount;
+      let linesForMatch = existing.lines.map((l) => ({
+        purchaseOrderLineId: l.purchaseOrderLineId,
+        variantId: l.variantId,
+        description: l.description,
+        qty: l.qty,
+        unitCost: l.unitCost,
+      }));
+
+      if (dto.lines) {
+        const totals = await this.validateInvoiceLines(tx, ctx.companyId, existing.purchaseOrderId, dto.lines);
+        subtotal = totals.subtotal;
+        taxAmount = totals.taxAmount;
+        totalAmount = totals.totalAmount;
+
+        const prepared = dto.lines.map((l, idx) => {
+          const calc = totals.lines[idx]!;
+          return {
+            purchaseOrderLineId: l.purchaseOrderLineId ?? null,
+            variantId: l.variantId ?? null,
+            description: l.description.trim(),
+            qty: calc.qty,
+            unitCost: calc.unitCost,
+            taxRate: calc.taxRate,
+            lineTotal: calc.lineTotal,
+          };
+        });
+
+        await tx.supplierInvoiceLine.deleteMany({ where: { supplierInvoiceId: id } });
+        await tx.supplierInvoiceLine.createMany({
+          data: prepared.map((l) => ({
+            companyId: ctx.companyId,
+            supplierInvoiceId: id,
+            purchaseOrderLineId: l.purchaseOrderLineId,
+            variantId: l.variantId,
+            description: l.description,
+            qty: l.qty,
+            unitCost: l.unitCost,
+            taxRate: l.taxRate,
+            lineTotal: l.lineTotal,
+          })),
+        });
+        linesForMatch = prepared;
+      }
+
+      const match = await this.runThreeWayMatchInTx(
+        tx,
+        ctx.companyId,
+        existing.purchaseOrderId,
+        existing.grnId,
+        linesForMatch,
+      );
+
+      const updated = await tx.supplierInvoice.update({
+        where: { id },
+        data: {
+          supplierRef: nextSupplierRef,
+          invoiceDate: nextInvDate,
+          dueDate: nextDueDate,
+          subtotal,
+          taxAmount,
+          totalAmount,
+          matchStatus: match.matchStatus,
+          matchDetails: match.matchDetails as Prisma.InputJsonValue,
+          version: { increment: 1 },
+        },
+        include: invoiceInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'update_supplier_invoice',
+          entityType: 'supplier_invoice',
+          entityId: id,
+          after: {
+            invoiceNo: updated.invoiceNo,
+            totalAmount: fmtMoney(updated.totalAmount),
+            matchStatus: updated.matchStatus,
+          },
+        }),
+      );
+      return invoiceView(updated);
+    });
+  }
+
+  /** Re-runs 3-way match on a draft supplier invoice (e.g. after a GRN is posted). */
+  async rematchInvoice(ctx: RequestContext, meta: RequestMetadata, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const existing = await tx.supplierInvoice.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: invoiceInclude,
+      });
+      if (!existing || !isBranchInScope(ctx, existing.branchId)) throw notFound('Supplier invoice');
+      if (existing.status !== 'draft') {
+        throw new BusinessRuleException('INVALID_STATE', 'Only draft supplier invoices can be re-matched', 409);
+      }
+
+      const match = await this.runThreeWayMatchInTx(
+        tx,
+        ctx.companyId,
+        existing.purchaseOrderId,
+        existing.grnId,
+        existing.lines,
+      );
+
+      const updated = await tx.supplierInvoice.update({
+        where: { id },
+        data: {
+          matchStatus: match.matchStatus,
+          matchDetails: match.matchDetails as Prisma.InputJsonValue,
+          version: { increment: 1 },
+        },
+        include: invoiceInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'rematch_supplier_invoice',
+          entityType: 'supplier_invoice',
+          entityId: id,
+          before: { matchStatus: existing.matchStatus },
+          after: { matchStatus: updated.matchStatus },
+        }),
+      );
+      return invoiceView(updated);
+    });
+  }
+
+  /**
+   * Integration I14: Approves a draft supplier invoice.
+   * - Re-evaluates 3-way match against PO & GRN under PO lock.
+   * - Blocks `mismatch` unless `overrideMismatch: true`.
+   * - Increments `qtyInvoiced` on linked PO lines.
+   * - Publishes `supplier_invoice.approved` outbox event (consumed by Finance).
+   */
+  async approveInvoice(ctx: RequestContext, meta: RequestMetadata, id: string, dto: ApproveSupplierInvoiceDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.supplierInvoice.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, purchaseOrderId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
+
+      if (prelim.purchaseOrderId) {
+        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      }
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const inv = await tx.supplierInvoice.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: invoiceInclude,
+      });
+      if (dto.version !== undefined && inv.version !== dto.version) throw versionMismatch();
+      if (inv.status !== 'draft') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Only draft supplier invoices can be approved (current: ${inv.status})`,
+          409,
+        );
+      }
+
+      const match = await this.runThreeWayMatchInTx(tx, ctx.companyId, inv.purchaseOrderId, inv.grnId, inv.lines);
+      if (match.matchStatus === 'mismatch' && !dto.overrideMismatch) {
+        throw new BusinessRuleException(
+          'THREE_WAY_MATCH_MISMATCH',
+          'Supplier invoice fails 3-way match against PO/GRN; resolve discrepancies or pass overrideMismatch=true',
+          422,
+        );
+      }
+
+      const now = new Date();
+      const finalDetails: Record<string, unknown> = {
+        ...match.matchDetails,
+        ...(match.matchStatus === 'mismatch' && dto.overrideMismatch
+          ? {
+              override: {
+                overriddenBy: ctx.userId,
+                overriddenAt: now.toISOString(),
+                reason: dto.overrideReason?.trim() || null,
+              },
+            }
+          : {}),
+      };
+
+      // Update qtyInvoiced on linked PO lines
+      for (const line of inv.lines) {
+        if (line.purchaseOrderLineId) {
+          await tx.purchaseOrderLine.update({
+            where: { id: line.purchaseOrderLineId },
+            data: { qtyInvoiced: { increment: line.qty } },
+          });
+        }
+      }
+
+      const updated = await tx.supplierInvoice.update({
+        where: { id: inv.id },
+        data: {
+          status: 'approved',
+          approvedAt: now,
+          matchStatus: match.matchStatus,
+          matchDetails: finalDetails as Prisma.InputJsonValue,
+          version: { increment: 1 },
+        },
+        include: invoiceInclude,
+      });
+
+      await this.outbox.publishInTx(tx, {
+        companyId: ctx.companyId,
+        type: 'supplier_invoice.approved',
+        payload: {
+          id: updated.id,
+          sourceId: updated.id,
+          invoiceId: updated.id,
+          invoiceNo: updated.invoiceNo,
+          supplierRef: updated.supplierRef,
+          supplierId: updated.supplierId,
+          purchaseOrderId: updated.purchaseOrderId,
+          grnId: updated.grnId,
+          branchId: updated.branchId,
+          date: isoDate(updated.invoiceDate),
+          entryDate: isoDate(updated.invoiceDate),
+          approvedDate: isoDate(now),
+          dueDate: isoDate(updated.dueDate),
+          currency: updated.currency,
+          subtotal: fmtMoney(updated.subtotal),
+          taxAmount: fmtMoney(updated.taxAmount),
+          totalAmount: fmtMoney(updated.totalAmount),
+          amount: fmtMoney(updated.totalAmount),
+          matchStatus: updated.matchStatus,
+          overrideMismatch: Boolean(dto.overrideMismatch),
+          approvedAt: now.toISOString(),
+        },
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'approve_supplier_invoice',
+          entityType: 'supplier_invoice',
+          entityId: updated.id,
+          before: { status: 'draft', matchStatus: inv.matchStatus },
+          after: {
+            status: 'approved',
+            invoiceNo: updated.invoiceNo,
+            matchStatus: updated.matchStatus,
+            totalAmount: fmtMoney(updated.totalAmount),
+            overrideMismatch: Boolean(dto.overrideMismatch),
+            overrideReason: dto.overrideReason?.trim() || null,
+          },
+        }),
+      );
+
+      return invoiceView(updated);
+    });
+  }
+
+  async voidInvoice(ctx: RequestContext, meta: RequestMetadata, id: string, dto: SupplierInvoiceActionDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.supplierInvoice.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, purchaseOrderId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
+
+      if (prelim.purchaseOrderId) {
+        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      }
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const inv = await tx.supplierInvoice.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: invoiceInclude,
+      });
+      if (dto.version !== undefined && inv.version !== dto.version) throw versionMismatch();
+      if (inv.status !== 'draft' && inv.status !== 'approved') {
+        throw new BusinessRuleException('INVALID_STATE', `Cannot void a ${inv.status} supplier invoice`, 409);
+      }
+
+      if (inv.status === 'approved') {
+        for (const line of inv.lines) {
+          if (line.purchaseOrderLineId) {
+            const poLine = await tx.purchaseOrderLine.findUnique({ where: { id: line.purchaseOrderLineId } });
+            if (poLine) {
+              const nextInvoiced = Prisma.Decimal.max(ZERO, poLine.qtyInvoiced.minus(line.qty));
+              await tx.purchaseOrderLine.update({
+                where: { id: poLine.id },
+                data: { qtyInvoiced: nextInvoiced },
+              });
+            }
+          }
+        }
+      }
+
+      const updated = await tx.supplierInvoice.update({
+        where: { id },
+        data: { status: 'voided', version: { increment: 1 } },
+        include: invoiceInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'void_supplier_invoice',
+          entityType: 'supplier_invoice',
+          entityId: id,
+          before: { status: inv.status },
+          after: { status: 'voided', comment: dto.comment ?? null },
+        }),
+      );
+      return invoiceView(updated);
+    });
+  }
+
+  // ================================================================ Purchase Returns (PRET-)
+
+  private async validateReturnLines(tx: Tx, companyId: string, lines: PurchaseReturnLineDto[]): Promise<Prisma.Decimal> {
+    let total = ZERO;
+    for (const [i, l] of lines.entries()) {
+      const qty = D(l.qty);
+      const cost = D(l.unitCost);
+      if (qty.lte(0)) throw invalid(`lines.${i}.qty`, 'qty must be positive');
+      if (cost.lt(0)) throw invalid(`lines.${i}.unitCost`, 'unitCost cannot be negative');
+      total = total.plus(qty.mul(cost).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP));
+    }
+    await validateActiveVariants(
+      tx,
+      companyId,
+      lines.map((l) => l.variantId),
+    );
+    return total.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  }
+
+  async listReturns(ctx: RequestContext, q: ListPurchaseReturnsDto) {
+    const where: Prisma.PurchaseReturnWhereInput = {
+      companyId: ctx.companyId,
+      ...branchScope(ctx),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.supplierId ? { supplierId: q.supplierId } : {}),
+      ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
+      ...(q.grnId ? { grnId: q.grnId } : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { returnNo: { contains: q.q, mode: 'insensitive' } },
+              { reason: { contains: q.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const orderBy = buildOrderBy(q.sort, ['returnNo', 'returnDate', 'status', 'totalAmount', 'createdAt', 'postedAt'], '-createdAt');
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [rows, total] = await Promise.all([
+        tx.purchaseReturn.findMany({ where, include: returnInclude, orderBy, ...pageArgs(q) }),
+        tx.purchaseReturn.count({ where }),
+      ]);
+      return toPage(rows.map(returnView), total, q);
+    });
+  }
+
+  async getReturn(ctx: RequestContext, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const r = await tx.purchaseReturn.findFirst({
+        where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
+        include: returnInclude,
+      });
+      if (!r) throw notFound('Purchase return');
+      return returnView(r);
+    });
+  }
+
+  async createReturn(ctx: RequestContext, meta: RequestMetadata, dto: CreatePurchaseReturnDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const supplier = await loadActiveSupplier(tx, ctx.companyId, dto.supplierId);
+      const wh = await loadActiveWarehouse(tx, ctx, dto.warehouseId);
+      const effectiveBranchId = dto.branchId ?? wh.branchId ?? null;
+      await assertBranch(tx, ctx, effectiveBranchId);
+
+      if (dto.grnId) {
+        const grn = await tx.goodsReceivedNote.findFirst({
+          where: { id: dto.grnId, companyId: ctx.companyId },
+          select: { id: true, grnNo: true, supplierId: true, warehouseId: true, branchId: true, status: true },
+        });
+        if (!grn || !isBranchInScope(ctx, grn.branchId)) {
+          throw new BusinessRuleException('GRN_NOT_FOUND', 'Goods received note not found', 422);
+        }
+        if (grn.status !== 'posted') {
+          throw new BusinessRuleException('GRN_NOT_POSTED', `GRN "${grn.grnNo}" must be posted before returning goods`, 409);
+        }
+        if (grn.supplierId !== supplier.id) {
+          throw new BusinessRuleException('SUPPLIER_MISMATCH', 'GRN belongs to a different supplier', 422);
+        }
+      }
+
+      const returnDate = dto.returnDate
+        ? parseDate(dto.returnDate, 'returnDate')
+        : parseDate(await companyToday(tx, ctx.companyId), 'returnDate');
+
+      const totalAmount = await this.validateReturnLines(tx, ctx.companyId, dto.lines);
+      const { formatted } = await this.sequences.next(tx, ctx.companyId, 'purchase_return');
+
+      const created = await tx.purchaseReturn.create({
+        data: {
+          companyId: ctx.companyId,
+          branchId: effectiveBranchId,
+          returnNo: formatted,
+          supplierId: supplier.id,
+          warehouseId: wh.id,
+          grnId: dto.grnId ?? null,
+          returnDate,
+          reason: dto.reason.trim(),
+          status: 'draft',
+          totalAmount,
+          createdBy: ctx.userId,
+          lines: {
+            create: dto.lines.map((l) => ({
+              companyId: ctx.companyId,
+              variantId: l.variantId,
+              qty: D(l.qty),
+              unitCost: D(l.unitCost),
+            })),
+          },
+        },
+        include: returnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'create_purchase_return',
+          entityType: 'purchase_return',
+          entityId: created.id,
+          after: {
+            returnNo: created.returnNo,
+            supplierId: supplier.id,
+            warehouseId: wh.id,
+            totalAmount: fmtMoney(totalAmount),
+          },
+        }),
+      );
+      return returnView(created);
+    });
+  }
+
+  async updateReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdatePurchaseReturnDto) {
+    const returnDate = dto.returnDate ? parseDate(dto.returnDate, 'returnDate') : undefined;
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const existing = await tx.purchaseReturn.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: returnInclude,
+      });
+      if (!existing || !isBranchInScope(ctx, existing.branchId)) throw notFound('Purchase return');
+      if (existing.status !== 'draft') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Only draft purchase returns can be edited (current: ${existing.status})`,
+          409,
+        );
+      }
+      if (existing.version !== dto.version) throw versionMismatch();
+
+      let totalAmount = existing.totalAmount;
+      if (dto.lines) {
+        totalAmount = await this.validateReturnLines(tx, ctx.companyId, dto.lines);
+        await tx.purchaseReturnLine.deleteMany({ where: { purchaseReturnId: id } });
+        await tx.purchaseReturnLine.createMany({
+          data: dto.lines.map((l) => ({
+            companyId: ctx.companyId,
+            purchaseReturnId: id,
+            variantId: l.variantId,
+            qty: D(l.qty),
+            unitCost: D(l.unitCost),
+          })),
+        });
+      }
+
+      const updated = await tx.purchaseReturn.update({
+        where: { id },
+        data: {
+          ...(returnDate !== undefined ? { returnDate } : {}),
+          ...(dto.reason !== undefined ? { reason: dto.reason.trim() } : {}),
+          totalAmount,
+          version: { increment: 1 },
+        },
+        include: returnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'update_purchase_return',
+          entityType: 'purchase_return',
+          entityId: id,
+          after: { returnNo: updated.returnNo, totalAmount: fmtMoney(updated.totalAmount) },
+        }),
+      );
+      return returnView(updated);
+    });
+  }
+
+  /**
+   * Atomically posts a draft Purchase Return:
+   * - Issues every line from inventory via `StockLedgerService.issue(tx, ...)` (`movementType: 'return_out'`)
+   * - Marks return `posted`, writes audit, and publishes `purchase_return.posted` outbox event.
+   */
+  async postReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseReturnActionDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const ret = await tx.purchaseReturn.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: returnInclude,
+      });
+      if (!ret || !isBranchInScope(ctx, ret.branchId)) throw notFound('Purchase return');
+      if (dto.version !== undefined && ret.version !== dto.version) throw versionMismatch();
+      if (ret.status !== 'draft') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Only draft purchase returns can be posted (current: ${ret.status})`,
+          409,
+        );
+      }
+
+      const sortedLines = [...ret.lines].sort((a, b) => a.variantId.localeCompare(b.variantId));
+      const postedLines: {
+        returnLineId: string;
+        variantId: string;
+        qty: string;
+        unitCost: string;
+        balanceAfter: string;
+      }[] = [];
+
+      for (const line of sortedLines) {
+        const issued = await this.stock.issue(tx, {
+          companyId: ctx.companyId,
+          variantId: line.variantId,
+          warehouseId: ret.warehouseId,
+          qty: line.qty,
+          movementType: 'return_out',
+          refType: 'purchase_return',
+          refId: ret.id,
+          refNo: ret.returnNo,
+          lineRef: line.id,
+          note: ret.reason,
+          createdBy: ctx.userId,
+        });
+
+        postedLines.push({
+          returnLineId: line.id,
+          variantId: line.variantId,
+          qty: fmtQty(line.qty),
+          unitCost: fmtMoney(line.unitCost),
+          balanceAfter: issued.balance.qtyOnHand,
+        });
+      }
+
+      const now = new Date();
+      const updated = await tx.purchaseReturn.update({
+        where: { id: ret.id },
+        data: { status: 'posted', postedAt: now, version: { increment: 1 } },
+        include: returnInclude,
+      });
+
+      await this.outbox.publishInTx(tx, {
+        companyId: ctx.companyId,
+        type: 'purchase_return.posted',
+        payload: {
+          id: updated.id,
+          sourceId: updated.id,
+          returnId: updated.id,
+          returnNo: updated.returnNo,
+          supplierId: updated.supplierId,
+          warehouseId: updated.warehouseId,
+          grnId: updated.grnId,
+          branchId: updated.branchId,
+          date: isoDate(updated.returnDate),
+          entryDate: isoDate(updated.returnDate),
+          reason: updated.reason,
+          totalAmount: fmtMoney(updated.totalAmount),
+          amount: fmtMoney(updated.totalAmount),
+          postedAt: now.toISOString(),
+          lines: postedLines,
+        },
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'post_purchase_return',
+          entityType: 'purchase_return',
+          entityId: updated.id,
+          before: { status: 'draft' },
+          after: {
+            status: 'posted',
+            returnNo: updated.returnNo,
+            totalAmount: fmtMoney(updated.totalAmount),
+            lines: postedLines,
+          },
+        }),
+      );
+
+      return returnView(updated);
+    });
+  }
+
+  async cancelReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseReturnActionDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      const ret = await tx.purchaseReturn.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: returnInclude,
+      });
+      if (!ret || !isBranchInScope(ctx, ret.branchId)) throw notFound('Purchase return');
+      if (dto.version !== undefined && ret.version !== dto.version) throw versionMismatch();
+      if (ret.status !== 'draft') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Only draft purchase returns can be cancelled (current: ${ret.status})`,
+          409,
+        );
+      }
+
+      const updated = await tx.purchaseReturn.update({
+        where: { id },
+        data: { status: 'cancelled', version: { increment: 1 } },
+        include: returnInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'cancel_purchase_return',
+          entityType: 'purchase_return',
+          entityId: id,
+          before: { status: 'draft' },
+          after: { status: 'cancelled', comment: dto.comment ?? null },
+        }),
+      );
+      return returnView(updated);
+    });
+  }
+}

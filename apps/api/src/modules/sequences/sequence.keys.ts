@@ -40,6 +40,17 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   stock_adjustment: { prefix: 'ADJ-', padding: 5, resetPeriod: 'yearly', description: 'Stock adjustment' },
   // --- projects ---
   timesheet: { prefix: 'TS-', padding: 5, resetPeriod: 'never', description: 'Timesheet' },
+  // --- payroll ---
+  payroll_run: { prefix: 'PRUN-', padding: 4, resetPeriod: 'yearly', description: 'Payroll run' },
+  payslip: { prefix: 'PS-', padding: 5, resetPeriod: 'yearly', description: 'Employee payslip' },
+  // --- procurement ---
+  rfq: { prefix: 'RFQ-', padding: 5, resetPeriod: 'yearly', description: 'Request for quotation' },
+  supplier_invoice: { prefix: 'SINV-', padding: 5, resetPeriod: 'yearly', description: 'Supplier invoice' },
+  purchase_return: { prefix: 'PRET-', padding: 5, resetPeriod: 'yearly', description: 'Purchase return' },
+  // --- sales & pos ---
+  delivery_note: { prefix: 'DN-', padding: 5, resetPeriod: 'yearly', description: 'Sales delivery note' },
+  pos_shift: { prefix: 'SHF-', padding: 5, resetPeriod: 'yearly', description: 'POS register shift' },
+  pos_refund: { prefix: 'PRFD-', padding: 5, resetPeriod: 'yearly', description: 'POS refund' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

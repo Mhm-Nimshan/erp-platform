@@ -31,8 +31,17 @@ export function Badge({ tone = 'neutral', className, ...props }: React.HTMLAttri
 }
 
 const STATUS_TONE: Record<string, BadgeTone> = {
-  active: 'success', approved: 'success', pending: 'warning', rejected: 'danger', cancelled: 'neutral', suspended: 'warning',
+  active: 'success', approved: 'success', pending: 'warning', pending_approval: 'warning', rejected: 'danger', cancelled: 'neutral', suspended: 'warning',
   resigned: 'neutral', terminated: 'danger', disabled: 'danger', inactive: 'neutral',
+  draft: 'neutral', open: 'info', closed: 'neutral', on_hold: 'warning', filled: 'success', hired: 'success',
+  posted: 'success', paid: 'success', confirmed: 'info', sent: 'info', won: 'success', lost: 'danger', converted: 'success',
+  completed: 'success', achieved: 'success', in_progress: 'info', planning: 'neutral',
+  in_transit: 'warning', received: 'success', partially_received: 'warning', partially_delivered: 'warning', delivered: 'success',
+  issued: 'info', partially_paid: 'warning', voided: 'danger', refunded: 'danger', partially_refunded: 'warning',
+  synced: 'success', conflict: 'danger', matched: 'success', variance_warning: 'warning', mismatch: 'danger',
+  finalized: 'success', acknowledged: 'success', calibrated: 'info', self_submitted: 'info', manager_submitted: 'info',
+  present: 'success', absent: 'danger', late: 'warning', half_day: 'warning', on_leave: 'info', holiday: 'neutral', weekend: 'neutral',
+  reconciled: 'success', reversed: 'neutral', scheduled: 'info',
 };
 export function StatusBadge({ status }: { status: string }) {
   return <Badge tone={STATUS_TONE[status] ?? 'neutral'}>{status.replace(/_/g, ' ')}</Badge>;

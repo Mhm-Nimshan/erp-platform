@@ -50,6 +50,13 @@ export const SETTING_DEFINITIONS: Record<string, SettingDefinition> = {
     default: [],
     description: 'Users notified when stock falls to its reorder level',
   },
+  // --- payroll ---
+  'payroll.workingDaysPerMonth': { schema: z.number().int().min(1).max(31), default: 22, description: 'Default working days per month used for daily/hourly rate calculation' },
+  'payroll.overtimeRateMultiplier': { schema: z.number().min(1).max(5), default: 1.5, description: 'Default overtime hourly pay multiplier' },
+  // --- procurement ---
+  'procurement.threeWayMatchTolerancePercent': { schema: z.number().min(0).max(20), default: 2, description: 'Allowed percentage variance between PO/GRN and supplier invoice before flagging mismatch' },
+  // --- pos ---
+  'pos.loyaltyPointsPerUnit': { schema: z.number().min(0).max(100), default: 0.01, description: 'Loyalty points earned per currency unit spent on POS sales' },
 };
 
 export const SETTING_KEYS = Object.keys(SETTING_DEFINITIONS);

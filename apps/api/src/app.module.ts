@@ -28,6 +28,14 @@ import { ProjectsModule } from './modules/projects/projects.module';
 import { FinanceModule } from './modules/finance/finance.module';
 // --- inventory ---
 import { InventoryModule } from './modules/inventory/inventory.module';
+// --- reporting ---
+import { ReportingModule } from './modules/reporting/reporting.module';
+// --- payroll ---
+import { PayrollModule } from './modules/payroll/payroll.module';
+// --- procurement ---
+import { ProcurementModule } from './modules/procurement/procurement.module';
+// --- sales & pos ---
+import { SalesPosModule } from './modules/sales-pos/sales-pos.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -85,6 +93,14 @@ import { HealthController } from './health/health.controller';
     FinanceModule,
     // --- inventory ---
     InventoryModule,
+    // --- reporting ---
+    ReportingModule,
+    // --- payroll ---
+    PayrollModule,
+    // --- procurement ---
+    ProcurementModule,
+    // --- sales & pos ---
+    SalesPosModule,
     BranchesModule,
     CompaniesModule,
     RolesModule,

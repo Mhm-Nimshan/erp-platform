@@ -1,7 +1,7 @@
 import {
-  BadgeDollarSign, Banknote, Boxes, Building2, CalendarCheck, CalendarDays, CalendarRange, CheckSquare, Clock, FileClock,
+  Award, BadgeDollarSign, Banknote, BarChart3, Boxes, Building2, CalendarCheck, CalendarDays, CalendarRange, CheckSquare, Clock, FileClock,
   GitBranch, Handshake, KeyRound, LayoutDashboard, Landmark, Network, Palmtree, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal,
-  Bell, UserCog, UserRound, Users, Briefcase, Layers, Medal, Store, Wallet, type LucideIcon,
+  Bell, UserCog, UserPlus, UserRound, Users, Briefcase, Layers, Medal, Store, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -38,6 +38,10 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/employees', label: 'Employees', icon: UserRound, anyOf: ['employees.view'] },
       { href: '/profile', label: 'My profile', icon: UserCog, anyOf: ['ess.access'] },
+      { href: '/attendance', label: 'Attendance', icon: Clock, anyOf: ['ess.access', 'attendance.view', 'attendance.manage'] },
+      { href: '/payroll', label: 'Payroll', icon: Banknote, anyOf: ['payroll.view', 'payroll.process', 'ess.access'] },
+      { href: '/recruitment', label: 'Recruitment', icon: UserPlus, anyOf: ['recruitment.view', 'recruitment.manage', 'recruitment.interview'] },
+      { href: '/performance', label: 'Performance', icon: Award, anyOf: ['performance.view', 'performance.manage', 'performance.participate', 'training.view', 'training.manage'] },
       { href: '/leave', label: 'My leave', icon: Palmtree, anyOf: ['leave.apply'] },
       { href: '/leave/approvals', label: 'Approvals', icon: CheckSquare },
       { href: '/leave/requests', label: 'Leave requests', icon: CalendarCheck, anyOf: ['leave.view'] },
@@ -45,6 +49,28 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: '/leave/types', label: 'Leave types', icon: Layers },
       { href: '/leave/holidays', label: 'Holidays', icon: CalendarDays },
       { href: '/leave/adjustments', label: 'Leave adjustments', icon: SlidersHorizontal, anyOf: ['leave.manage'] },
+    ],
+  },
+  {
+    title: 'Commercial',
+    items: [
+      { href: '/crm', label: 'CRM', icon: Handshake, anyOf: ['crm.leads.view', 'crm.customers.view', 'crm.opportunities.view', 'crm.support.view', 'crm.campaigns.view', 'crm.dashboard.view'] },
+      { href: '/sales-pos', label: 'Sales & POS', icon: Store, anyOf: ['sales.view', 'sales.quotes.manage', 'sales.orders.manage', 'sales.invoices.manage', 'pos.sales.create', 'pos.shifts.manage', 'pos.config.manage'] },
+    ],
+  },
+  {
+    title: 'Operations',
+    items: [
+      { href: '/purchasing', label: 'Purchasing', icon: ShoppingCart, anyOf: ['procurement.view', 'procurement.suppliers.manage', 'procurement.requisitions.create', 'procurement.po.manage', 'procurement.grn.manage', 'procurement.invoices.manage'] },
+      { href: '/inventory', label: 'Inventory', icon: Boxes, anyOf: ['inventory.view', 'inventory.products.manage', 'inventory.warehouses.manage', 'inventory.transfer', 'inventory.adjust'] },
+      { href: '/projects', label: 'Projects', icon: BadgeDollarSign, anyOf: ['projects.view', 'projects.manage', 'projects.tasks.manage', 'projects.timesheets.submit', 'ess.access'] },
+    ],
+  },
+  {
+    title: 'Finance & analytics',
+    items: [
+      { href: '/finance', label: 'Finance', icon: Landmark, anyOf: ['accounting.accounts.manage', 'accounting.journals.create', 'accounting.journals.post', 'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.bank.manage', 'accounting.config.manage', 'accounting.reports.view'] },
+      { href: '/reports', label: 'Reports', icon: BarChart3, anyOf: ['reports.view', 'reports.export', 'reports.schedules.manage'] },
     ],
   },
   {
@@ -61,18 +87,8 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-/** Modules that are planned but not built yet. They are shown, clearly marked, and never link anywhere. */
-export const UNAVAILABLE: PlaceholderItem[] = [
-  { label: 'Attendance', icon: Clock },
-  { label: 'Payroll', icon: Banknote },
-  { label: 'CRM', icon: Handshake },
-  { label: 'Sales & POS', icon: Store },
-  { label: 'Purchasing', icon: ShoppingCart },
-  { label: 'Inventory', icon: Boxes },
-  { label: 'Finance', icon: Landmark },
-  { label: 'Projects', icon: BadgeDollarSign },
-  { label: 'Reports', icon: Wallet },
-];
+/** All planned ERP modules are now implemented and linked above. */
+export const UNAVAILABLE: PlaceholderItem[] = [];
 
 export function visibleGroups(can: (p: string) => boolean): NavGroup[] {
   return NAV_GROUPS.map((g) => ({
@@ -88,4 +104,7 @@ export const SEGMENT_LABELS: Record<string, string> = {
   requests: 'Requests', calendar: 'Team calendar', types: 'Leave types', holidays: 'Holidays', adjustments: 'Adjustments', users: 'Users',
   roles: 'Roles & permissions', audit: 'Audit log', settings: 'Settings', workflows: 'Workflows', delegations: 'Delegations',
   notifications: 'Notifications', profile: 'My profile',
+  attendance: 'Attendance', payroll: 'Payroll', recruitment: 'Recruitment', performance: 'Performance',
+  crm: 'CRM', 'sales-pos': 'Sales & POS', purchasing: 'Purchasing', inventory: 'Inventory',
+  finance: 'Finance', projects: 'Projects', reports: 'Reports',
 };

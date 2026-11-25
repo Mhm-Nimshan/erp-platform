@@ -2963,3 +2963,927 @@ model ProjectCostEntry {
   @@index([projectId, effectiveDate])
   @@map("project_cost_entries")
 }
+
+
+// ============================================================================
+// --- payroll --- (HR-05, HR-06, HR-07; migration 00000000000016)
+// Plain UUID cross-module FKs enforced in migration SQL. Zero hardcoded statutory rates.
+// ============================================================================
+
+model SalaryComponent {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  code         String
+  name         String
+  /// earning | deduction | employer_contribution
+  kind         String
+  /// fixed | percent_of_basic
+  calcType     String   @default("fixed") @map("calc_type")
+  defaultValue Decimal  @default(0) @map("default_value") @db.Decimal(19, 4)
+  isTaxable    Boolean  @default(true) @map("is_taxable")
+  isStatutoryBase Boolean @default(false) @map("is_statutory_base")
+  isActive     Boolean  @default(true) @map("is_active")
+  version      Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  structureLines SalaryStructureLine[]
+
+  @@unique([companyId, code])
+  @@map("salary_components")
+}
+
+model SalaryStructure {
+  id          String                @id @default(uuid(7)) @db.Uuid
+  companyId   String                @map("company_id") @db.Uuid
+  code        String
+  name        String
+  description String?
+  isActive    Boolean               @default(true) @map("is_active")
+  version     Int                   @default(1)
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  lines       SalaryStructureLine[]
+  assignments EmployeeSalary[]
+
+  @@unique([companyId, code])
+  @@map("salary_structures")
+}
+
+model SalaryStructureLine {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  companyId   String          @map("company_id") @db.Uuid
+  structureId String          @map("structure_id") @db.Uuid
+  componentId String          @map("component_id") @db.Uuid
+  amount      Decimal         @db.Decimal(19, 4)
+  structure   SalaryStructure @relation(fields: [structureId], references: [id], onDelete: Cascade)
+  component   SalaryComponent @relation(fields: [componentId], references: [id])
+
+  @@unique([structureId, componentId])
+  @@map("salary_structure_lines")
+}
+
+/// Effective-dated employee compensation. Append-only history once superseded; sensitive permission gated.
+model EmployeeSalary {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  companyId     String          @map("company_id") @db.Uuid
+  employeeId    String          @map("employee_id") @db.Uuid
+  structureId   String          @map("structure_id") @db.Uuid
+  basicSalary   Decimal         @map("basic_salary") @db.Decimal(19, 4)
+  currency      String          @db.Char(3)
+  effectiveFrom DateTime        @map("effective_from") @db.Date
+  effectiveTo   DateTime?       @map("effective_to") @db.Date
+  /// Optional component overrides: [{ componentId, amount }]
+  overrides     Json            @default("[]")
+  reason        String?
+  version       Int             @default(1)
+  createdBy     String          @map("created_by") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  structure     SalaryStructure @relation(fields: [structureId], references: [id])
+
+  @@index([companyId, employeeId, effectiveFrom])
+  @@map("employee_salaries")
+}
+
+/// Configurable effective-dated statutory rules (EPF, ETF, PAYE/APIT). Never hardcoded.
+model StatutoryRule {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  code          String
+  name          String
+  /// percentage_employee | percentage_employer | progressive_tax
+  ruleType      String    @map("rule_type")
+  /// For percentage rules: rate as percent (e.g. 8.000000 = 8%); null for progressive_tax
+  ratePercent   Decimal?  @map("rate_percent") @db.Decimal(9, 6)
+  /// For progressive_tax: [{ min, max|null, ratePercent }]
+  brackets      Json      @default("[]")
+  /// gross | basic | statutory_base | taxable
+  baseType      String    @default("statutory_base") @map("base_type")
+  effectiveFrom DateTime  @map("effective_from") @db.Date
+  effectiveTo   DateTime? @map("effective_to") @db.Date
+  isDemoSeed    Boolean   @default(false) @map("is_demo_seed")
+  isActive      Boolean   @default(true) @map("is_active")
+  version       Int       @default(1)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([companyId, code, effectiveFrom])
+  @@map("statutory_rules")
+}
+
+model PayrollRun {
+  id                  String        @id @default(uuid(7)) @db.Uuid
+  companyId           String        @map("company_id") @db.Uuid
+  branchId            String?       @map("branch_id") @db.Uuid
+  runNo               String        @map("run_no")
+  year                Int
+  month               Int
+  payDate             DateTime      @map("pay_date") @db.Date
+  currency            String        @db.Char(3)
+  /// draft | pending_approval | approved | paid | cancelled
+  status              String        @default("draft")
+  /// none | pending | posted | failed
+  postingStatus       String        @default("none") @map("posting_status")
+  postedJournalId     String?       @map("posted_journal_id") @db.Uuid
+  workflowInstanceId  String?       @map("workflow_instance_id") @db.Uuid
+  totalGross          Decimal       @default(0) @map("total_gross") @db.Decimal(19, 4)
+  totalDeductions     Decimal       @default(0) @map("total_deductions") @db.Decimal(19, 4)
+  totalNet            Decimal       @default(0) @map("total_net") @db.Decimal(19, 4)
+  totalEmployerContrib Decimal      @default(0) @map("total_employer_contrib") @db.Decimal(19, 4)
+  approvedAt          DateTime?     @map("approved_at") @db.Timestamptz
+  approvedBy          String?       @map("approved_by") @db.Uuid
+  version             Int           @default(1)
+  createdBy           String        @map("created_by") @db.Uuid
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  items               PayrollItem[]
+
+  @@unique([companyId, runNo])
+  @@index([companyId, year, month])
+  @@map("payroll_runs")
+}
+
+/// Frozen once the payroll run is approved (DB trigger prevents edits/deletes).
+model PayrollItem {
+  id                  String     @id @default(uuid(7)) @db.Uuid
+  companyId           String     @map("company_id") @db.Uuid
+  runId               String     @map("run_id") @db.Uuid
+  payslipNo           String     @map("payslip_no")
+  employeeId          String     @map("employee_id") @db.Uuid
+  workingDays         Int        @default(0) @map("working_days")
+  unpaidLeaveDays     Decimal    @default(0) @map("unpaid_leave_days") @db.Decimal(6, 2)
+  overtimeMinutes     Int        @default(0) @map("overtime_minutes")
+  basicSalary         Decimal    @map("basic_salary") @db.Decimal(19, 4)
+  overtimePay         Decimal    @default(0) @map("overtime_pay") @db.Decimal(19, 4)
+  bonusPay            Decimal    @default(0) @map("bonus_pay") @db.Decimal(19, 4)
+  unpaidLeaveDeduction Decimal   @default(0) @map("unpaid_leave_deduction") @db.Decimal(19, 4)
+  grossPay            Decimal    @map("gross_pay") @db.Decimal(19, 4)
+  totalDeductions     Decimal    @map("total_deductions") @db.Decimal(19, 4)
+  netPay              Decimal    @map("net_pay") @db.Decimal(19, 4)
+  employerContrib     Decimal    @default(0) @map("employer_contrib") @db.Decimal(19, 4)
+  /// Breakdown of earnings, deductions, statutory lines (frozen snapshot)
+  lines               Json       @default("[]")
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  run                 PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, payslipNo])
+  @@unique([runId, employeeId])
+  @@index([companyId, employeeId])
+  @@map("payroll_items")
+}
+
+
+// ============================================================================
+// --- procurement --- (PRO-01..04; migration 00000000000017)
+// Integrates with Inventory (StockLedgerService.receive/issue), Workflows, and Finance (outbox).
+// ============================================================================
+
+model Supplier {
+  id                 String               @id @default(uuid(7)) @db.Uuid
+  companyId          String               @map("company_id") @db.Uuid
+  supplierNo         String               @map("supplier_no")
+  name               String
+  category           String?
+  registrationNo     String?              @map("registration_no")
+  taxId              String?              @map("tax_id")
+  email              String?
+  phone              String?
+  address            String?
+  paymentTermDays    Int                  @default(30) @map("payment_term_days")
+  currency           String               @db.Char(3)
+  status             String               @default("active") // active | inactive
+  deletedAt          DateTime?            @map("deleted_at") @db.Timestamptz
+  version            Int                  @default(1)
+  createdBy          String               @map("created_by") @db.Uuid
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  contacts           SupplierContact[]
+  quotations         SupplierQuotation[]
+  purchaseOrders     PurchaseOrder[]
+  grns               GoodsReceivedNote[]
+  invoices           SupplierInvoice[]
+  returns            PurchaseReturn[]
+
+  @@unique([companyId, supplierNo])
+  @@index([companyId, status])
+  @@map("suppliers")
+}
+
+model SupplierContact {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  supplierId String   @map("supplier_id") @db.Uuid
+  name       String
+  role       String?
+  email      String?
+  phone      String?
+  isPrimary  Boolean  @default(false) @map("is_primary")
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId])
+  @@map("supplier_contacts")
+}
+
+model PurchaseRequisition {
+  id                 String                    @id @default(uuid(7)) @db.Uuid
+  companyId          String                    @map("company_id") @db.Uuid
+  branchId           String?                   @map("branch_id") @db.Uuid
+  reqNo              String                    @map("req_no")
+  requestedBy        String                    @map("requested_by") @db.Uuid
+  neededBy           DateTime?                 @map("needed_by") @db.Date
+  justification      String?
+  /// draft | pending_approval | approved | rejected | ordered | cancelled
+  status             String                    @default("draft")
+  workflowInstanceId String?                   @map("workflow_instance_id") @db.Uuid
+  estimatedTotal     Decimal                   @default(0) @map("estimated_total") @db.Decimal(19, 4)
+  version            Int                       @default(1)
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime                  @updatedAt @map("updated_at") @db.Timestamptz
+  lines              PurchaseRequisitionLine[]
+
+  @@unique([companyId, reqNo])
+  @@index([companyId, status])
+  @@map("purchase_requisitions")
+}
+
+model PurchaseRequisitionLine {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  companyId     String              @map("company_id") @db.Uuid
+  requisitionId String              @map("requisition_id") @db.Uuid
+  variantId     String              @map("variant_id") @db.Uuid
+  description   String?
+  qty           Decimal             @db.Decimal(19, 4)
+  estimatedUnitCost Decimal         @default(0) @map("estimated_unit_cost") @db.Decimal(19, 4)
+  requisition   PurchaseRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+
+  @@index([requisitionId])
+  @@map("purchase_requisition_lines")
+}
+
+model Rfq {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  companyId     String              @map("company_id") @db.Uuid
+  rfqNo         String              @map("rfq_no")
+  requisitionId String?             @map("requisition_id") @db.Uuid
+  title         String
+  dueDate       DateTime?           @map("due_date") @db.Date
+  /// open | closed | awarded | cancelled
+  status        String              @default("open")
+  items         Json                @default("[]")
+  version       Int                 @default(1)
+  createdBy     String              @map("created_by") @db.Uuid
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  quotations    SupplierQuotation[]
+
+  @@unique([companyId, rfqNo])
+  @@map("rfqs")
+}
+
+model SupplierQuotation {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  rfqId       String    @map("rfq_id") @db.Uuid
+  supplierId  String    @map("supplier_id") @db.Uuid
+  quoteRef    String?   @map("quote_ref")
+  currency    String    @db.Char(3)
+  totalAmount Decimal   @map("total_amount") @db.Decimal(19, 4)
+  leadTimeDays Int?     @map("lead_time_days")
+  validUntil  DateTime? @map("valid_until") @db.Date
+  lines       Json      @default("[]")
+  isSelected  Boolean   @default(false) @map("is_selected")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  rfq         Rfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplier    Supplier  @relation(fields: [supplierId], references: [id])
+
+  @@unique([rfqId, supplierId])
+  @@map("supplier_quotations")
+}
+
+model PurchaseOrder {
+  id                 String              @id @default(uuid(7)) @db.Uuid
+  companyId          String              @map("company_id") @db.Uuid
+  branchId           String?             @map("branch_id") @db.Uuid
+  poNo               String              @map("po_no")
+  revision           Int                 @default(1)
+  supplierId         String              @map("supplier_id") @db.Uuid
+  warehouseId        String              @map("warehouse_id") @db.Uuid
+  requisitionId      String?             @map("requisition_id") @db.Uuid
+  orderDate          DateTime            @map("order_date") @db.Date
+  expectedDate       DateTime?           @map("expected_date") @db.Date
+  currency           String              @db.Char(3)
+  subtotal           Decimal             @default(0) @db.Decimal(19, 4)
+  taxAmount          Decimal             @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount        Decimal             @default(0) @map("total_amount") @db.Decimal(19, 4)
+  /// draft | pending_approval | approved | partially_received | received | closed | cancelled
+  status             String              @default("draft")
+  workflowInstanceId String?             @map("workflow_instance_id") @db.Uuid
+  notes              String?
+  version            Int                 @default(1)
+  createdBy          String              @map("created_by") @db.Uuid
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  supplier           Supplier            @relation(fields: [supplierId], references: [id])
+  lines              PurchaseOrderLine[]
+  grns               GoodsReceivedNote[]
+  invoices           SupplierInvoice[]
+
+  @@unique([companyId, poNo])
+  @@index([companyId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  companyId       String        @map("company_id") @db.Uuid
+  purchaseOrderId String        @map("purchase_order_id") @db.Uuid
+  variantId       String        @map("variant_id") @db.Uuid
+  description     String?
+  qtyOrdered      Decimal       @map("qty_ordered") @db.Decimal(19, 4)
+  qtyReceived     Decimal       @default(0) @map("qty_received") @db.Decimal(19, 4)
+  qtyInvoiced     Decimal       @default(0) @map("qty_invoiced") @db.Decimal(19, 4)
+  unitCost        Decimal       @map("unit_cost") @db.Decimal(19, 4)
+  taxRate         Decimal       @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal       Decimal       @map("line_total") @db.Decimal(19, 4)
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_lines")
+}
+
+model GoodsReceivedNote {
+  id              String                  @id @default(uuid(7)) @db.Uuid
+  companyId       String                  @map("company_id") @db.Uuid
+  branchId        String?                 @map("branch_id") @db.Uuid
+  grnNo           String                  @map("grn_no")
+  purchaseOrderId String                  @map("purchase_order_id") @db.Uuid
+  supplierId      String                  @map("supplier_id") @db.Uuid
+  warehouseId     String                  @map("warehouse_id") @db.Uuid
+  receivedDate    DateTime                @map("received_date") @db.Date
+  /// draft | posted | cancelled
+  status          String                  @default("draft")
+  totalCost       Decimal                 @default(0) @map("total_cost") @db.Decimal(19, 4)
+  notes           String?
+  postedAt        DateTime?               @map("posted_at") @db.Timestamptz
+  version         Int                     @default(1)
+  createdBy       String                  @map("created_by") @db.Uuid
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                @updatedAt @map("updated_at") @db.Timestamptz
+  purchaseOrder   PurchaseOrder           @relation(fields: [purchaseOrderId], references: [id])
+  supplier        Supplier                @relation(fields: [supplierId], references: [id])
+  lines           GoodsReceivedNoteLine[]
+
+  @@unique([companyId, grnNo])
+  @@index([purchaseOrderId])
+  @@map("goods_received_notes")
+}
+
+model GoodsReceivedNoteLine {
+  id                  String            @id @default(uuid(7)) @db.Uuid
+  companyId           String            @map("company_id") @db.Uuid
+  grnId               String            @map("grn_id") @db.Uuid
+  purchaseOrderLineId String            @map("purchase_order_line_id") @db.Uuid
+  variantId           String            @map("variant_id") @db.Uuid
+  qtyReceived         Decimal           @map("qty_received") @db.Decimal(19, 4)
+  unitCost            Decimal           @map("unit_cost") @db.Decimal(19, 4)
+  batchNo             String?           @map("batch_no")
+  expiryDate          DateTime?         @map("expiry_date") @db.Date
+  grn                 GoodsReceivedNote @relation(fields: [grnId], references: [id], onDelete: Cascade)
+
+  @@index([grnId])
+  @@map("goods_received_note_lines")
+}
+
+model SupplierInvoice {
+  id                String                @id @default(uuid(7)) @db.Uuid
+  companyId         String                @map("company_id") @db.Uuid
+  branchId          String?               @map("branch_id") @db.Uuid
+  invoiceNo         String                @map("invoice_no")
+  supplierRef       String                @map("supplier_ref")
+  supplierId        String                @map("supplier_id") @db.Uuid
+  purchaseOrderId   String?               @map("purchase_order_id") @db.Uuid
+  grnId             String?               @map("grn_id") @db.Uuid
+  invoiceDate       DateTime              @map("invoice_date") @db.Date
+  dueDate           DateTime              @map("due_date") @db.Date
+  currency          String                @db.Char(3)
+  subtotal          Decimal               @db.Decimal(19, 4)
+  taxAmount         Decimal               @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount       Decimal               @map("total_amount") @db.Decimal(19, 4)
+  /// matched | variance_warning | mismatch | not_applicable
+  matchStatus       String                @default("not_applicable") @map("match_status")
+  matchDetails      Json                  @default("{}") @map("match_details")
+  /// draft | approved | paid | voided
+  status            String                @default("draft")
+  approvedAt        DateTime?             @map("approved_at") @db.Timestamptz
+  version           Int                   @default(1)
+  createdBy         String                @map("created_by") @db.Uuid
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  supplier          Supplier              @relation(fields: [supplierId], references: [id])
+  purchaseOrder     PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id])
+  lines             SupplierInvoiceLine[]
+
+  @@unique([companyId, invoiceNo])
+  @@unique([companyId, supplierId, supplierRef])
+  @@index([companyId, status])
+  @@map("supplier_invoices")
+}
+
+model SupplierInvoiceLine {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  companyId           String          @map("company_id") @db.Uuid
+  supplierInvoiceId   String          @map("supplier_invoice_id") @db.Uuid
+  purchaseOrderLineId String?         @map("purchase_order_line_id") @db.Uuid
+  variantId           String?         @map("variant_id") @db.Uuid
+  description         String
+  qty                 Decimal         @db.Decimal(19, 4)
+  unitCost            Decimal         @map("unit_cost") @db.Decimal(19, 4)
+  taxRate             Decimal         @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal           Decimal         @map("line_total") @db.Decimal(19, 4)
+  invoice             SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id], onDelete: Cascade)
+
+  @@index([supplierInvoiceId])
+  @@map("supplier_invoice_lines")
+}
+
+model PurchaseReturn {
+  id          String               @id @default(uuid(7)) @db.Uuid
+  companyId   String               @map("company_id") @db.Uuid
+  branchId    String?              @map("branch_id") @db.Uuid
+  returnNo    String               @map("return_no")
+  supplierId  String               @map("supplier_id") @db.Uuid
+  warehouseId String               @map("warehouse_id") @db.Uuid
+  grnId       String?              @map("grn_id") @db.Uuid
+  returnDate  DateTime             @map("return_date") @db.Date
+  reason      String
+  /// draft | posted | cancelled
+  status      String               @default("draft")
+  totalAmount Decimal              @default(0) @map("total_amount") @db.Decimal(19, 4)
+  postedAt    DateTime?            @map("posted_at") @db.Timestamptz
+  version     Int                  @default(1)
+  createdBy   String               @map("created_by") @db.Uuid
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  supplier    Supplier             @relation(fields: [supplierId], references: [id])
+  lines       PurchaseReturnLine[]
+
+  @@unique([companyId, returnNo])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnLine {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  companyId        String         @map("company_id") @db.Uuid
+  purchaseReturnId String         @map("purchase_return_id") @db.Uuid
+  variantId        String         @map("variant_id") @db.Uuid
+  qty              Decimal        @db.Decimal(19, 4)
+  unitCost         Decimal        @map("unit_cost") @db.Decimal(19, 4)
+  purchaseReturn   PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseReturnId])
+  @@map("purchase_return_lines")
+}
+
+
+// ============================================================================
+// --- sales & pos --- (SAL-01, POS-01..07; migration 00000000000018)
+// Integrates with CRM (CustomersService), Inventory (StockLedgerService), Workflows, Finance (outbox).
+// ============================================================================
+
+model SalesQuotation {
+  id                 String               @id @default(uuid(7)) @db.Uuid
+  companyId          String               @map("company_id") @db.Uuid
+  branchId           String?              @map("branch_id") @db.Uuid
+  quoteNo            String               @map("quote_no")
+  customerId         String               @map("customer_id") @db.Uuid
+  quoteDate          DateTime             @map("quote_date") @db.Date
+  validUntil         DateTime             @map("valid_until") @db.Date
+  currency           String               @db.Char(3)
+  subtotal           Decimal              @default(0) @db.Decimal(19, 4)
+  discountAmount     Decimal              @default(0) @map("discount_amount") @db.Decimal(19, 4)
+  taxAmount          Decimal              @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount        Decimal              @default(0) @map("total_amount") @db.Decimal(19, 4)
+  /// draft | pending_approval | approved | sent | converted | expired | rejected | cancelled
+  status             String               @default("draft")
+  workflowInstanceId String?              @map("workflow_instance_id") @db.Uuid
+  salesRepId         String?              @map("sales_rep_id") @db.Uuid
+  notes              String?
+  version            Int                  @default(1)
+  createdBy          String               @map("created_by") @db.Uuid
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  lines              SalesQuotationLine[]
+
+  @@unique([companyId, quoteNo])
+  @@index([companyId, status])
+  @@map("sales_quotations")
+}
+
+model SalesQuotationLine {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  companyId       String         @map("company_id") @db.Uuid
+  quotationId     String         @map("quotation_id") @db.Uuid
+  variantId       String         @map("variant_id") @db.Uuid
+  description     String?
+  qty             Decimal        @db.Decimal(19, 4)
+  unitPrice       Decimal        @map("unit_price") @db.Decimal(19, 4)
+  discountPercent Decimal        @default(0) @map("discount_percent") @db.Decimal(9, 6)
+  taxRate         Decimal        @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal       Decimal        @map("line_total") @db.Decimal(19, 4)
+  quotation       SalesQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId])
+  @@map("sales_quotation_lines")
+}
+
+model SalesOrder {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  companyId      String           @map("company_id") @db.Uuid
+  branchId       String?          @map("branch_id") @db.Uuid
+  orderNo        String           @map("order_no")
+  quotationId    String?          @map("quotation_id") @db.Uuid
+  customerId     String           @map("customer_id") @db.Uuid
+  warehouseId    String           @map("warehouse_id") @db.Uuid
+  orderDate      DateTime         @map("order_date") @db.Date
+  currency       String           @db.Char(3)
+  subtotal       Decimal          @default(0) @db.Decimal(19, 4)
+  discountAmount Decimal          @default(0) @map("discount_amount") @db.Decimal(19, 4)
+  taxAmount      Decimal          @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount    Decimal          @default(0) @map("total_amount") @db.Decimal(19, 4)
+  /// draft | confirmed | partially_delivered | delivered | invoiced | cancelled
+  status         String           @default("draft")
+  salesRepId     String?          @map("sales_rep_id") @db.Uuid
+  commissionRate Decimal          @default(0) @map("commission_rate") @db.Decimal(9, 6)
+  notes          String?
+  version        Int              @default(1)
+  createdBy      String           @map("created_by") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  lines          SalesOrderLine[]
+  deliveries     SalesDelivery[]
+  invoices       SalesInvoice[]
+
+  @@unique([companyId, orderNo])
+  @@index([companyId, status])
+  @@map("sales_orders")
+}
+
+model SalesOrderLine {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  companyId       String     @map("company_id") @db.Uuid
+  salesOrderId    String     @map("sales_order_id") @db.Uuid
+  variantId       String     @map("variant_id") @db.Uuid
+  description     String?
+  qtyOrdered      Decimal    @map("qty_ordered") @db.Decimal(19, 4)
+  qtyDelivered    Decimal    @default(0) @map("qty_delivered") @db.Decimal(19, 4)
+  reservationId   String?    @map("reservation_id") @db.Uuid
+  unitPrice       Decimal    @map("unit_price") @db.Decimal(19, 4)
+  discountPercent Decimal    @default(0) @map("discount_percent") @db.Decimal(9, 6)
+  taxRate         Decimal    @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal       Decimal    @map("line_total") @db.Decimal(19, 4)
+  salesOrder      SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+
+  @@index([salesOrderId])
+  @@map("sales_order_lines")
+}
+
+model SalesDelivery {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  companyId    String              @map("company_id") @db.Uuid
+  branchId     String?             @map("branch_id") @db.Uuid
+  deliveryNo   String              @map("delivery_no")
+  salesOrderId String              @map("sales_order_id") @db.Uuid
+  warehouseId  String              @map("warehouse_id") @db.Uuid
+  deliveryDate DateTime            @map("delivery_date") @db.Date
+  status       String              @default("posted") // posted
+  notes        String?
+  createdBy    String              @map("created_by") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  salesOrder   SalesOrder          @relation(fields: [salesOrderId], references: [id])
+  lines        SalesDeliveryLine[]
+
+  @@unique([companyId, deliveryNo])
+  @@map("sales_deliveries")
+}
+
+model SalesDeliveryLine {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  companyId        String        @map("company_id") @db.Uuid
+  deliveryId       String        @map("delivery_id") @db.Uuid
+  salesOrderLineId String        @map("sales_order_line_id") @db.Uuid
+  variantId        String        @map("variant_id") @db.Uuid
+  qtyDelivered     Decimal       @map("qty_delivered") @db.Decimal(19, 4)
+  unitCost         Decimal       @default(0) @map("unit_cost") @db.Decimal(19, 4)
+  delivery         SalesDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryId])
+  @@map("sales_delivery_lines")
+}
+
+/// Immutable once issued (DB trigger). Corrections use SalesCreditNote.
+model SalesInvoice {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  companyId      String             @map("company_id") @db.Uuid
+  branchId       String?            @map("branch_id") @db.Uuid
+  invoiceNo      String             @map("invoice_no")
+  salesOrderId   String?            @map("sales_order_id") @db.Uuid
+  customerId     String             @map("customer_id") @db.Uuid
+  invoiceDate    DateTime           @map("invoice_date") @db.Date
+  dueDate        DateTime           @map("due_date") @db.Date
+  currency       String             @db.Char(3)
+  subtotal       Decimal            @db.Decimal(19, 4)
+  discountAmount Decimal            @default(0) @map("discount_amount") @db.Decimal(19, 4)
+  taxAmount      Decimal            @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount    Decimal            @map("total_amount") @db.Decimal(19, 4)
+  paidAmount     Decimal            @default(0) @map("paid_amount") @db.Decimal(19, 4)
+  /// draft | issued | partially_paid | paid | voided
+  status         String             @default("draft")
+  salesRepId     String?            @map("sales_rep_id") @db.Uuid
+  commissionAmt  Decimal            @default(0) @map("commission_amt") @db.Decimal(19, 4)
+  issuedAt       DateTime?          @map("issued_at") @db.Timestamptz
+  version        Int                @default(1)
+  createdBy      String             @map("created_by") @db.Uuid
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  salesOrder     SalesOrder?        @relation(fields: [salesOrderId], references: [id])
+  lines          SalesInvoiceLine[]
+  creditNotes    SalesCreditNote[]
+
+  @@unique([companyId, invoiceNo])
+  @@index([companyId, status])
+  @@map("sales_invoices")
+}
+
+model SalesInvoiceLine {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  companyId       String       @map("company_id") @db.Uuid
+  invoiceId       String       @map("invoice_id") @db.Uuid
+  variantId       String?      @map("variant_id") @db.Uuid
+  description     String
+  qty             Decimal      @db.Decimal(19, 4)
+  unitPrice       Decimal      @map("unit_price") @db.Decimal(19, 4)
+  discountPercent Decimal      @default(0) @map("discount_percent") @db.Decimal(9, 6)
+  taxRate         Decimal      @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal       Decimal      @map("line_total") @db.Decimal(19, 4)
+  invoice         SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("sales_invoice_lines")
+}
+
+model SalesCreditNote {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  companyId   String       @map("company_id") @db.Uuid
+  branchId    String?      @map("branch_id") @db.Uuid
+  creditNo    String       @map("credit_no")
+  invoiceId   String       @map("invoice_id") @db.Uuid
+  customerId  String       @map("customer_id") @db.Uuid
+  creditDate  DateTime     @map("credit_date") @db.Date
+  reason      String
+  totalAmount Decimal      @map("total_amount") @db.Decimal(19, 4)
+  restock     Boolean      @default(false)
+  warehouseId String?      @map("warehouse_id") @db.Uuid
+  lines       Json         @default("[]")
+  createdBy   String       @map("created_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  invoice     SalesInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@unique([companyId, creditNo])
+  @@map("sales_credit_notes")
+}
+
+// ---- POS ----
+
+model PosRegister {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  companyId   String     @map("company_id") @db.Uuid
+  branchId    String     @map("branch_id") @db.Uuid
+  warehouseId String     @map("warehouse_id") @db.Uuid
+  code        String
+  name        String
+  isActive    Boolean    @default(true) @map("is_active")
+  version     Int        @default(1)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  shifts      PosShift[]
+
+  @@unique([companyId, code])
+  @@map("pos_registers")
+}
+
+model PosReceiptTemplate {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  name       String
+  format     String   @default("thermal_80mm") // thermal_80mm | thermal_58mm | a4
+  headerText String?  @map("header_text")
+  footerText String?  @map("footer_text")
+  isDefault  Boolean  @default(false) @map("is_default")
+  version    Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([companyId, name])
+  @@map("pos_receipt_templates")
+}
+
+model PosShift {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  companyId        String            @map("company_id") @db.Uuid
+  branchId         String            @map("branch_id") @db.Uuid
+  registerId       String            @map("register_id") @db.Uuid
+  shiftNo          String            @map("shift_no")
+  cashierId        String            @map("cashier_id") @db.Uuid
+  openedAt         DateTime          @default(now()) @map("opened_at") @db.Timestamptz
+  closedAt         DateTime?         @map("closed_at") @db.Timestamptz
+  openingFloat     Decimal           @map("opening_float") @db.Decimal(19, 4)
+  expectedCash     Decimal?          @map("expected_cash") @db.Decimal(19, 4)
+  actualCash       Decimal?          @map("actual_cash") @db.Decimal(19, 4)
+  variance         Decimal?          @db.Decimal(19, 4)
+  /// open | closed | reconciled
+  status           String            @default("open")
+  notes            String?
+  version          Int               @default(1)
+  register         PosRegister       @relation(fields: [registerId], references: [id])
+  cashMovements    PosCashMovement[]
+  sales            PosSale[]
+
+  @@unique([companyId, shiftNo])
+  @@index([registerId, status])
+  @@map("pos_shifts")
+}
+
+model PosCashMovement {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  shiftId   String   @map("shift_id") @db.Uuid
+  /// cash_in | cash_out
+  kind      String
+  amount    Decimal  @db.Decimal(19, 4)
+  reason    String
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  shift     PosShift @relation(fields: [shiftId], references: [id])
+
+  @@index([shiftId])
+  @@map("pos_cash_movements")
+}
+
+/// id may be client-generated UUID for idempotent offline sync (POS-05).
+model PosSale {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  companyId       String        @map("company_id") @db.Uuid
+  branchId        String        @map("branch_id") @db.Uuid
+  warehouseId     String        @map("warehouse_id") @db.Uuid
+  shiftId         String        @map("shift_id") @db.Uuid
+  receiptNo       String        @map("receipt_no")
+  customerId      String?       @map("customer_id") @db.Uuid
+  deviceId        String?       @map("device_id")
+  isOffline       Boolean       @default(false) @map("is_offline")
+  /// synced | conflict
+  syncStatus      String        @default("synced") @map("sync_status")
+  conflictDetails Json?         @map("conflict_details")
+  currency        String        @db.Char(3)
+  subtotal        Decimal       @db.Decimal(19, 4)
+  discountAmount  Decimal       @default(0) @map("discount_amount") @db.Decimal(19, 4)
+  taxAmount       Decimal       @default(0) @map("tax_amount") @db.Decimal(19, 4)
+  totalAmount     Decimal       @map("total_amount") @db.Decimal(19, 4)
+  cogsAmount      Decimal       @default(0) @map("cogs_amount") @db.Decimal(19, 4)
+  loyaltyEarned   Decimal       @default(0) @map("loyalty_earned") @db.Decimal(19, 4)
+  /// held | completed | refunded | partially_refunded | voided
+  status          String        @default("completed")
+  soldAt          DateTime      @default(now()) @map("sold_at") @db.Timestamptz
+  createdBy       String        @map("created_by") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  shift           PosShift      @relation(fields: [shiftId], references: [id])
+  lines           PosSaleLine[]
+  payments        PosPayment[]
+  refunds         PosRefund[]
+
+  @@unique([companyId, receiptNo])
+  @@index([companyId, shiftId])
+  @@index([companyId, syncStatus])
+  @@map("pos_sales")
+}
+
+model PosSaleLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  companyId       String  @map("company_id") @db.Uuid
+  saleId          String  @map("sale_id") @db.Uuid
+  variantId       String  @map("variant_id") @db.Uuid
+  qty             Decimal @db.Decimal(19, 4)
+  unitPrice       Decimal @map("unit_price") @db.Decimal(19, 4)
+  unitCost        Decimal @default(0) @map("unit_cost") @db.Decimal(19, 4)
+  discountPercent Decimal @default(0) @map("discount_percent") @db.Decimal(9, 6)
+  taxRate         Decimal @default(0) @map("tax_rate") @db.Decimal(9, 6)
+  lineTotal       Decimal @map("line_total") @db.Decimal(19, 4)
+  sale            PosSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@map("pos_sale_lines")
+}
+
+model PosPayment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  saleId      String   @map("sale_id") @db.Uuid
+  /// cash | card | bank_transfer | digital
+  method      String
+  amount      Decimal  @db.Decimal(19, 4)
+  reference   String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  sale        PosSale  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@map("pos_payments")
+}
+
+model PosRefund {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  refundNo      String   @map("refund_no")
+  saleId        String   @map("sale_id") @db.Uuid
+  shiftId       String   @map("shift_id") @db.Uuid
+  reason        String
+  refundMethod  String   @map("refund_method")
+  totalAmount   Decimal  @map("total_amount") @db.Decimal(19, 4)
+  lines         Json     @default("[]")
+  /// pending | approved | rejected
+  status        String   @default("pending")
+  requestedBy   String   @map("requested_by") @db.Uuid
+  approvedBy    String?  @map("approved_by") @db.Uuid
+  approvedAt    DateTime? @map("approved_at") @db.Timestamptz
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  sale          PosSale  @relation(fields: [saleId], references: [id])
+
+  @@unique([companyId, refundNo])
+  @@index([saleId])
+  @@map("pos_refunds")
+}
+
+/// Append-only loyalty points ledger (DB trigger + REVOKE UPDATE/DELETE).
+model LoyaltyLedger {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  /// earn | redeem | reversal | adjustment
+  kind        String
+  points      Decimal  @db.Decimal(19, 4)
+  sourceType  String   @map("source_type")
+  sourceId    String   @map("source_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([companyId, customerId])
+  @@map("loyalty_ledger")
+}
+
+
+// ============================================================================
+// --- reporting --- (RPT-01..05; migration 00000000000019)
+// Cross-module dashboards, analytics, CSV/JSON exports, and scheduled reports.
+// ============================================================================
+
+model ScheduledReport {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  companyId    String            @map("company_id") @db.Uuid
+  name         String
+  /// hr_headcount | attendance_monthly | payroll_summary | crm_pipeline | inventory_valuation | sales_summary | pos_daily | finance_trial_balance | project_costs
+  reportType   String            @map("report_type")
+  format       String            @default("csv") // csv | json
+  /// daily | weekly | monthly
+  cadence      String            @default("weekly")
+  filters      Json              @default("{}")
+  recipients   String[]          @default([])
+  isActive     Boolean           @default(true) @map("is_active")
+  lastRunAt    DateTime?         @map("last_run_at") @db.Timestamptz
+  nextRunAt    DateTime?         @map("next_run_at") @db.Timestamptz
+  version      Int               @default(1)
+  createdBy    String            @map("created_by") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  executions   ReportExecution[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+  @@map("scheduled_reports")
+}
+
+model ReportExecution {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  companyId         String          @map("company_id") @db.Uuid
+  scheduledReportId String?         @map("scheduled_report_id") @db.Uuid
+  reportType        String          @map("report_type")
+  format            String
+  filters           Json            @default("{}")
+  status            String          @default("completed") // running | completed | failed
+  rowCount          Int             @default(0) @map("row_count")
+  errorMessage      String?         @map("error_message")
+  executedBy        String?         @map("executed_by") @db.Uuid
+  executedAt        DateTime        @default(now()) @map("executed_at") @db.Timestamptz
+  scheduledReport   ScheduledReport? @relation(fields: [scheduledReportId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, executedAt])
+  @@map("report_executions")
+}

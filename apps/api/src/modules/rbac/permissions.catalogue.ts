@@ -74,9 +74,12 @@ export const PERMISSIONS = {
   'crm.support.view': 'View support tickets',
   'crm.dashboard.view': 'View the CRM summary dashboard',
   // sales / pos
+  'sales.view': 'View quotations, sales orders, deliveries and sales invoices',
   'sales.quotes.manage': 'Manage quotations',
   'sales.quotes.approve': 'Approve quotations',
   'sales.orders.manage': 'Manage sales orders',
+  'sales.invoices.manage': 'Manage sales invoices, credit notes and commissions',
+  'pos.config.manage': 'Manage POS registers and receipt templates',
   'pos.sales.create': 'Create POS sales',
   'pos.discounts.override': 'Override POS discount limits',
   'pos.refunds.request': 'Request POS refunds',
@@ -92,12 +95,14 @@ export const PERMISSIONS = {
   // --- inventory ---
   'inventory.warehouses.manage': 'Manage warehouses and locations',
   // procurement
+  'procurement.view': 'View suppliers, requisitions, RFQs, POs, GRNs and supplier invoices',
   'procurement.suppliers.manage': 'Manage suppliers',
   'procurement.requisitions.create': 'Create purchase requisitions',
   'procurement.requisitions.approve': 'Approve purchase requisitions',
   'procurement.po.manage': 'Manage purchase orders',
   'procurement.po.approve': 'Approve purchase orders',
   'procurement.grn.manage': 'Receive goods',
+  'procurement.invoices.manage': 'Manage supplier invoices and purchase returns',
   // accounting
   'accounting.accounts.manage': 'Manage chart of accounts',
   'accounting.journals.create': 'Create journals',
@@ -119,6 +124,7 @@ export const PERMISSIONS = {
   // reports
   'reports.view': 'View reports',
   'reports.export': 'Export reports',
+  'reports.schedules.manage': 'Manage scheduled reports',
 } as const satisfies Record<string, string>;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
