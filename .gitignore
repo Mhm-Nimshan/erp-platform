@@ -1,14 +1,56 @@
+# Dependencies
 node_modules
+.pnpm-store
+
+# Build output
 dist
 .next
 .turbo
+.swc
+*.tsbuildinfo
+apps/web/next-env.d.ts
+apps/api/src/generated
+
+# Test / coverage output
 coverage
+playwright-report
+test-results
+
+# Environment & secrets (never commit; keep only .env.example)
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs
 *.log
-storage
-apps/api/src/generated
-*.tsbuildinfo
-apps/web/next-env.d.ts
+npm-debug.log*
+pnpm-debug.log*
+
+# Local runtime data (uploaded documents). Anchored so source folders named "storage" are not ignored.
+/storage
+/apps/api/storage
+
+# Caches
+.eslintcache
+.cache
+*.tgz
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors / IDEs
+.idea
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+
+# Claude Code local files
 .claude
