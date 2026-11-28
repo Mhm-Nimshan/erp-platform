@@ -1,9 +1,16 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Link2, Plus, Trash2, Wand2 } from 'lucide-react';
+import { Ban, Link2, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
+import {
+  CHEQUE_STATUSES,
+  ChequeBankCell,
+  emptyPaymentInstrument,
+  PaymentInstrumentFields,
+  type PaymentInstrumentValue,
+} from './payment-instrument-fields';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -69,9 +76,11 @@ export function SubledgerPaymentsTab() {
   const [payQuery, setPayQuery] = React.useState<TableQuery>({ page: 1, pageSize: 25, sort: '-paymentDate' });
   const [payDir, setPayDir] = React.useState('');
   const [payStatus, setPayStatus] = React.useState('');
+  const [payChequeStatus, setPayChequeStatus] = React.useState('');
+  const [paySearch, setPaySearch] = React.useState('');
 
   const paymentsQ = useQuery({
-    queryKey: ['finance', 'payments', payQuery, payDir, payStatus],
+    queryKey: ['finance', 'payments', payQuery, payDir, payStatus, payChequeStatus, paySearch],
     enabled: canView,
     queryFn: () =>
       listOf<FinPayment>('/finance/payments', {
@@ -80,6 +89,8 @@ export function SubledgerPaymentsTab() {
         sort: payQuery.sort,
         direction: payDir || undefined,
         status: payStatus || undefined,
+        chequeStatus: payChequeStatus || undefined,
+        q: paySearch.trim() || undefined,
       }),
   });
 
@@ -205,9 +216,19 @@ export function SubledgerPaymentsTab() {
   const [payAmount, setPayAmount] = React.useState('');
   const [payMethod, setPayMethod] = React.useState('bank_transfer');
   const [payRef, setPayRef] = React.useState('');
+  const [payInstrument, setPayInstrument] = React.useState<PaymentInstrumentValue>(() => emptyPaymentInstrument());
   const [payCashAcct, setPayCashAcct] = React.useState('');
   const [payControlAcct, setPayControlAcct] = React.useState('');
   const [payError, setPayError] = React.useState<string | null>(null);
+
+  // --- Edit Payment Dialog
+  const [editPayment, setEditPayment] = React.useState<FinPayment | null>(null);
+  const [editPayDate, setEditPayDate] = React.useState(todayIso());
+  const [editPayAmount, setEditPayAmount] = React.useState('');
+  const [editPayMethod, setEditPayMethod] = React.useState('bank_transfer');
+  const [editPayRef, setEditPayRef] = React.useState('');
+  const [editPayInstrument, setEditPayInstrument] = React.useState<PaymentInstrumentValue>(() => emptyPaymentInstrument());
+  const [editPayError, setEditPayError] = React.useState<string | null>(null);
 
   const createPayMut = useMutation({
     mutationFn: () =>
@@ -219,6 +240,12 @@ export function SubledgerPaymentsTab() {
         amount: payAmount.trim(),
         method: payMethod.trim(),
         reference: payRef.trim() || null,
+        bankAccountId: payInstrument.bankAccountId || null,
+        bankName: payInstrument.bankName.trim() || null,
+        bankBranch: payInstrument.bankBranch.trim() || null,
+        chequeNo: payMethod === 'cheque' ? payInstrument.chequeNo.trim() || null : null,
+        chequeDate: payMethod === 'cheque' ? payInstrument.chequeDate || null : null,
+        chequeStatus: payMethod === 'cheque' ? payInstrument.chequeStatus || 'pending' : null,
         cashAccountId: payCashAcct,
         controlAccountId: payControlAcct,
       }),
@@ -226,12 +253,42 @@ export function SubledgerPaymentsTab() {
       toast.success(`Payment ${res.data.paymentNo} recorded`);
       setPayOpen(false);
       setPayError(null);
+      setPayInstrument(emptyPaymentInstrument());
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['finance', 'payments'] }),
         qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
       ]);
     },
     onError: (e) => setPayError(errorMessage(e)),
+  });
+
+  const updatePayMut = useMutation({
+    mutationFn: () => {
+      if (!editPayment) throw new Error('No payment selected');
+      return api.patch<FinPayment>(`/finance/payments/${editPayment.id}`, {
+        version: editPayment.version,
+        paymentDate: editPayDate,
+        amount: editPayAmount.trim(),
+        method: editPayMethod.trim(),
+        reference: editPayRef.trim() || null,
+        bankAccountId: editPayInstrument.bankAccountId || null,
+        bankName: editPayInstrument.bankName.trim() || null,
+        bankBranch: editPayInstrument.bankBranch.trim() || null,
+        chequeNo: editPayMethod === 'cheque' ? editPayInstrument.chequeNo.trim() || null : null,
+        chequeDate: editPayMethod === 'cheque' ? editPayInstrument.chequeDate || null : null,
+        chequeStatus: editPayMethod === 'cheque' ? editPayInstrument.chequeStatus || 'pending' : null,
+      });
+    },
+    onSuccess: async (res) => {
+      toast.success(`Payment ${res.data.paymentNo} updated`);
+      setEditPayment(null);
+      setEditPayError(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['finance', 'payments'] }),
+        qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
+      ]);
+    },
+    onError: (e) => setEditPayError(errorMessage(e)),
   });
 
   // --- Allocate Payment Dialog
@@ -321,6 +378,21 @@ export function SubledgerPaymentsTab() {
     { key: 'partyName', header: 'Party', cell: (p) => p.partyName },
     { key: 'paymentDate', header: 'Date', sortKey: 'paymentDate', cell: (p) => formatDate(p.paymentDate) },
     { key: 'method', header: 'Method', cell: (p) => humanize(p.method) },
+    {
+      key: 'chequeBank',
+      header: 'Cheque / Bank / Ref',
+      cell: (p) => (
+        <ChequeBankCell
+          method={p.method}
+          chequeNo={p.chequeNo}
+          chequeDate={p.chequeDate}
+          chequeStatus={p.chequeStatus}
+          bankName={p.bankName}
+          bankBranch={p.bankBranch}
+          reference={p.reference}
+        />
+      ),
+    },
     { key: 'amount', header: 'Amount', sortKey: 'amount', className: 'text-right tabular-nums', cell: (p) => formatMoney(p.amount) },
     { key: 'unallocated', header: 'Unallocated', className: 'text-right tabular-nums font-medium', cell: (p) => formatMoney(p.unallocated) },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (p) => <StatusBadge status={p.status === 'void' ? 'voided' : p.status} /> },
@@ -330,6 +402,31 @@ export function SubledgerPaymentsTab() {
       className: 'text-right',
       cell: (p) => (
         <div className="flex justify-end gap-1">
+          {canManagePayments && p.status === 'posted' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setEditPayment(p);
+                setEditPayDate(p.paymentDate);
+                setEditPayAmount(p.amount);
+                setEditPayMethod(p.method);
+                setEditPayRef(p.reference ?? '');
+                setEditPayInstrument({
+                  bankAccountId: p.bankAccountId ?? '',
+                  bankName: p.bankName ?? '',
+                  bankBranch: p.bankBranch ?? '',
+                  chequeNo: p.chequeNo ?? '',
+                  chequeDate: p.chequeDate ?? p.paymentDate,
+                  chequeStatus: p.chequeStatus ?? 'pending',
+                });
+                setEditPayError(null);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              Edit
+            </Button>
+          ) : null}
           {canManagePayments && p.status === 'posted' && Number(p.unallocated) > 0 ? (
             <Button
               variant="secondary"
@@ -446,9 +543,11 @@ export function SubledgerPaymentsTab() {
               size="sm"
               onClick={() => {
                 setPayError(null);
-                setPayDate(todayIso());
+                const today = todayIso();
+                setPayDate(today);
                 setPayAmount('');
                 setPayRef('');
+                setPayInstrument(emptyPaymentInstrument(today));
                 setPayOpen(true);
               }}
             >
@@ -459,6 +558,13 @@ export function SubledgerPaymentsTab() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
+            <Input
+              className="w-56"
+              placeholder="Search payment #, party, cheque #..."
+              value={paySearch}
+              onChange={(e) => { setPaySearch(e.target.value); setPayQuery((q) => ({ ...q, page: 1 })); }}
+              aria-label="Search payments"
+            />
             <Select aria-label="Direction filter" className="w-36" value={payDir} onChange={(e) => { setPayDir(e.target.value); setPayQuery((q) => ({ ...q, page: 1 })); }}>
               <option value="">All directions</option>
               <option value="receipt">Receipt (AR)</option>
@@ -468,6 +574,12 @@ export function SubledgerPaymentsTab() {
               <option value="">All statuses</option>
               <option value="posted">Posted</option>
               <option value="void">Void</option>
+            </Select>
+            <Select aria-label="Cheque status filter" className="w-40" value={payChequeStatus} onChange={(e) => { setPayChequeStatus(e.target.value); setPayQuery((q) => ({ ...q, page: 1 })); }}>
+              <option value="">All cheque statuses</option>
+              {CHEQUE_STATUSES.map((s) => (
+                <option key={s} value={s}>Cheque: {humanize(s)}</option>
+              ))}
             </Select>
           </div>
           <DataTable
@@ -738,6 +850,13 @@ export function SubledgerPaymentsTab() {
                 <Input id="pay-ref" value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Optional" />
               </Field>
             </div>
+            <PaymentInstrumentFields
+              idPrefix="fin-pay"
+              method={payMethod}
+              value={payInstrument}
+              onChange={setPayInstrument}
+              direction={payDirection === 'receipt' ? 'receivable' : 'payable'}
+            />
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Cash / Bank GL account" htmlFor="pay-cash" required>
                 <Select id="pay-cash" value={payCashAcct} onChange={(e) => setPayCashAcct(e.target.value)} required>
@@ -759,6 +878,71 @@ export function SubledgerPaymentsTab() {
             <DialogFooter>
               <Button variant="secondary" onClick={() => setPayOpen(false)}>Cancel</Button>
               <Button type="submit" loading={createPayMut.isPending}>Record payment</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Payment Dialog */}
+      <Dialog open={!!editPayment} onOpenChange={(open) => { if (!open) setEditPayment(null); }}>
+        <DialogContent
+          className="max-w-xl"
+          title={editPayment ? `Update ${editPayment.paymentNo}` : 'Update payment'}
+          description={editPayment ? `${editPayment.partyName} · ${humanize(editPayment.direction)}` : undefined}
+        >
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setEditPayError(null);
+              updatePayMut.mutate();
+            }}
+          >
+            <FormError message={editPayError} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Payment date" htmlFor="epay-date" required>
+                <Input id="epay-date" type="date" value={editPayDate} onChange={(e) => setEditPayDate(e.target.value)} required />
+              </Field>
+              <Field
+                label="Amount"
+                htmlFor="epay-amount"
+                required
+                hint={editPayment && Number(editPayment.allocated) > 0 ? 'Allocated payments cannot change amount' : undefined}
+              >
+                <Input
+                  id="epay-amount"
+                  inputMode="decimal"
+                  value={editPayAmount}
+                  disabled={Boolean(editPayment && Number(editPayment.allocated) > 0)}
+                  onChange={(e) => setEditPayAmount(e.target.value)}
+                  required
+                />
+              </Field>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Method" htmlFor="epay-method" required>
+                <Select id="epay-method" value={editPayMethod} onChange={(e) => setEditPayMethod(e.target.value)}>
+                  <option value="bank_transfer">Bank transfer</option>
+                  <option value="cash">Cash</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="card">Card</option>
+                  <option value="other">Other</option>
+                </Select>
+              </Field>
+              <Field label="Reference" htmlFor="epay-ref">
+                <Input id="epay-ref" value={editPayRef} onChange={(e) => setEditPayRef(e.target.value)} placeholder="Optional" />
+              </Field>
+            </div>
+            <PaymentInstrumentFields
+              idPrefix="efin-pay"
+              method={editPayMethod}
+              value={editPayInstrument}
+              onChange={setEditPayInstrument}
+              direction={editPayment?.direction === 'receipt' ? 'receivable' : 'payable'}
+            />
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setEditPayment(null)}>Cancel</Button>
+              <Button type="submit" loading={updatePayMut.isPending}>Save changes</Button>
             </DialogFooter>
           </form>
         </DialogContent>

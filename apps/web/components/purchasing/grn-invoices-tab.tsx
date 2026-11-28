@@ -1,9 +1,19 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCircle2, Eye, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, CreditCard, Eye, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
+import {
+  ChequeListEditor,
+  emptyPaymentInstrument,
+  makeChequeDraft,
+  PaymentInstrumentFields,
+  sumChequeDrafts,
+  toChequesPayload,
+  type ChequeDraft,
+  type PaymentInstrumentValue,
+} from '@/components/finance/payment-instrument-fields';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -17,14 +27,17 @@ import {
   GRN_STATUSES,
   INVOICE_STATUSES,
   MATCH_STATUSES,
+  PAYMENT_METHODS,
   RETURN_STATUSES,
   usePurchaseOrdersLookup,
   useSuppliersLookup,
   useVariantsLookup,
   useWarehousesLookup,
   type GoodsReceivedNote,
+  type PaymentMethod,
   type PurchaseReturn,
   type SupplierInvoice,
+  type SupplierPayment,
 } from './types';
 
 interface GrnLineDraft {
@@ -102,6 +115,15 @@ export function GrnInvoicesTab() {
   const [approveInv, setApproveInv] = React.useState<SupplierInvoice | null>(null);
   const [overrideMismatch, setOverrideMismatch] = React.useState(false);
   const [overrideReason, setOverrideReason] = React.useState('');
+  const [payInv, setPayInv] = React.useState<SupplierInvoice | null>(null);
+  const [payAmount, setPayAmount] = React.useState('');
+  const [payDate, setPayDate] = React.useState(todayIso());
+  const [payMethod, setPayMethod] = React.useState<PaymentMethod>('bank_transfer');
+  const [payRef, setPayRef] = React.useState('');
+  const [payInstrument, setPayInstrument] = React.useState<PaymentInstrumentValue>(() => emptyPaymentInstrument());
+  const [payCheques, setPayCheques] = React.useState<ChequeDraft[]>(() => [makeChequeDraft()]);
+  const [payNotes, setPayNotes] = React.useState('');
+  const [payError, setPayError] = React.useState<string | null>(null);
 
   // --- Returns state ---
   const [retQuery, setRetQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
@@ -260,6 +282,39 @@ export function GrnInvoicesTab() {
     onError: (err) => toast.error(err),
   });
 
+  const recordPayment = useMutation({
+    mutationFn: () => {
+      if (!payInv) throw new Error('No invoice selected');
+      return api.post<SupplierPayment & { count?: number }>('/procurement/payments', {
+        supplierInvoiceId: payInv.id,
+        ...(payMethod === 'cheque'
+          ? { cheques: toChequesPayload(payCheques) }
+          : {
+              amount: payAmount.trim(),
+              bankAccountId: payInstrument.bankAccountId || undefined,
+              bankName: payInstrument.bankName.trim() || undefined,
+              bankBranch: payInstrument.bankBranch.trim() || undefined,
+            }),
+        paymentDate: payDate || undefined,
+        method: payMethod,
+        reference: payRef.trim() || undefined,
+        notes: payNotes.trim() || undefined,
+      });
+    },
+    onSuccess: (res) => {
+      const count = res.data.count ?? 1;
+      toast.success(count > 1 ? `${count} cheque payments recorded` : `${res.data.paymentNo} recorded`);
+      setPayInv(null);
+      setPayError(null);
+      setPayRef('');
+      setPayInstrument(emptyPaymentInstrument());
+      setPayCheques([makeChequeDraft()]);
+      setPayNotes('');
+      invalidateAll();
+    },
+    onError: (err) => setPayError(errorMessage(err)),
+  });
+
   // --- Return mutations ---
   const createReturn = useMutation({
     mutationFn: () =>
@@ -385,6 +440,16 @@ export function GrnInvoicesTab() {
       ),
     },
     {
+      key: 'balance',
+      header: 'Paid / Balance',
+      cell: (i) => (
+        <div className="font-mono text-xs">
+          <div>Paid: {formatDecimal(i.paidAmount)}</div>
+          <div className="text-muted-foreground">Bal: {formatDecimal(i.balanceDue)}</div>
+        </div>
+      ),
+    },
+    {
       key: 'match',
       header: '3-Way Match',
       sortKey: 'matchStatus',
@@ -426,6 +491,26 @@ export function GrnInvoicesTab() {
                 Void
               </Button>
             </>
+          ) : null}
+          {(i.status === 'approved' || i.status === 'partially_paid') && canManageInv ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPayInv(i);
+                setPayAmount(i.balanceDue);
+                const today = todayIso();
+                setPayDate(today);
+                setPayMethod('bank_transfer');
+                setPayRef('');
+                setPayInstrument(emptyPaymentInstrument(today));
+                setPayCheques([makeChequeDraft({ amount: i.balanceDue, chequeDate: today })]);
+                setPayNotes('');
+                setPayError(null);
+              }}
+            >
+              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Pay
+            </Button>
           ) : null}
         </div>
       ),
@@ -1009,6 +1094,92 @@ export function GrnInvoicesTab() {
               </Button>
               <Button type="submit" loading={createReturn.isPending}>
                 Create return
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Record Payment Dialog */}
+      <Dialog open={Boolean(payInv)} onOpenChange={(o) => !o && setPayInv(null)}>
+        <DialogContent
+          className="max-w-xl"
+          title={payInv ? `Record Payment — ${payInv.invoiceNo}` : 'Record Payment'}
+          description={payInv ? `${payInv.supplier.name} · Remaining balance: ${payInv.currency} ${formatDecimal(payInv.balanceDue)}` : undefined}
+        >
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              recordPayment.mutate();
+            }}
+          >
+            <FormError message={payError} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              {payMethod === 'cheque' ? (
+                <Field label="Total cheque amount" htmlFor="inv-pay-amount">
+                  <Input id="inv-pay-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(payCheques).toFixed(2)} />
+                </Field>
+              ) : (
+                <Field label="Amount" htmlFor="inv-pay-amount" required>
+                  <Input id="inv-pay-amount" required placeholder="0.00" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                </Field>
+              )}
+              <Field label="Payment date" htmlFor="inv-pay-date" required>
+                <Input id="inv-pay-date" type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+              </Field>
+              <Field label="Method" htmlFor="inv-pay-method" required>
+                <Select
+                  id="inv-pay-method"
+                  required
+                  value={payMethod}
+                  onChange={(e) => {
+                    const next = e.target.value as PaymentMethod;
+                    setPayMethod(next);
+                    if (next === 'cheque' && payCheques.length === 1 && !payCheques[0]!.amount) {
+                      setPayCheques([makeChequeDraft({ amount: payAmount || payInv?.balanceDue || '', chequeDate: payDate })]);
+                    }
+                  }}
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {humanize(m)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Reference" htmlFor="inv-pay-ref">
+                <Input id="inv-pay-ref" placeholder="Voucher / transfer ref" value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+              </Field>
+            </div>
+            {payMethod === 'cheque' ? (
+              <ChequeListEditor
+                idPrefix="inv-pay"
+                cheques={payCheques}
+                onChange={setPayCheques}
+                direction="payable"
+                currency={payInv?.currency}
+                maxBalance={payInv ? Number(payInv.balanceDue) : null}
+                defaultDate={payDate}
+              />
+            ) : (
+              <PaymentInstrumentFields
+                idPrefix="inv-pay"
+                method={payMethod}
+                value={payInstrument}
+                onChange={setPayInstrument}
+                direction="payable"
+              />
+            )}
+            <Field label="Notes" htmlFor="inv-pay-notes">
+              <Textarea id="inv-pay-notes" rows={2} placeholder="Optional payment notes" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+            </Field>
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setPayInv(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={recordPayment.isPending}>
+                <CreditCard className="h-4 w-4" aria-hidden="true" /> Record payment
               </Button>
             </DialogFooter>
           </form>

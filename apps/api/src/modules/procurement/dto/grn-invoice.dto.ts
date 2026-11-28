@@ -17,6 +17,8 @@ import {
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import {
+  CHEQUE_STATUSES,
+  ChequeStatus,
   CURRENCY_RE,
   DATE_RE,
   DECIMAL_4,
@@ -27,6 +29,10 @@ import {
   InvoiceStatus,
   MATCH_STATUSES,
   MatchStatus,
+  PAYMENT_METHODS,
+  PAYMENT_STATUSES,
+  PaymentMethod,
+  PaymentStatus,
   RETURN_STATUSES,
   ReturnStatus,
 } from '../procurement.shared';
@@ -286,4 +292,139 @@ export class ListPurchaseReturnsDto extends PageQueryDto {
 
   @IsOptional() @IsUUID()
   grnId?: string;
+}
+
+// ------------------------------------------------------------------ Supplier Payments
+
+export class SupplierPaymentChequeItemDto {
+  @IsString() @Matches(DECIMAL_4, { message: 'amount must be a positive decimal (up to 4 decimals)' })
+  amount!: string;
+
+  @IsString() @IsNotEmpty() @MaxLength(60)
+  chequeNo!: string;
+
+  @IsOptional() @IsString() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string;
+}
+
+export class CreateSupplierPaymentDto {
+  @IsUUID()
+  supplierInvoiceId!: string;
+
+  @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'amount must be a positive decimal (up to 4 decimals)' })
+  amount?: string;
+
+  @IsOptional() @IsString() @Matches(DATE_RE, { message: 'paymentDate must be YYYY-MM-DD' })
+  paymentDate?: string;
+
+  @IsIn(PAYMENT_METHODS)
+  method!: PaymentMethod;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string;
+
+  @IsOptional() @IsString() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
+
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => SupplierPaymentChequeItemDto)
+  cheques?: SupplierPaymentChequeItemDto[];
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string;
+}
+
+export class UpdateSupplierPaymentDto {
+  @IsInt() @Min(1)
+  version!: number;
+
+  @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'amount must be a positive decimal (up to 4 decimals)' })
+  amount?: string;
+
+  @IsOptional() @IsString() @Matches(DATE_RE, { message: 'paymentDate must be YYYY-MM-DD' })
+  paymentDate?: string;
+
+  @IsOptional() @IsIn(PAYMENT_METHODS)
+  method?: PaymentMethod;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string | null;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string | null;
+
+  @IsOptional() @IsString() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string | null;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus | null;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string | null;
+}
+
+export class VoidSupplierPaymentDto {
+  @IsOptional() @IsInt() @Min(1)
+  version?: number;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  reason?: string;
+}
+
+export class ListSupplierPaymentsDto extends PageQueryDto {
+  @IsOptional() @IsUUID()
+  supplierId?: string;
+
+  @IsOptional() @IsUUID()
+  supplierInvoiceId?: string;
+
+  @IsOptional() @IsIn(PAYMENT_METHODS)
+  method?: PaymentMethod;
+
+  @IsOptional() @IsIn(PAYMENT_STATUSES)
+  status?: PaymentStatus;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
 }

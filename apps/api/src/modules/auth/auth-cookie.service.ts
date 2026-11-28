@@ -34,16 +34,28 @@ export class AuthCookieService {
     return { httpOnly, secure: this.secure, sameSite: 'lax', path: '/', maxAge };
   }
 
+  private clearVariant(res: Response, secure: boolean): void {
+    const p = secure ? '__Host-' : '';
+    for (const [key, suffix] of [
+      ['access', 'erp_at'],
+      ['refresh', 'erp_rt'],
+      ['csrf', 'erp_csrf'],
+    ] as const) {
+      res.clearCookie(`${p}${suffix}`, { httpOnly: key !== 'csrf', secure, sameSite: 'lax', path: '/' });
+    }
+  }
+
   set(res: Response, t: { access: string; refresh: string; csrf: string }): void {
+    // Evict any stale cookies from the opposite COOKIE_SECURE mode so client and server never disagree.
+    this.clearVariant(res, !this.secure);
     res.cookie(this.names.access, t.access, this.base(true, this.accessMs));
     res.cookie(this.names.refresh, t.refresh, this.base(true, this.refreshMs));
     res.cookie(this.names.csrf, t.csrf, this.base(false, this.refreshMs));
   }
 
   clear(res: Response): void {
-    for (const [key, name] of Object.entries(this.names)) {
-      res.clearCookie(name, { httpOnly: key !== 'csrf', secure: this.secure, sameSite: 'lax', path: '/' });
-    }
+    this.clearVariant(res, this.secure);
+    this.clearVariant(res, !this.secure);
   }
 
   cookie(req: Request, name: 'access' | 'refresh'): string | undefined {

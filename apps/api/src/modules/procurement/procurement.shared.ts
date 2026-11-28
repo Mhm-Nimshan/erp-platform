@@ -45,8 +45,17 @@ export type PoStatus = (typeof PO_STATUSES)[number];
 export const GRN_STATUSES = ['draft', 'posted', 'cancelled'] as const;
 export type GrnStatus = (typeof GRN_STATUSES)[number];
 
-export const INVOICE_STATUSES = ['draft', 'approved', 'paid', 'voided'] as const;
+export const INVOICE_STATUSES = ['draft', 'approved', 'partially_paid', 'paid', 'voided'] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export const PAYMENT_METHODS = ['cash', 'bank_transfer', 'cheque', 'card', 'other'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_STATUSES = ['posted', 'voided'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
 
 export const MATCH_STATUSES = ['matched', 'variance_warning', 'mismatch', 'not_applicable'] as const;
 export type MatchStatus = (typeof MATCH_STATUSES)[number];

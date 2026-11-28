@@ -40,6 +40,15 @@ export type SalesOrderStatus = (typeof SALES_ORDER_STATUSES)[number];
 export const SALES_INVOICE_STATUSES = ['draft', 'issued', 'partially_paid', 'paid', 'voided'] as const;
 export type SalesInvoiceStatus = (typeof SALES_INVOICE_STATUSES)[number];
 
+export const SALES_PAYMENT_METHODS = ['cash', 'bank_transfer', 'cheque', 'card', 'other'] as const;
+export type SalesPaymentMethod = (typeof SALES_PAYMENT_METHODS)[number];
+
+export const SALES_PAYMENT_STATUSES = ['posted', 'voided'] as const;
+export type SalesPaymentStatus = (typeof SALES_PAYMENT_STATUSES)[number];
+
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
+
 export const POS_SHIFT_STATUSES = ['open', 'closed', 'reconciled'] as const;
 export type PosShiftStatus = (typeof POS_SHIFT_STATUSES)[number];
 

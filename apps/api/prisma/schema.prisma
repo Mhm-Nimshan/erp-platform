@@ -2598,6 +2598,13 @@ model FinPayment {
   allocated      Decimal         @default(0) @db.Decimal(19, 4)
   method         String
   reference      String?
+  bankAccountId  String?         @map("bank_account_id") @db.Uuid
+  bankName       String?         @map("bank_name")
+  bankBranch     String?         @map("bank_branch")
+  chequeNo       String?         @map("cheque_no")
+  chequeDate     DateTime?       @map("cheque_date") @db.Date
+  /// pending | deposited | cleared | bounced | cancelled
+  chequeStatus   String?         @map("cheque_status")
   cashAccountId  String          @map("cash_account_id") @db.Uuid
   status         String          @default("posted") // posted | void
   sourceType     String?         @map("source_type")
@@ -3163,6 +3170,7 @@ model Supplier {
   purchaseOrders     PurchaseOrder[]
   grns               GoodsReceivedNote[]
   invoices           SupplierInvoice[]
+  payments           SupplierPayment[]
   returns            PurchaseReturn[]
 
   @@unique([companyId, supplierNo])
@@ -3370,10 +3378,11 @@ model SupplierInvoice {
   subtotal          Decimal               @db.Decimal(19, 4)
   taxAmount         Decimal               @default(0) @map("tax_amount") @db.Decimal(19, 4)
   totalAmount       Decimal               @map("total_amount") @db.Decimal(19, 4)
+  paidAmount        Decimal               @default(0) @map("paid_amount") @db.Decimal(19, 4)
   /// matched | variance_warning | mismatch | not_applicable
   matchStatus       String                @default("not_applicable") @map("match_status")
   matchDetails      Json                  @default("{}") @map("match_details")
-  /// draft | approved | paid | voided
+  /// draft | approved | partially_paid | paid | voided
   status            String                @default("draft")
   approvedAt        DateTime?             @map("approved_at") @db.Timestamptz
   version           Int                   @default(1)
@@ -3383,11 +3392,50 @@ model SupplierInvoice {
   supplier          Supplier              @relation(fields: [supplierId], references: [id])
   purchaseOrder     PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id])
   lines             SupplierInvoiceLine[]
+  payments          SupplierPayment[]
 
   @@unique([companyId, invoiceNo])
   @@unique([companyId, supplierId, supplierRef])
   @@index([companyId, status])
   @@map("supplier_invoices")
+}
+
+model SupplierPayment {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  companyId         String          @map("company_id") @db.Uuid
+  branchId          String?         @map("branch_id") @db.Uuid
+  paymentNo         String          @map("payment_no")
+  supplierId        String          @map("supplier_id") @db.Uuid
+  supplierInvoiceId String          @map("supplier_invoice_id") @db.Uuid
+  paymentDate       DateTime        @map("payment_date") @db.Date
+  amount            Decimal         @db.Decimal(19, 4)
+  currency          String          @db.Char(3)
+  /// cash | bank_transfer | cheque | card | other
+  method            String
+  reference         String?
+  bankAccountId     String?         @map("bank_account_id") @db.Uuid
+  bankName          String?         @map("bank_name")
+  bankBranch        String?         @map("bank_branch")
+  chequeNo          String?         @map("cheque_no")
+  chequeDate        DateTime?       @map("cheque_date") @db.Date
+  /// pending | deposited | cleared | bounced | cancelled
+  chequeStatus      String?         @map("cheque_status")
+  notes             String?
+  /// posted | voided
+  status            String          @default("posted")
+  voidedAt          DateTime?       @map("voided_at") @db.Timestamptz
+  version           Int             @default(1)
+  createdBy         String          @map("created_by") @db.Uuid
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  supplier          Supplier        @relation(fields: [supplierId], references: [id])
+  invoice           SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id])
+
+  @@unique([companyId, paymentNo])
+  @@index([companyId, status])
+  @@index([supplierInvoiceId])
+  @@index([supplierId])
+  @@map("supplier_payments")
 }
 
 model SupplierInvoiceLine {
@@ -3609,10 +3657,49 @@ model SalesInvoice {
   salesOrder     SalesOrder?        @relation(fields: [salesOrderId], references: [id])
   lines          SalesInvoiceLine[]
   creditNotes    SalesCreditNote[]
+  payments       SalesPayment[]
 
   @@unique([companyId, invoiceNo])
   @@index([companyId, status])
   @@map("sales_invoices")
+}
+
+model SalesPayment {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  companyId      String       @map("company_id") @db.Uuid
+  branchId       String?      @map("branch_id") @db.Uuid
+  paymentNo      String       @map("payment_no")
+  customerId     String       @map("customer_id") @db.Uuid
+  salesInvoiceId String       @map("sales_invoice_id") @db.Uuid
+  paymentDate    DateTime     @map("payment_date") @db.Date
+  amount         Decimal      @db.Decimal(19, 4)
+  currency       String       @db.Char(3)
+  /// cash | bank_transfer | cheque | card | other
+  method         String
+  reference      String?
+  bankAccountId  String?      @map("bank_account_id") @db.Uuid
+  bankName       String?      @map("bank_name")
+  bankBranch     String?      @map("bank_branch")
+  chequeNo       String?      @map("cheque_no")
+  chequeDate     DateTime?    @map("cheque_date") @db.Date
+  /// pending | deposited | cleared | bounced | cancelled
+  chequeStatus   String?      @map("cheque_status")
+  notes          String?
+  /// posted | voided
+  status         String       @default("posted")
+  voidedAt       DateTime?    @map("voided_at") @db.Timestamptz
+  version        Int          @default(1)
+  createdBy      String       @map("created_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  invoice        SalesInvoice @relation(fields: [salesInvoiceId], references: [id])
+
+  @@unique([companyId, paymentNo])
+  @@index([companyId, status])
+  @@index([salesInvoiceId])
+  @@index([customerId])
+  @@index([companyId, chequeNo])
+  @@map("sales_payments")
 }
 
 model SalesInvoiceLine {

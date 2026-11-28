@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+ import { Injectable } from '@nestjs/common';
 import { RequestContext, toTenant } from '../../common/auth/request-context';
 import { auditEntry, RequestMetadata } from '../../common/auth/request-meta';
 import { BusinessRuleException } from '../../common/errors/business.exception';
@@ -16,11 +16,13 @@ import {
   CreateGrnDto,
   CreatePurchaseReturnDto,
   CreateSupplierInvoiceDto,
+  CreateSupplierPaymentDto,
   GrnActionDto,
   GrnLineDto,
   ListGrnsDto,
   ListPurchaseReturnsDto,
   ListSupplierInvoicesDto,
+  ListSupplierPaymentsDto,
   PurchaseReturnActionDto,
   PurchaseReturnLineDto,
   SupplierInvoiceActionDto,
@@ -28,6 +30,8 @@ import {
   UpdateGrnDto,
   UpdatePurchaseReturnDto,
   UpdateSupplierInvoiceDto,
+  UpdateSupplierPaymentDto,
+  VoidSupplierPaymentDto,
 } from './dto/grn-invoice.dto';
 import {
   computeDocumentTotals,
@@ -122,6 +126,8 @@ function invoiceView(inv: InvoiceRow) {
     subtotal: fmtMoney(inv.subtotal),
     taxAmount: fmtMoney(inv.taxAmount),
     totalAmount: fmtMoney(inv.totalAmount),
+    paidAmount: fmtMoney(inv.paidAmount),
+    balanceDue: fmtMoney(D(inv.totalAmount).sub(D(inv.paidAmount))),
     matchStatus: inv.matchStatus,
     matchDetails: inv.matchDetails,
     status: inv.status,
@@ -176,6 +182,52 @@ function returnView(r: ReturnRow) {
     })),
   };
 }
+
+const paymentInclude = {
+  supplier: { select: { id: true, supplierNo: true, name: true } },
+  invoice: { select: { id: true, invoiceNo: true, supplierRef: true, totalAmount: true, paidAmount: true, status: true } },
+} satisfies Prisma.SupplierPaymentInclude;
+
+type PaymentRow = Prisma.SupplierPaymentGetPayload<{ include: typeof paymentInclude }>;
+
+function paymentView(p: PaymentRow) {
+  return {
+    id: p.id,
+    paymentNo: p.paymentNo,
+    branchId: p.branchId,
+    supplierId: p.supplierId,
+    supplier: p.supplier,
+    supplierInvoiceId: p.supplierInvoiceId,
+    invoice: {
+      id: p.invoice.id,
+      invoiceNo: p.invoice.invoiceNo,
+      supplierRef: p.invoice.supplierRef,
+      totalAmount: fmtMoney(p.invoice.totalAmount),
+      paidAmount: fmtMoney(p.invoice.paidAmount),
+      status: p.invoice.status,
+    },
+    paymentDate: isoDate(p.paymentDate),
+    amount: fmtMoney(p.amount),
+    currency: p.currency,
+    method: p.method,
+    reference: p.reference,
+    bankAccountId: p.bankAccountId,
+    bankName: p.bankName,
+    bankBranch: p.bankBranch,
+    chequeNo: p.chequeNo,
+    chequeDate: isoDate(p.chequeDate),
+    chequeStatus: p.chequeStatus,
+    notes: p.notes,
+    status: p.status,
+    voidedAt: p.voidedAt,
+    version: p.version,
+    createdBy: p.createdBy,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+const PAYMENT_SORT = ['paymentNo', 'paymentDate', 'amount', 'status', 'createdAt'] as const;
 
 @Injectable()
 export class GrnInvoicesService {
@@ -1255,6 +1307,13 @@ export class GrnInvoicesService {
       if (inv.status !== 'draft' && inv.status !== 'approved') {
         throw new BusinessRuleException('INVALID_STATE', `Cannot void a ${inv.status} supplier invoice`, 409);
       }
+      if (D(inv.paidAmount).gt(ZERO)) {
+        throw new BusinessRuleException(
+          'INVOICE_HAS_PAYMENTS',
+          'Cannot void a supplier invoice with active payments; void the payments first',
+          409,
+        );
+      }
 
       if (inv.status === 'approved') {
         for (const line of inv.lines) {
@@ -1621,6 +1680,476 @@ export class GrnInvoicesService {
         }),
       );
       return returnView(updated);
+    });
+  }
+
+  // ================================================================ Supplier Payments
+
+  private async resolvePaymentInstrument(
+    tx: Tx,
+    companyId: string,
+    input: {
+      method: string;
+      paymentDate: Date;
+      bankAccountId: string | null;
+      bankName: string | null;
+      bankBranch: string | null;
+      chequeNo: string | null;
+      chequeDate: Date | null;
+      chequeStatus: string | null;
+    },
+  ) {
+    let bankAccountId = input.bankAccountId;
+    let bankName = input.bankName?.trim() || null;
+    let bankBranch = input.bankBranch?.trim() || null;
+
+    if (bankAccountId) {
+      const ba = await tx.finBankAccount.findFirst({
+        where: { id: bankAccountId, companyId },
+        select: { id: true, bankName: true, branchName: true },
+      });
+      if (!ba) {
+        throw new BusinessRuleException('BANK_ACCOUNT_NOT_FOUND', 'Selected bank account was not found', 422);
+      }
+      if (!bankName) bankName = ba.bankName;
+      if (!bankBranch) bankBranch = ba.branchName ?? null;
+    }
+
+    if (input.method === 'cheque') {
+      const chequeNo = input.chequeNo?.trim() || null;
+      if (!chequeNo) throw invalid('chequeNo', 'chequeNo is required for cheque payments');
+      if (!bankName) throw invalid('bankName', 'bankName or bankAccountId is required for cheque payments');
+      const chequeDate = input.chequeDate ?? input.paymentDate;
+      const chequeStatus = input.chequeStatus || 'pending';
+      return { bankAccountId, bankName, bankBranch, chequeNo, chequeDate, chequeStatus };
+    }
+
+    return {
+      bankAccountId: input.method === 'cash' ? null : bankAccountId,
+      bankName: input.method === 'cash' ? null : bankName,
+      bankBranch: input.method === 'cash' ? null : bankBranch,
+      chequeNo: null,
+      chequeDate: null,
+      chequeStatus: null,
+    };
+  }
+
+  async listPayments(ctx: RequestContext, q: ListSupplierPaymentsDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const where: Prisma.SupplierPaymentWhereInput = {
+        companyId: ctx.companyId,
+        ...branchScope(ctx),
+        ...(q.supplierId ? { supplierId: q.supplierId } : {}),
+        ...(q.supplierInvoiceId ? { supplierInvoiceId: q.supplierInvoiceId } : {}),
+        ...(q.method ? { method: q.method } : {}),
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.chequeStatus ? { chequeStatus: q.chequeStatus } : {}),
+        ...(q.q
+          ? {
+              OR: [
+                { paymentNo: { contains: q.q, mode: 'insensitive' } },
+                { chequeNo: { contains: q.q, mode: 'insensitive' } },
+                { bankName: { contains: q.q, mode: 'insensitive' } },
+                { reference: { contains: q.q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      };
+      const [rows, total] = await Promise.all([
+        tx.supplierPayment.findMany({
+          where,
+          include: paymentInclude,
+          orderBy: buildOrderBy(q.sort, PAYMENT_SORT, '-createdAt'),
+          ...pageArgs(q),
+        }),
+        tx.supplierPayment.count({ where }),
+      ]);
+      return toPage(rows.map(paymentView), total, q);
+    });
+  }
+
+  async getPayment(ctx: RequestContext, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const row = await tx.supplierPayment.findFirst({
+        where: { id, companyId: ctx.companyId },
+        include: paymentInclude,
+      });
+      if (!row || !isBranchInScope(ctx, row.branchId)) throw notFound('Supplier payment');
+      return paymentView(row);
+    });
+  }
+
+  async createPayment(ctx: RequestContext, meta: RequestMetadata, dto: CreateSupplierPaymentDto) {
+    const hasChequesBatch = dto.method === 'cheque' && Array.isArray(dto.cheques) && dto.cheques.length > 0;
+
+    type PreparedItem = {
+      amount: Prisma.Decimal;
+      reference: string | null;
+      notes: string | null;
+      bankAccountId: string | null;
+      bankName: string | null;
+      bankBranch: string | null;
+      chequeNo: string | null;
+      chequeDate: Date | null;
+      chequeStatus: string | null;
+    };
+
+    const rawItems: PreparedItem[] = [];
+    if (hasChequesBatch) {
+      for (const [idx, chq] of dto.cheques!.entries()) {
+        const amt = D(chq.amount);
+        if (amt.lte(ZERO)) throw invalid(`cheques.${idx}.amount`, 'must be greater than zero');
+        rawItems.push({
+          amount: amt,
+          reference: chq.reference?.trim() || dto.reference?.trim() || null,
+          notes: chq.notes?.trim() || dto.notes?.trim() || null,
+          bankAccountId: chq.bankAccountId ?? dto.bankAccountId ?? null,
+          bankName: chq.bankName ?? dto.bankName ?? null,
+          bankBranch: chq.bankBranch ?? dto.bankBranch ?? null,
+          chequeNo: chq.chequeNo ?? null,
+          chequeDate: chq.chequeDate ? parseDate(chq.chequeDate, `cheques.${idx}.chequeDate`) : null,
+          chequeStatus: chq.chequeStatus ?? dto.chequeStatus ?? null,
+        });
+      }
+    } else {
+      if (!dto.amount) throw invalid('amount', 'amount is required');
+      const amt = D(dto.amount);
+      if (amt.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+      rawItems.push({
+        amount: amt,
+        reference: dto.reference?.trim() || null,
+        notes: dto.notes?.trim() || null,
+        bankAccountId: dto.bankAccountId ?? null,
+        bankName: dto.bankName ?? null,
+        bankBranch: dto.bankBranch ?? null,
+        chequeNo: dto.chequeNo ?? null,
+        chequeDate: dto.chequeDate ? parseDate(dto.chequeDate, 'chequeDate') : null,
+        chequeStatus: dto.chequeStatus ?? null,
+      });
+    }
+
+    const totalAmount = rawItems.reduce((acc, item) => acc.add(item.amount), ZERO);
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.supplierInvoice.findFirst({
+        where: { id: dto.supplierInvoiceId, companyId: ctx.companyId },
+        select: { id: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
+
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${dto.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const inv = await tx.supplierInvoice.findFirstOrThrow({
+        where: { id: dto.supplierInvoiceId, companyId: ctx.companyId },
+        include: { supplier: { select: { id: true, supplierNo: true, name: true } } },
+      });
+
+      if (inv.status !== 'approved' && inv.status !== 'partially_paid') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Payments can only be recorded against approved or partially paid invoices (current: ${inv.status})`,
+          409,
+        );
+      }
+
+      const remaining = D(inv.totalAmount).sub(D(inv.paidAmount));
+      if (totalAmount.gt(remaining)) {
+        throw new BusinessRuleException(
+          'OVERPAYMENT',
+          `Payment amount (${fmtMoney(totalAmount)}) exceeds remaining invoice balance (${fmtMoney(remaining)})`,
+          422,
+        );
+      }
+
+      const paymentDate = dto.paymentDate
+        ? parseDate(dto.paymentDate, 'paymentDate')
+        : parseDate(await companyToday(tx, ctx.companyId), 'paymentDate');
+
+      const resolvedItems = [];
+      for (const item of rawItems) {
+        const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
+          method: dto.method,
+          paymentDate,
+          bankAccountId: item.bankAccountId,
+          bankName: item.bankName,
+          bankBranch: item.bankBranch,
+          chequeNo: item.chequeNo,
+          chequeDate: item.chequeDate,
+          chequeStatus: item.chequeStatus,
+        });
+        resolvedItems.push({ ...item, instrument });
+      }
+
+      const newPaid = D(inv.paidAmount).add(totalAmount);
+      const nextStatus = newPaid.gte(D(inv.totalAmount)) ? 'paid' : 'partially_paid';
+
+      await tx.supplierInvoice.update({
+        where: { id: inv.id },
+        data: {
+          paidAmount: newPaid,
+          status: nextStatus,
+          version: { increment: 1 },
+        },
+      });
+
+      const createdViews: ReturnType<typeof paymentView>[] = [];
+      for (const item of resolvedItems) {
+        const seq = await this.sequences.next(tx, ctx.companyId, 'supplier_payment', paymentDate);
+        const created = await tx.supplierPayment.create({
+          data: {
+            companyId: ctx.companyId,
+            branchId: inv.branchId,
+            paymentNo: seq.formatted,
+            supplierId: inv.supplierId,
+            supplierInvoiceId: inv.id,
+            paymentDate,
+            amount: item.amount,
+            currency: inv.currency,
+            method: dto.method,
+            reference: item.reference,
+            bankAccountId: item.instrument.bankAccountId,
+            bankName: item.instrument.bankName,
+            bankBranch: item.instrument.bankBranch,
+            chequeNo: item.instrument.chequeNo,
+            chequeDate: item.instrument.chequeDate,
+            chequeStatus: item.instrument.chequeStatus,
+            notes: item.notes,
+            status: 'posted',
+            createdBy: ctx.userId,
+          },
+          include: paymentInclude,
+        });
+
+        await this.outbox.publishInTx(tx, {
+          companyId: ctx.companyId,
+          type: 'supplier_payment.posted',
+          payload: {
+            id: created.id,
+            sourceId: created.id,
+            paymentId: created.id,
+            paymentNo: created.paymentNo,
+            supplierId: created.supplierId,
+            supplierInvoiceId: created.supplierInvoiceId,
+            invoiceNo: inv.invoiceNo,
+            branchId: created.branchId,
+            date: isoDate(created.paymentDate),
+            entryDate: isoDate(created.paymentDate),
+            currency: created.currency,
+            amount: fmtMoney(created.amount),
+            method: created.method,
+            reference: created.reference,
+            bankName: created.bankName,
+            chequeNo: created.chequeNo,
+            chequeDate: isoDate(created.chequeDate),
+            chequeStatus: created.chequeStatus,
+            invoiceStatusAfter: nextStatus,
+          },
+        });
+
+        await this.audit.recordInTx(
+          tx,
+          auditEntry(ctx, meta, {
+            module: 'procurement',
+            action: 'record_supplier_payment',
+            entityType: 'supplier_payment',
+            entityId: created.id,
+            before: { invoiceStatus: inv.status, paidAmount: fmtMoney(inv.paidAmount) },
+            after: {
+              paymentNo: created.paymentNo,
+              invoiceNo: inv.invoiceNo,
+              amount: fmtMoney(created.amount),
+              method: created.method,
+              reference: created.reference,
+              bankName: created.bankName,
+              chequeNo: created.chequeNo,
+              chequeDate: isoDate(created.chequeDate),
+              chequeStatus: created.chequeStatus,
+              invoiceStatus: nextStatus,
+              paidAmount: fmtMoney(newPaid),
+            },
+          }),
+        );
+
+        createdViews.push(paymentView(created));
+      }
+
+      const first = createdViews[0]!;
+      return createdViews.length > 1
+        ? { ...first, payments: createdViews, count: createdViews.length }
+        : first;
+    });
+  }
+
+  async updatePayment(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateSupplierPaymentDto) {
+    const nextAmount = dto.amount !== undefined ? D(dto.amount) : undefined;
+    if (nextAmount !== undefined && nextAmount.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+    const parsedPayDate = dto.paymentDate !== undefined ? parseDate(dto.paymentDate, 'paymentDate') : undefined;
+    const parsedChequeDate =
+      dto.chequeDate === undefined ? undefined : dto.chequeDate === null ? null : parseDate(dto.chequeDate, 'chequeDate');
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.supplierPayment.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, supplierInvoiceId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier payment');
+
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const existing = await tx.supplierPayment.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: paymentInclude,
+      });
+      if (existing.version !== dto.version) throw versionMismatch();
+      if (existing.status !== 'posted') {
+        throw new BusinessRuleException('INVALID_STATE', `Only posted payments can be updated (current: ${existing.status})`, 409);
+      }
+
+      const inv = await tx.supplierInvoice.findFirstOrThrow({
+        where: { id: existing.supplierInvoiceId, companyId: ctx.companyId },
+      });
+
+      const finalAmount = nextAmount ?? D(existing.amount);
+      const finalPaymentDate = parsedPayDate ?? existing.paymentDate;
+      const finalMethod = dto.method ?? existing.method;
+
+      const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
+        method: finalMethod,
+        paymentDate: finalPaymentDate,
+        bankAccountId: dto.bankAccountId !== undefined ? dto.bankAccountId : existing.bankAccountId,
+        bankName: dto.bankName !== undefined ? dto.bankName : existing.bankName,
+        bankBranch: dto.bankBranch !== undefined ? dto.bankBranch : existing.bankBranch,
+        chequeNo: dto.chequeNo !== undefined ? dto.chequeNo : existing.chequeNo,
+        chequeDate: parsedChequeDate !== undefined ? parsedChequeDate : existing.chequeDate,
+        chequeStatus: dto.chequeStatus !== undefined ? dto.chequeStatus : existing.chequeStatus,
+      });
+
+      let newPaid = D(inv.paidAmount);
+      let nextInvStatus = inv.status;
+      if (!finalAmount.eq(D(existing.amount))) {
+        const basePaid = D(inv.paidAmount).sub(D(existing.amount));
+        const clampedBase = basePaid.lt(ZERO) ? ZERO : basePaid;
+        newPaid = clampedBase.add(finalAmount);
+        if (newPaid.gt(D(inv.totalAmount))) {
+          const maxAllowed = D(inv.totalAmount).sub(clampedBase);
+          throw new BusinessRuleException(
+            'OVERPAYMENT',
+            `Updated amount (${fmtMoney(finalAmount)}) exceeds available invoice balance (${fmtMoney(maxAllowed)})`,
+            422,
+          );
+        }
+        nextInvStatus = newPaid.gte(D(inv.totalAmount)) ? 'paid' : newPaid.gt(ZERO) ? 'partially_paid' : 'approved';
+        await tx.supplierInvoice.update({
+          where: { id: inv.id },
+          data: {
+            paidAmount: newPaid,
+            status: nextInvStatus,
+            version: { increment: 1 },
+          },
+        });
+      }
+
+      const updated = await tx.supplierPayment.update({
+        where: { id: existing.id },
+        data: {
+          amount: finalAmount,
+          paymentDate: finalPaymentDate,
+          method: finalMethod,
+          ...(dto.reference !== undefined ? { reference: dto.reference?.trim() || null } : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
+          bankAccountId: instrument.bankAccountId,
+          bankName: instrument.bankName,
+          bankBranch: instrument.bankBranch,
+          chequeNo: instrument.chequeNo,
+          chequeDate: instrument.chequeDate,
+          chequeStatus: instrument.chequeStatus,
+          version: { increment: 1 },
+        },
+        include: paymentInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'update_supplier_payment',
+          entityType: 'supplier_payment',
+          entityId: updated.id,
+          before: paymentView(existing),
+          after: paymentView(updated),
+        }),
+      );
+
+      return paymentView(updated);
+    });
+  }
+
+  async voidPayment(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VoidSupplierPaymentDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const prelim = await tx.supplierPayment.findFirst({
+        where: { id, companyId: ctx.companyId },
+        select: { id: true, supplierInvoiceId: true, branchId: true },
+      });
+      if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier payment');
+
+      // Lock invoice first, then payment (consistent lock ordering with createPayment)
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+
+      const payment = await tx.supplierPayment.findFirstOrThrow({
+        where: { id, companyId: ctx.companyId },
+        include: paymentInclude,
+      });
+      if (dto.version !== undefined && payment.version !== dto.version) throw versionMismatch();
+      if (payment.status !== 'posted') {
+        throw new BusinessRuleException('INVALID_STATE', `Only posted payments can be voided (current: ${payment.status})`, 409);
+      }
+
+      const inv = await tx.supplierInvoice.findFirstOrThrow({
+        where: { id: payment.supplierInvoiceId, companyId: ctx.companyId },
+      });
+      const rawPaid = D(inv.paidAmount).sub(D(payment.amount));
+      const newPaid = rawPaid.lt(ZERO) ? ZERO : rawPaid;
+      const nextStatus = newPaid.eq(ZERO) ? 'approved' : 'partially_paid';
+
+      await tx.supplierInvoice.update({
+        where: { id: inv.id },
+        data: {
+          paidAmount: newPaid,
+          status: nextStatus,
+          version: { increment: 1 },
+        },
+      });
+
+      const updated = await tx.supplierPayment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'voided',
+          voidedAt: new Date(),
+          version: { increment: 1 },
+        },
+        include: paymentInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'procurement',
+          action: 'void_supplier_payment',
+          entityType: 'supplier_payment',
+          entityId: payment.id,
+          before: { status: 'posted', invoiceStatus: inv.status, paidAmount: fmtMoney(inv.paidAmount) },
+          after: {
+            status: 'voided',
+            reason: dto.reason?.trim() || null,
+            invoiceStatus: nextStatus,
+            paidAmount: fmtMoney(newPaid),
+          },
+        }),
+      );
+
+      return paymentView(updated);
     });
   }
 }

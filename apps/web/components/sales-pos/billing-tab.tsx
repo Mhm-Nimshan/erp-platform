@@ -1,21 +1,40 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileCheck2, FileMinus2, Plus, XCircle } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CreditCard, FileCheck2, FileMinus2, Plus, XCircle } from 'lucide-react';
 import * as React from 'react';
 import type { CrmCustomerBrief } from '@/components/crm/types';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { SearchBox } from '@/components/data/search-box';
+import {
+  ChequeListEditor,
+  emptyPaymentInstrument,
+  makeChequeDraft,
+  PaymentInstrumentFields,
+  sumChequeDrafts,
+  toChequesPayload,
+  type ChequeDraft,
+  type PaymentInstrumentValue,
+} from '@/components/finance/payment-instrument-fields';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardContent, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
-import { Checkbox, Input, Select } from '@/components/ui/input';
+import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, todayIso } from '@/lib/utils';
-import type { InventoryWarehouse, SalesCreditNote, SalesDelivery, SalesInvoice, SalesOrder } from './types';
+import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import {
+  SALES_PAYMENT_METHODS,
+  type InventoryWarehouse,
+  type SalesCreditNote,
+  type SalesDelivery,
+  type SalesInvoice,
+  type SalesOrder,
+  type SalesPayment,
+  type SalesPaymentMethod,
+} from './types';
 
 function addDaysIso(days: number): string {
   const d = new Date();
@@ -362,6 +381,51 @@ export function BillingTab() {
 
   const [createInvOpen, setCreateInvOpen] = React.useState(false);
   const [creditNoteInvoice, setCreditNoteInvoice] = React.useState<SalesInvoice | null>(null);
+  const [payInv, setPayInv] = React.useState<SalesInvoice | null>(null);
+  const [payAmount, setPayAmount] = React.useState('');
+  const [payDate, setPayDate] = React.useState(todayIso());
+  const [payMethod, setPayMethod] = React.useState<SalesPaymentMethod>('bank_transfer');
+  const [payRef, setPayRef] = React.useState('');
+  const [payInstrument, setPayInstrument] = React.useState<PaymentInstrumentValue>(() => emptyPaymentInstrument());
+  const [payCheques, setPayCheques] = React.useState<ChequeDraft[]>(() => [makeChequeDraft()]);
+  const [payNotes, setPayNotes] = React.useState('');
+  const [payError, setPayError] = React.useState<string | null>(null);
+
+  const recordReceipt = useMutation({
+    mutationFn: () => {
+      if (!payInv) throw new Error('No invoice selected');
+      return api.post<SalesPayment & { count?: number }>('/sales/payments', {
+        salesInvoiceId: payInv.id,
+        ...(payMethod === 'cheque'
+          ? { cheques: toChequesPayload(payCheques) }
+          : {
+              amount: payAmount.trim(),
+              bankAccountId: payInstrument.bankAccountId || undefined,
+              bankName: payInstrument.bankName.trim() || undefined,
+              bankBranch: payInstrument.bankBranch.trim() || undefined,
+            }),
+        paymentDate: payDate || undefined,
+        method: payMethod,
+        reference: payRef.trim() || undefined,
+        notes: payNotes.trim() || undefined,
+      });
+    },
+    onSuccess: async (res) => {
+      const count = res.data.count ?? 1;
+      toast.success(count > 1 ? `${count} cheque receipts recorded` : `Receipt ${res.data.paymentNo} recorded`);
+      setPayInv(null);
+      setPayError(null);
+      setPayRef('');
+      setPayInstrument(emptyPaymentInstrument());
+      setPayCheques([makeChequeDraft()]);
+      setPayNotes('');
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['sales'] }),
+        qc.invalidateQueries({ queryKey: ['finance'] }),
+      ]);
+    },
+    onError: (err) => setPayError(errorMessage(err)),
+  });
 
   const customers = useQuery({
     queryKey: ['sales', 'customers', 'active'],
@@ -449,17 +513,22 @@ export function BillingTab() {
     },
     {
       key: 'total',
-      header: 'Total / Paid',
+      header: 'Total / Paid / Balance',
       sortKey: 'totalAmount',
       className: 'text-right',
-      cell: (i) => (
-        <div className="font-mono text-xs">
-          <p className="font-semibold">
-            {formatDecimal(i.totalAmount)} {i.currency}
-          </p>
-          <p className="text-muted-foreground">Paid {formatDecimal(i.paidAmount)}</p>
-        </div>
-      ),
+      cell: (i) => {
+        const bal = i.balanceDue ?? Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)).toFixed(2);
+        return (
+          <div className="font-mono text-xs">
+            <p className="font-semibold">
+              {formatDecimal(i.totalAmount)} {i.currency}
+            </p>
+            <p className="text-muted-foreground">
+              Paid {formatDecimal(i.paidAmount)} · Bal {formatDecimal(bal)}
+            </p>
+          </div>
+        );
+      },
     },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (i) => <StatusBadge status={i.status} /> },
     {
@@ -479,8 +548,30 @@ export function BillingTab() {
               </Button>
             </>
           ) : null}
+          {canInvoicesManage && (i.status === 'issued' || i.status === 'partially_paid') ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const bal = i.balanceDue ?? Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)).toFixed(2);
+                const today = todayIso();
+                setPayInv(i);
+                setPayAmount(bal);
+                setPayDate(today);
+                setPayMethod('bank_transfer');
+                setPayRef('');
+                setPayInstrument(emptyPaymentInstrument(today));
+                setPayCheques([makeChequeDraft({ amount: bal, chequeDate: today })]);
+                setPayNotes('');
+                setPayError(null);
+              }}
+            >
+              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+              Receive
+            </Button>
+          ) : null}
           {canInvoicesManage && ['issued', 'partially_paid', 'paid'].includes(i.status) ? (
-            <Button size="sm" variant="secondary" onClick={() => setCreditNoteInvoice(i)}>
+            <Button size="sm" variant="ghost" onClick={() => setCreditNoteInvoice(i)}>
               <FileMinus2 className="h-3.5 w-3.5" aria-hidden="true" />
               Credit note
             </Button>
@@ -630,6 +721,101 @@ export function BillingTab() {
           onOpenChange={(o) => !o && setCreditNoteInvoice(null)}
         />
       ) : null}
+
+      {/* Receive Payment Dialog */}
+      <Dialog open={Boolean(payInv)} onOpenChange={(o) => !o && setPayInv(null)}>
+        <DialogContent
+          className="max-w-xl"
+          title={payInv ? `Receive Payment — ${payInv.invoiceNo}` : 'Receive Payment'}
+          description={
+            payInv
+              ? `Remaining receivable: ${payInv.currency} ${formatDecimal(payInv.balanceDue ?? Math.max(0, Number(payInv.totalAmount) - Number(payInv.paidAmount)).toFixed(2))}`
+              : undefined
+          }
+        >
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              recordReceipt.mutate();
+            }}
+          >
+            <FormError message={payError} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              {payMethod === 'cheque' ? (
+                <Field label="Total cheque amount" htmlFor="sinv-pay-amount">
+                  <Input id="sinv-pay-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(payCheques).toFixed(2)} />
+                </Field>
+              ) : (
+                <Field label="Amount received" htmlFor="sinv-pay-amount" required>
+                  <Input id="sinv-pay-amount" required placeholder="0.00" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                </Field>
+              )}
+              <Field label="Receipt date" htmlFor="sinv-pay-date" required>
+                <Input id="sinv-pay-date" type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+              </Field>
+              <Field label="Payment method" htmlFor="sinv-pay-method" required>
+                <Select
+                  id="sinv-pay-method"
+                  required
+                  value={payMethod}
+                  onChange={(e) => {
+                    const next = e.target.value as SalesPaymentMethod;
+                    setPayMethod(next);
+                    if (next === 'cheque' && payCheques.length === 1 && !payCheques[0]!.amount) {
+                      const bal = payInv
+                        ? (payInv.balanceDue ?? Math.max(0, Number(payInv.totalAmount) - Number(payInv.paidAmount)).toFixed(2))
+                        : payAmount;
+                      setPayCheques([makeChequeDraft({ amount: bal, chequeDate: payDate })]);
+                    }
+                  }}
+                >
+                  {SALES_PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {humanize(m)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Reference" htmlFor="sinv-pay-ref">
+                <Input id="sinv-pay-ref" placeholder="Deposit slip / transfer ref" value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+              </Field>
+            </div>
+            {payMethod === 'cheque' ? (
+              <ChequeListEditor
+                idPrefix="sinv-pay"
+                cheques={payCheques}
+                onChange={setPayCheques}
+                direction="receivable"
+                currency={payInv?.currency}
+                maxBalance={
+                  payInv ? Number(payInv.balanceDue ?? Math.max(0, Number(payInv.totalAmount) - Number(payInv.paidAmount))) : null
+                }
+                defaultDate={payDate}
+              />
+            ) : (
+              <PaymentInstrumentFields
+                idPrefix="sinv-pay"
+                method={payMethod}
+                value={payInstrument}
+                onChange={setPayInstrument}
+                direction="receivable"
+              />
+            )}
+            <Field label="Notes" htmlFor="sinv-pay-notes">
+              <Textarea id="sinv-pay-notes" rows={2} placeholder="Optional receipt remarks" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+            </Field>
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setPayInv(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={recordReceipt.isPending}>
+                <CreditCard className="h-4 w-4" aria-hidden="true" /> Record receipt
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -3,11 +3,13 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import * as React from 'react';
+import { AgeingReportPanel } from '@/components/finance/ageing-report-panel';
 import { PageHeader, RequirePermission } from '@/components/layout/page';
 import { BillingTab } from '@/components/sales-pos/billing-tab';
 import { PosOpsTab } from '@/components/sales-pos/pos-ops-tab';
 import { PosTerminalTab } from '@/components/sales-pos/pos-terminal-tab';
 import { SalesOrdersTab } from '@/components/sales-pos/sales-orders-tab';
+import { SalesPaymentsTab } from '@/components/sales-pos/sales-payments-tab';
 import { PageSkeleton } from '@/components/ui/states';
 import { Tabs, panelProps, type TabDef } from '@/components/ui/tabs';
 
@@ -26,6 +28,8 @@ const SALES_POS_TABS: TabDef[] = [
   { id: 'pos-ops', label: 'POS Shifts, Sales & Refunds' },
   { id: 'orders', label: 'Quotations & Sales Orders' },
   { id: 'billing', label: 'Deliveries, Invoices & Credit Notes' },
+  { id: 'payments', label: 'Payments Receivable' },
+  { id: 'ar-ageing', label: 'AR Ageing' },
 ];
 
 function SalesPosWorkspace() {
@@ -58,6 +62,8 @@ function SalesPosWorkspace() {
         {activeTab === 'pos-ops' ? <PosOpsTab /> : null}
         {activeTab === 'orders' ? <SalesOrdersTab /> : null}
         {activeTab === 'billing' ? <BillingTab /> : null}
+        {activeTab === 'payments' ? <SalesPaymentsTab /> : null}
+        {activeTab === 'ar-ageing' ? <AgeingReportPanel defaultLedger="ar" lockLedger /> : null}
       </div>
     </>
   );

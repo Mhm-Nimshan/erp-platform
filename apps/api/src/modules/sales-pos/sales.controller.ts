@@ -11,16 +11,20 @@ import {
   CreateInvoiceDto,
   CreateQuotationDto,
   CreateSalesOrderDto,
+  CreateSalesPaymentDto,
   IssueInvoiceDto,
   ListCreditNotesDto,
   ListDeliveriesDto,
   ListInvoicesDto,
   ListQuotationsDto,
   ListSalesOrdersDto,
+  ListSalesPaymentsDto,
   UpdateInvoiceDto,
   UpdateQuotationDto,
   UpdateSalesOrderDto,
+  UpdateSalesPaymentDto,
   VersionActionDto,
+  VoidSalesPaymentDto,
 } from './dto/sales.dto';
 import { SalesService } from './sales.service';
 
@@ -232,5 +236,42 @@ export class SalesController {
   @Post('credit-notes') @RequirePermissions('sales.invoices.manage')
   async createCreditNote(@CurrentContext() ctx: RequestContext, @RequestMeta() m: RequestMetadata, @Body() dto: CreateCreditNoteDto) {
     return new Result(await this.sales.createCreditNote(ctx, m, dto), 'Sales credit note issued');
+  }
+
+  // ---------------------------------------------------------------- Invoice Payments (Receivables)
+
+  @Get('payments') @RequirePermissions('sales.view')
+  listPayments(@CurrentContext() ctx: RequestContext, @Query() q: ListSalesPaymentsDto) {
+    return this.sales.listPayments(ctx, q);
+  }
+
+  @Get('payments/:id') @RequirePermissions('sales.view')
+  getPayment(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.sales.getPayment(ctx, id);
+  }
+
+  @Post('payments') @RequirePermissions('sales.invoices.manage')
+  async createPayment(@CurrentContext() ctx: RequestContext, @RequestMeta() m: RequestMetadata, @Body() dto: CreateSalesPaymentDto) {
+    return new Result(await this.sales.createPayment(ctx, m, dto), 'Customer payment receipt recorded');
+  }
+
+  @Patch('payments/:id') @RequirePermissions('sales.invoices.manage')
+  async updatePayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSalesPaymentDto,
+  ) {
+    return new Result(await this.sales.updatePayment(ctx, m, id, dto), 'Customer payment receipt updated');
+  }
+
+  @Post('payments/:id/void') @HttpCode(200) @RequirePermissions('sales.invoices.manage')
+  async voidPayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VoidSalesPaymentDto,
+  ) {
+    return new Result(await this.sales.voidPayment(ctx, m, id, dto), 'Customer payment receipt voided');
   }
 }

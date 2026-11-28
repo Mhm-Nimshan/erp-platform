@@ -11,7 +11,7 @@ import { notFound, versionMismatch } from '../rbac/guards';
 import { SequencesService } from '../sequences/sequences.service';
 import { AccountsService } from './accounts.service';
 import {
-  CreateAllocationDto, CreatePaymentDto, CreateSubledgerDocDto, ListAllocationsDto, ListPaymentsDto, ListSubledgerDocsDto, VoidDocDto,
+  CreateAllocationDto, CreatePaymentDto, CreateSubledgerDocDto, ListAllocationsDto, ListPaymentsDto, ListSubledgerDocsDto, UpdatePaymentDto, VoidDocDto,
 } from './dto/subledger.dto';
 import { calculateTaxAmount } from './finance.logic';
 import { dec, invalid, isoDate, money, parseDate, Tx, ZERO } from './finance.shared';
@@ -55,6 +55,12 @@ const paymentView = (p: Prisma.FinPaymentGetPayload<object>) => ({
   unallocated: money(p.amount.minus(p.allocated)),
   method: p.method,
   reference: p.reference,
+  bankAccountId: p.bankAccountId,
+  bankName: p.bankName,
+  bankBranch: p.bankBranch,
+  chequeNo: p.chequeNo,
+  chequeDate: p.chequeDate ? isoDate(p.chequeDate) : null,
+  chequeStatus: p.chequeStatus,
   cashAccountId: p.cashAccountId,
   status: p.status,
   sourceType: p.sourceType,
@@ -323,11 +329,61 @@ export class SubledgerService {
   // PAYMENTS (RECEIPTS & VOUCHERS)
   // =========================================================================
 
+  private async resolvePaymentInstrument(
+    tx: Tx,
+    companyId: string,
+    input: {
+      method: string;
+      paymentDate: Date;
+      bankAccountId: string | null;
+      bankName: string | null;
+      bankBranch: string | null;
+      chequeNo: string | null;
+      chequeDate: Date | null;
+      chequeStatus: string | null;
+    },
+  ) {
+    let bankAccountId = input.bankAccountId;
+    let bankName = input.bankName?.trim() || null;
+    let bankBranch = input.bankBranch?.trim() || null;
+
+    if (bankAccountId) {
+      const ba = await tx.finBankAccount.findFirst({
+        where: { id: bankAccountId, companyId },
+        select: { id: true, bankName: true, branchName: true },
+      });
+      if (!ba) {
+        throw new BusinessRuleException('BANK_ACCOUNT_NOT_FOUND', 'Selected bank account was not found', 422);
+      }
+      if (!bankName) bankName = ba.bankName;
+      if (!bankBranch) bankBranch = ba.branchName ?? null;
+    }
+
+    if (input.method === 'cheque') {
+      const chequeNo = input.chequeNo?.trim() || null;
+      if (!chequeNo) throw invalid('chequeNo', 'chequeNo is required for cheque payments');
+      if (!bankName) throw invalid('bankName', 'bankName or bankAccountId is required for cheque payments');
+      const chequeDate = input.chequeDate ?? input.paymentDate;
+      const chequeStatus = input.chequeStatus || 'pending';
+      return { bankAccountId, bankName, bankBranch, chequeNo, chequeDate, chequeStatus };
+    }
+
+    return {
+      bankAccountId: input.method === 'cash' ? null : bankAccountId,
+      bankName: input.method === 'cash' ? null : bankName,
+      bankBranch: input.method === 'cash' ? null : bankBranch,
+      chequeNo: null,
+      chequeDate: null,
+      chequeStatus: null,
+    };
+  }
+
   async listPayments(ctx: RequestContext, q: ListPaymentsDto) {
     const where: Prisma.FinPaymentWhereInput = {
       ...(q.direction ? { direction: q.direction } : {}),
       ...(q.partyId ? { partyId: q.partyId } : {}),
       ...(q.status ? { status: q.status } : {}),
+      ...(q.chequeStatus ? { chequeStatus: q.chequeStatus } : {}),
       ...(q.from || q.to
         ? {
             paymentDate: {
@@ -337,7 +393,15 @@ export class SubledgerService {
           }
         : {}),
       ...(q.q
-        ? { OR: [{ paymentNo: { contains: q.q, mode: 'insensitive' } }, { partyName: { contains: q.q, mode: 'insensitive' } }] }
+        ? {
+            OR: [
+              { paymentNo: { contains: q.q, mode: 'insensitive' } },
+              { partyName: { contains: q.q, mode: 'insensitive' } },
+              { chequeNo: { contains: q.q, mode: 'insensitive' } },
+              { bankName: { contains: q.q, mode: 'insensitive' } },
+              { reference: { contains: q.q, mode: 'insensitive' } },
+            ],
+          }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['paymentDate', 'paymentNo', 'amount', 'status', 'createdAt'], '-paymentDate,-createdAt');
@@ -368,10 +432,22 @@ export class SubledgerService {
     const paymentDate = parseDate(dto.paymentDate, 'paymentDate');
     const amount = dec(dto.amount);
     if (amount.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+    const chequeDateRaw = dto.chequeDate ? parseDate(dto.chequeDate, 'chequeDate') : null;
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       await this.accounts.assertPostableAccountInTx(tx, ctx.companyId, dto.cashAccountId, { requireCash: true });
       await this.accounts.assertPostableAccountInTx(tx, ctx.companyId, dto.controlAccountId);
+
+      const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
+        method: dto.method.trim(),
+        paymentDate,
+        bankAccountId: dto.bankAccountId ?? null,
+        bankName: dto.bankName ?? null,
+        bankBranch: dto.bankBranch ?? null,
+        chequeNo: dto.chequeNo ?? null,
+        chequeDate: chequeDateRaw,
+        chequeStatus: dto.chequeStatus ?? null,
+      });
 
       const seqKey = dto.direction === 'receipt' ? 'payment_receipt' : 'payment_voucher';
       const paymentNo = (await this.sequences.next(tx, ctx.companyId, seqKey, paymentDate)).formatted;
@@ -386,7 +462,7 @@ export class SubledgerService {
             accountId: dto.cashAccountId,
             debit: isReceipt ? amount : ZERO,
             credit: isReceipt ? ZERO : amount,
-            memo: `${paymentNo} (${dto.method})`,
+            memo: `${paymentNo} (${dto.method}${instrument.chequeNo ? ` #${instrument.chequeNo}` : ''})`,
           },
           {
             accountId: dto.controlAccountId,
@@ -411,6 +487,12 @@ export class SubledgerService {
           allocated: ZERO,
           method: dto.method.trim(),
           reference: dto.reference?.trim() ?? null,
+          bankAccountId: instrument.bankAccountId,
+          bankName: instrument.bankName,
+          bankBranch: instrument.bankBranch,
+          chequeNo: instrument.chequeNo,
+          chequeDate: instrument.chequeDate,
+          chequeStatus: instrument.chequeStatus,
           cashAccountId: dto.cashAccountId,
           status: 'posted',
           journalEntryId: journal.id,
@@ -439,6 +521,126 @@ export class SubledgerService {
         payload: { paymentId: payment.id, paymentNo, direction: dto.direction, partyId: dto.partyId, amount: money(amount) },
       });
       return view;
+    });
+  }
+
+  async updatePayment(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdatePaymentDto) {
+    const nextAmount = dto.amount !== undefined ? dec(dto.amount) : undefined;
+    if (nextAmount !== undefined && nextAmount.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+    const parsedPayDate = dto.paymentDate !== undefined ? parseDate(dto.paymentDate, 'paymentDate') : undefined;
+    const parsedChequeDate =
+      dto.chequeDate === undefined ? undefined : dto.chequeDate === null ? null : parseDate(dto.chequeDate, 'chequeDate');
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM fin_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      if (locked.length === 0) throw notFound('Payment');
+
+      const existing = await tx.finPayment.findUniqueOrThrow({ where: { id } });
+      if (existing.version !== dto.version) throw versionMismatch();
+      if (existing.status !== 'posted') {
+        throw new BusinessRuleException('INVALID_STATE', `Only posted payments can be updated (current: ${existing.status})`, 409);
+      }
+
+      const finalAmount = nextAmount ?? existing.amount;
+      const finalPaymentDate = parsedPayDate ?? existing.paymentDate;
+      const finalMethod = dto.method ? dto.method.trim() : existing.method;
+
+      const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
+        method: finalMethod,
+        paymentDate: finalPaymentDate,
+        bankAccountId: dto.bankAccountId !== undefined ? dto.bankAccountId : existing.bankAccountId,
+        bankName: dto.bankName !== undefined ? dto.bankName : existing.bankName,
+        bankBranch: dto.bankBranch !== undefined ? dto.bankBranch : existing.bankBranch,
+        chequeNo: dto.chequeNo !== undefined ? dto.chequeNo : existing.chequeNo,
+        chequeDate: parsedChequeDate !== undefined ? parsedChequeDate : existing.chequeDate,
+        chequeStatus: dto.chequeStatus !== undefined ? dto.chequeStatus : existing.chequeStatus,
+      });
+
+      const amountChanged = !finalAmount.eq(existing.amount);
+      const dateChanged = finalPaymentDate.getTime() !== existing.paymentDate.getTime();
+      let nextJournalEntryId = existing.journalEntryId;
+
+      if (amountChanged || dateChanged) {
+        if (existing.allocated.gt(ZERO) && amountChanged) {
+          throw new BusinessRuleException(
+            'PAYMENT_HAS_ALLOCATIONS',
+            'Cannot change the amount of a payment that already has allocations applied',
+            422,
+          );
+        }
+
+        const origJournal = await tx.journalEntry.findFirstOrThrow({
+          where: { id: existing.journalEntryId, companyId: ctx.companyId },
+          include: { lines: true },
+        });
+        const counterLine = origJournal.lines.find((l) => l.accountId !== existing.cashAccountId);
+        if (!counterLine) {
+          throw new BusinessRuleException('JOURNAL_STRUCTURE_ERROR', 'Unable to resolve control account from original journal', 422);
+        }
+
+        await this.journals.reverseInTx(tx, ctx.companyId, existing.journalEntryId, {
+          reversalDate: finalPaymentDate,
+          description: `Adjust ${existing.paymentNo}`,
+          actorUserId: ctx.userId,
+          meta,
+        });
+
+        const isReceipt = existing.direction === 'receipt';
+        const replacement = await this.journals.postDirect(tx, {
+          companyId: ctx.companyId,
+          entryDate: finalPaymentDate,
+          description: `${isReceipt ? 'Receipt' : 'Payment'} ${existing.paymentNo} (adjusted) - ${existing.partyName}`,
+          lines: [
+            {
+              accountId: existing.cashAccountId,
+              debit: isReceipt ? finalAmount : ZERO,
+              credit: isReceipt ? ZERO : finalAmount,
+              memo: `${existing.paymentNo} (${finalMethod}${instrument.chequeNo ? ` #${instrument.chequeNo}` : ''})`,
+            },
+            {
+              accountId: counterLine.accountId,
+              debit: isReceipt ? ZERO : finalAmount,
+              credit: isReceipt ? finalAmount : ZERO,
+              memo: `${existing.paymentNo} - ${existing.partyName}`,
+            },
+          ],
+          actorUserId: ctx.userId,
+          meta,
+        });
+        nextJournalEntryId = replacement.id;
+      }
+
+      const after = await tx.finPayment.update({
+        where: { id: existing.id },
+        data: {
+          amount: finalAmount,
+          paymentDate: finalPaymentDate,
+          method: finalMethod,
+          ...(dto.reference !== undefined ? { reference: dto.reference?.trim() || null } : {}),
+          bankAccountId: instrument.bankAccountId,
+          bankName: instrument.bankName,
+          bankBranch: instrument.bankBranch,
+          chequeNo: instrument.chequeNo,
+          chequeDate: instrument.chequeDate,
+          chequeStatus: instrument.chequeStatus,
+          journalEntryId: nextJournalEntryId,
+          version: { increment: 1 },
+        },
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'finance',
+          action: 'update_payment',
+          entityType: 'fin_payment',
+          entityId: id,
+          before: paymentView(existing),
+          after: paymentView(after),
+        }),
+      );
+      return paymentView(after);
     });
   }
 

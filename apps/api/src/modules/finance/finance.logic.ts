@@ -476,13 +476,48 @@ export function buildCashFlow(
 // 6. AR / AP Ageing
 // ---------------------------------------------------------------------------
 
+export type AgeingDateBasis = 'due_date' | 'invoice_date';
+export type AgeingSortBy = 'party' | 'total' | 'overdue' | 'max_overdue_days';
+export type AgeingDocSource = 'finance_subledger' | 'procurement_invoice' | 'sales_invoice';
+
+export interface AgeingBucketDef {
+  key: string;
+  label: string;
+  minDays: number | null;
+  maxDays: number | null;
+}
+
 export interface AgeingDocInput {
+  id?: string;
+  source?: AgeingDocSource;
+  docNo?: string;
+  reference?: string | null;
   partyId: string;
   partyName: string;
   kind: 'invoice' | 'credit_note' | 'bill' | 'debit_note';
+  invoiceDate?: Date;
   dueDate: Date;
+  currency?: string;
+  status?: string;
   amount: Prisma.Decimal;
   allocated: Prisma.Decimal;
+}
+
+export interface AgeingDocumentDetail {
+  id: string;
+  source: AgeingDocSource;
+  docNo: string;
+  reference: string | null;
+  kind: 'invoice' | 'credit_note' | 'bill' | 'debit_note';
+  invoiceDate: string;
+  dueDate: string;
+  currency: string;
+  amount: string;
+  paidAmount: string;
+  openAmount: string;
+  overdueDays: number;
+  bucket: string;
+  status: string;
 }
 
 export interface AgeingPartyRow {
@@ -493,11 +528,32 @@ export interface AgeingPartyRow {
   '31-60': string;
   '61-90': string;
   '90+': string;
+  buckets: Record<string, string>;
+  overdueTotal: string;
+  maxOverdueDays: number;
+  docCount: number;
   total: string;
+  documents: AgeingDocumentDetail[];
+}
+
+export interface AgeingReportOptions {
+  dateBasis?: AgeingDateBasis;
+  cutoffs?: readonly number[];
+  sortBy?: AgeingSortBy;
 }
 
 export interface AgeingReport {
   asOf: string;
+  dateBasis: AgeingDateBasis;
+  bucketDefs: AgeingBucketDef[];
+  summary: {
+    partyCount: number;
+    docCount: number;
+    totalOpen: string;
+    currentTotal: string;
+    overdueTotal: string;
+    overduePercent: string;
+  };
   parties: AgeingPartyRow[];
   totals: {
     current: string;
@@ -505,11 +561,37 @@ export interface AgeingReport {
     '31-60': string;
     '61-90': string;
     '90+': string;
+    buckets: Record<string, string>;
+    overdueTotal: string;
     total: string;
   };
 }
 
 const MS_PER_DAY = 86_400_000;
+const DEFAULT_CUTOFFS = [30, 60, 90] as const;
+
+export function parseAgeingCutoffs(spec?: string): number[] {
+  if (!spec || !spec.trim()) return [...DEFAULT_CUTOFFS];
+  const nums = spec
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 3650);
+  const unique = [...new Set(nums)].sort((a, b) => a - b).slice(0, 8);
+  return unique.length > 0 ? unique : [...DEFAULT_CUTOFFS];
+}
+
+export function buildAgeingBucketDefs(cutoffs: readonly number[] = DEFAULT_CUTOFFS): AgeingBucketDef[] {
+  const sorted = cutoffs.length > 0 ? [...cutoffs].sort((a, b) => a - b) : [...DEFAULT_CUTOFFS];
+  const defs: AgeingBucketDef[] = [{ key: 'current', label: 'Current', minDays: null, maxDays: 0 }];
+  let prev = 0;
+  for (const c of sorted) {
+    const start = prev + 1;
+    defs.push({ key: `${start}-${c}`, label: `${start}–${c} d`, minDays: start, maxDays: c });
+    prev = c;
+  }
+  defs.push({ key: `${prev}+`, label: `${prev}+ d`, minDays: prev + 1, maxDays: null });
+  return defs;
+}
 
 export function classifyAgeingBucket(dueDate: Date, asOf: Date): AgeingBucket {
   const dueUtc = Date.UTC(dueDate.getUTCFullYear(), dueDate.getUTCMonth(), dueDate.getUTCDate());
@@ -522,72 +604,172 @@ export function classifyAgeingBucket(dueDate: Date, asOf: Date): AgeingBucket {
   return '90+';
 }
 
-export function buildAgeingReport(docs: readonly AgeingDocInput[], asOfIso: string): AgeingReport {
+export function classifyCustomAgeingBucket(
+  refDate: Date,
+  asOf: Date,
+  cutoffs: readonly number[] = DEFAULT_CUTOFFS,
+): { bucket: string; overdueDays: number } {
+  const refUtc = Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth(), refDate.getUTCDate());
+  const asOfUtc = Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth(), asOf.getUTCDate());
+  const overdueDays = Math.floor((asOfUtc - refUtc) / MS_PER_DAY);
+  if (overdueDays <= 0) return { bucket: 'current', overdueDays };
+  let prev = 0;
+  for (const c of cutoffs) {
+    if (overdueDays <= c) return { bucket: `${prev + 1}-${c}`, overdueDays };
+    prev = c;
+  }
+  return { bucket: `${prev}+`, overdueDays };
+}
+
+function isoDateOnly(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+export function buildAgeingReport(
+  docs: readonly AgeingDocInput[],
+  asOfIso: string,
+  options: AgeingReportOptions = {},
+): AgeingReport {
   const asOf = parseIsoDate(asOfIso);
   if (!asOf) throw new Error('Invalid asOf date');
 
-  type Buckets = Record<AgeingBucket, Prisma.Decimal>;
-  const emptyBuckets = (): Buckets => ({
-    current: ZERO,
-    '1-30': ZERO,
-    '31-60': ZERO,
-    '61-90': ZERO,
-    '90+': ZERO,
-  });
+  const dateBasis: AgeingDateBasis = options.dateBasis ?? 'due_date';
+  const cutoffs = options.cutoffs && options.cutoffs.length > 0 ? [...options.cutoffs].sort((a, b) => a - b) : [...DEFAULT_CUTOFFS];
+  const sortBy: AgeingSortBy = options.sortBy ?? 'party';
+  const bucketDefs = buildAgeingBucketDefs(cutoffs);
 
-  const byParty = new Map<string, { partyName: string; buckets: Buckets }>();
-  const grand = emptyBuckets();
+  const emptyBucketMap = (): Record<string, Prisma.Decimal> => {
+    const out: Record<string, Prisma.Decimal> = {};
+    for (const def of bucketDefs) out[def.key] = ZERO;
+    return out;
+  };
+
+  interface PartyAcc {
+    partyName: string;
+    buckets: Record<string, Prisma.Decimal>;
+    overdueTotal: Prisma.Decimal;
+    total: Prisma.Decimal;
+    maxOverdueDays: number;
+    documents: AgeingDocumentDetail[];
+  }
+
+  const byParty = new Map<string, PartyAcc>();
+  const grand = emptyBucketMap();
+  let grandOverdue = ZERO;
+  let grandTotal = ZERO;
+  let totalDocCount = 0;
 
   for (const doc of docs) {
     const open = doc.amount.minus(doc.allocated);
     if (open.lte(ZERO)) continue;
-    const signed = doc.kind === 'credit_note' || doc.kind === 'debit_note' ? open.neg() : open;
-    const bucket = classifyAgeingBucket(doc.dueDate, asOf);
+    const isCredit = doc.kind === 'credit_note' || doc.kind === 'debit_note';
+    const signed = isCredit ? open.neg() : open;
+    const refDate = dateBasis === 'invoice_date' && doc.invoiceDate ? doc.invoiceDate : doc.dueDate;
+    const { bucket, overdueDays } = classifyCustomAgeingBucket(refDate, asOf, cutoffs);
 
     let entry = byParty.get(doc.partyId);
     if (!entry) {
-      entry = { partyName: doc.partyName, buckets: emptyBuckets() };
+      entry = {
+        partyName: doc.partyName,
+        buckets: emptyBucketMap(),
+        overdueTotal: ZERO,
+        total: ZERO,
+        maxOverdueDays: 0,
+        documents: [],
+      };
       byParty.set(doc.partyId, entry);
     }
-    entry.buckets[bucket] = entry.buckets[bucket].plus(signed);
-    grand[bucket] = grand[bucket].plus(signed);
+
+    entry.buckets[bucket] = (entry.buckets[bucket] ?? ZERO).plus(signed);
+    entry.total = entry.total.plus(signed);
+    if (bucket !== 'current') {
+      entry.overdueTotal = entry.overdueTotal.plus(signed);
+      if (!isCredit && overdueDays > entry.maxOverdueDays) entry.maxOverdueDays = overdueDays;
+    }
+
+    grand[bucket] = (grand[bucket] ?? ZERO).plus(signed);
+    grandTotal = grandTotal.plus(signed);
+    if (bucket !== 'current') grandOverdue = grandOverdue.plus(signed);
+
+    totalDocCount += 1;
+    entry.documents.push({
+      id: doc.id ?? `${doc.partyId}-${totalDocCount}`,
+      source: doc.source ?? 'finance_subledger',
+      docNo: doc.docNo ?? '-',
+      reference: doc.reference ?? null,
+      kind: doc.kind,
+      invoiceDate: isoDateOnly(doc.invoiceDate ?? doc.dueDate),
+      dueDate: isoDateOnly(doc.dueDate),
+      currency: doc.currency ?? 'LKR',
+      amount: money(doc.amount),
+      paidAmount: money(doc.allocated),
+      openAmount: money(signed),
+      overdueDays,
+      bucket,
+      status: doc.status ?? 'open',
+    });
   }
 
-  const parties: AgeingPartyRow[] = [...byParty.entries()]
-    .sort((a, b) => a[1].partyName.localeCompare(b[1].partyName))
-    .map(([partyId, { partyName, buckets }]) => {
-      const total = buckets.current
-        .plus(buckets['1-30'])
-        .plus(buckets['31-60'])
-        .plus(buckets['61-90'])
-        .plus(buckets['90+']);
-      return {
-        partyId,
-        partyName,
-        current: money(buckets.current),
-        '1-30': money(buckets['1-30']),
-        '31-60': money(buckets['31-60']),
-        '61-90': money(buckets['61-90']),
-        '90+': money(buckets['90+']),
-        total: money(total),
-      };
-    });
+  const formatBuckets = (m: Record<string, Prisma.Decimal>): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const def of bucketDefs) out[def.key] = money(m[def.key] ?? ZERO);
+    return out;
+  };
 
-  const grandTotal = grand.current
-    .plus(grand['1-30'])
-    .plus(grand['31-60'])
-    .plus(grand['61-90'])
-    .plus(grand['90+']);
+  const sortedEntries = [...byParty.entries()].sort((a, b) => {
+    if (sortBy === 'total') return b[1].total.cmp(a[1].total) || a[1].partyName.localeCompare(b[1].partyName);
+    if (sortBy === 'overdue') return b[1].overdueTotal.cmp(a[1].overdueTotal) || b[1].total.cmp(a[1].total);
+    if (sortBy === 'max_overdue_days') return b[1].maxOverdueDays - a[1].maxOverdueDays || b[1].overdueTotal.cmp(a[1].overdueTotal);
+    return a[1].partyName.localeCompare(b[1].partyName);
+  });
+
+  const parties: AgeingPartyRow[] = sortedEntries.map(([partyId, acc]) => {
+    const formatted = formatBuckets(acc.buckets);
+    acc.documents.sort((a, b) => b.overdueDays - a.overdueDays || a.dueDate.localeCompare(b.dueDate));
+    return {
+      partyId,
+      partyName: acc.partyName,
+      current: formatted.current ?? '0.00',
+      '1-30': formatted['1-30'] ?? '0.00',
+      '31-60': formatted['31-60'] ?? '0.00',
+      '61-90': formatted['61-90'] ?? '0.00',
+      '90+': formatted['90+'] ?? '0.00',
+      buckets: formatted,
+      overdueTotal: money(acc.overdueTotal),
+      maxOverdueDays: acc.maxOverdueDays,
+      docCount: acc.documents.length,
+      total: money(acc.total),
+      documents: acc.documents,
+    };
+  });
+
+  const grandFormatted = formatBuckets(grand);
+  const currentTotal = grand.current ?? ZERO;
+  const overduePercent = grandTotal.gt(ZERO)
+    ? grandOverdue.div(grandTotal).mul(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2)
+    : '0.00';
 
   return {
     asOf: asOfIso,
+    dateBasis,
+    bucketDefs,
+    summary: {
+      partyCount: parties.length,
+      docCount: totalDocCount,
+      totalOpen: money(grandTotal),
+      currentTotal: money(currentTotal),
+      overdueTotal: money(grandOverdue),
+      overduePercent,
+    },
     parties,
     totals: {
-      current: money(grand.current),
-      '1-30': money(grand['1-30']),
-      '31-60': money(grand['31-60']),
-      '61-90': money(grand['61-90']),
-      '90+': money(grand['90+']),
+      current: grandFormatted.current ?? '0.00',
+      '1-30': grandFormatted['1-30'] ?? '0.00',
+      '31-60': grandFormatted['31-60'] ?? '0.00',
+      '61-90': grandFormatted['61-90'] ?? '0.00',
+      '90+': grandFormatted['90+'] ?? '0.00',
+      buckets: grandFormatted,
+      overdueTotal: money(grandOverdue),
       total: money(grandTotal),
     },
   };

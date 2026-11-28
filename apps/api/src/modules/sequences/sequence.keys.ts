@@ -46,9 +46,11 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   // --- procurement ---
   rfq: { prefix: 'RFQ-', padding: 5, resetPeriod: 'yearly', description: 'Request for quotation' },
   supplier_invoice: { prefix: 'SINV-', padding: 5, resetPeriod: 'yearly', description: 'Supplier invoice' },
+  supplier_payment: { prefix: 'SPAY-', padding: 5, resetPeriod: 'yearly', description: 'Supplier payment' },
   purchase_return: { prefix: 'PRET-', padding: 5, resetPeriod: 'yearly', description: 'Purchase return' },
   // --- sales & pos ---
   delivery_note: { prefix: 'DN-', padding: 5, resetPeriod: 'yearly', description: 'Sales delivery note' },
+  sales_payment: { prefix: 'RCP-', padding: 5, resetPeriod: 'yearly', description: 'Customer invoice payment receipt' },
   pos_shift: { prefix: 'SHF-', padding: 5, resetPeriod: 'yearly', description: 'POS register shift' },
   pos_refund: { prefix: 'PRFD-', padding: 5, resetPeriod: 'yearly', description: 'POS refund' },
   // --- manufacturing ---

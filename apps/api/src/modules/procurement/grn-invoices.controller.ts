@@ -9,15 +9,19 @@ import {
   CreateGrnDto,
   CreatePurchaseReturnDto,
   CreateSupplierInvoiceDto,
+  CreateSupplierPaymentDto,
   GrnActionDto,
   ListGrnsDto,
   ListPurchaseReturnsDto,
   ListSupplierInvoicesDto,
+  ListSupplierPaymentsDto,
   PurchaseReturnActionDto,
   SupplierInvoiceActionDto,
   UpdateGrnDto,
   UpdatePurchaseReturnDto,
   UpdateSupplierInvoiceDto,
+  UpdateSupplierPaymentDto,
+  VoidSupplierPaymentDto,
 } from './dto/grn-invoice.dto';
 import { GrnInvoicesService } from './grn-invoices.service';
 
@@ -186,5 +190,46 @@ export class GrnInvoicesController {
     @Body() dto: PurchaseReturnActionDto,
   ) {
     return new Result(await this.service.cancelReturn(ctx, m, id, dto), 'Purchase return cancelled');
+  }
+
+  // ------------------------------------------------------------------ Supplier Payments
+
+  @Get('payments') @RequirePermissions('procurement.view')
+  listPayments(@CurrentContext() ctx: RequestContext, @Query() q: ListSupplierPaymentsDto) {
+    return this.service.listPayments(ctx, q);
+  }
+
+  @Get('payments/:id') @RequirePermissions('procurement.view')
+  getPayment(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.getPayment(ctx, id);
+  }
+
+  @Post('payments') @RequirePermissions('procurement.invoices.manage')
+  async createPayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Body() dto: CreateSupplierPaymentDto,
+  ) {
+    return new Result(await this.service.createPayment(ctx, m, dto), 'Supplier payment recorded');
+  }
+
+  @Patch('payments/:id') @RequirePermissions('procurement.invoices.manage')
+  async updatePayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSupplierPaymentDto,
+  ) {
+    return new Result(await this.service.updatePayment(ctx, m, id, dto), 'Supplier payment updated');
+  }
+
+  @Post('payments/:id/void') @HttpCode(200) @RequirePermissions('procurement.invoices.manage')
+  async voidPayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VoidSupplierPaymentDto,
+  ) {
+    return new Result(await this.service.voidPayment(ctx, m, id, dto), 'Supplier payment voided');
   }
 }

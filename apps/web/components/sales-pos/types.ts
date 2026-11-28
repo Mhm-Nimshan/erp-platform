@@ -17,6 +17,15 @@ export type QuotationStatus =
 export type SalesOrderStatus = 'draft' | 'confirmed' | 'partially_delivered' | 'delivered' | 'invoiced' | 'cancelled';
 export type SalesInvoiceStatus = 'draft' | 'issued' | 'partially_paid' | 'paid' | 'voided';
 
+export const SALES_PAYMENT_METHODS = ['cash', 'bank_transfer', 'cheque', 'card', 'other'] as const;
+export type SalesPaymentMethod = (typeof SALES_PAYMENT_METHODS)[number];
+
+export const SALES_PAYMENT_STATUSES = ['posted', 'voided'] as const;
+export type SalesPaymentStatus = (typeof SALES_PAYMENT_STATUSES)[number];
+
+export const SALES_CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export type SalesChequeStatus = (typeof SALES_CHEQUE_STATUSES)[number];
+
 export interface InventoryWarehouse {
   id: string;
   code: string;
@@ -368,6 +377,7 @@ export interface SalesInvoice {
   taxAmount: string;
   totalAmount: string;
   paidAmount: string;
+  balanceDue?: string;
   status: SalesInvoiceStatus;
   salesRepId: string | null;
   commissionAmt: string;
@@ -376,6 +386,40 @@ export interface SalesInvoice {
   createdAt: string;
   lines: SalesInvoiceLine[];
   creditNotes: SalesCreditNote[];
+}
+
+export interface SalesPayment {
+  id: string;
+  paymentNo: string;
+  branchId: string | null;
+  customerId: string;
+  customer: { id: string; customerCode: string; name: string };
+  salesInvoiceId: string;
+  invoice: {
+    id: string;
+    invoiceNo: string;
+    totalAmount: string;
+    paidAmount: string;
+    status: SalesInvoiceStatus;
+  };
+  paymentDate: string | null;
+  amount: string;
+  currency: string;
+  method: SalesPaymentMethod;
+  reference: string | null;
+  bankAccountId: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  chequeNo: string | null;
+  chequeDate: string | null;
+  chequeStatus: SalesChequeStatus | null;
+  notes: string | null;
+  status: SalesPaymentStatus;
+  voidedAt: string | null;
+  version: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FlatVariantOption {

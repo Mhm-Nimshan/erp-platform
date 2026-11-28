@@ -17,6 +17,8 @@ import {
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import {
+  CHEQUE_STATUSES,
+  ChequeStatus,
   CURRENCY_RE,
   DATE_RE,
   DECIMAL_MONEY_RE,
@@ -25,6 +27,10 @@ import {
   QUOTATION_STATUSES,
   SALES_INVOICE_STATUSES,
   SALES_ORDER_STATUSES,
+  SALES_PAYMENT_METHODS,
+  SALES_PAYMENT_STATUSES,
+  SalesPaymentMethod,
+  SalesPaymentStatus,
 } from '../sales-pos.shared';
 
 // ------------------------------------------------------------------ Shared line DTOs
@@ -395,4 +401,139 @@ export class CreateCreditNoteDto {
 
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => CreditNoteLineDto)
   lines!: CreditNoteLineDto[];
+}
+
+// ------------------------------------------------------------------ Sales Invoice Payments (Receivables)
+
+export class SalesPaymentChequeItemDto {
+  @Matches(DECIMAL_MONEY_RE, { message: 'amount must be a positive decimal string with up to 4 decimal places' })
+  amount!: string;
+
+  @IsString() @MinLength(1) @MaxLength(60)
+  chequeNo!: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string;
+}
+
+export class CreateSalesPaymentDto {
+  @IsUUID()
+  salesInvoiceId!: string;
+
+  @IsOptional() @Matches(DECIMAL_MONEY_RE, { message: 'amount must be a positive decimal string with up to 4 decimal places' })
+  amount?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'paymentDate must be YYYY-MM-DD' })
+  paymentDate?: string;
+
+  @IsIn(SALES_PAYMENT_METHODS)
+  method!: SalesPaymentMethod;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
+
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => SalesPaymentChequeItemDto)
+  cheques?: SalesPaymentChequeItemDto[];
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string;
+}
+
+export class UpdateSalesPaymentDto {
+  @Type(() => Number) @IsInt() @Min(1)
+  version!: number;
+
+  @IsOptional() @Matches(DECIMAL_MONEY_RE, { message: 'amount must be a positive decimal string with up to 4 decimal places' })
+  amount?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'paymentDate must be YYYY-MM-DD' })
+  paymentDate?: string;
+
+  @IsOptional() @IsIn(SALES_PAYMENT_METHODS)
+  method?: SalesPaymentMethod;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string | null;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string | null;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
+  chequeDate?: string | null;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus | null;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string | null;
+}
+
+export class VoidSalesPaymentDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+  version?: number;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  reason?: string;
+}
+
+export class ListSalesPaymentsDto extends PageQueryDto {
+  @IsOptional() @IsUUID()
+  customerId?: string;
+
+  @IsOptional() @IsUUID()
+  salesInvoiceId?: string;
+
+  @IsOptional() @IsIn(SALES_PAYMENT_METHODS)
+  method?: SalesPaymentMethod;
+
+  @IsOptional() @IsIn(SALES_PAYMENT_STATUSES)
+  status?: SalesPaymentStatus;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
 }

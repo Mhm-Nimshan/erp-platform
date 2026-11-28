@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentContext, RequirePermissions } from '../../common/auth/decorators';
 import { RequestContext } from '../../common/auth/request-context';
@@ -6,7 +6,7 @@ import { RequestMeta, RequestMetadata } from '../../common/auth/request-meta';
 import { Result } from '../../common/http/api-response';
 import { AgeingQueryDto, AsOfReportQueryDto, DateRangeReportQueryDto, GeneralLedgerQueryDto, TrialBalanceQueryDto } from './dto/reports.dto';
 import {
-  CreateAllocationDto, CreatePaymentDto, CreateSubledgerDocDto, ListAllocationsDto, ListPaymentsDto, ListSubledgerDocsDto, VoidDocDto,
+  CreateAllocationDto, CreatePaymentDto, CreateSubledgerDocDto, ListAllocationsDto, ListPaymentsDto, ListSubledgerDocsDto, UpdatePaymentDto, VoidDocDto,
 } from './dto/subledger.dto';
 import { ReportsService } from './reports.service';
 import { SubledgerService } from './subledger.service';
@@ -67,6 +67,17 @@ export class SubledgerReportsController {
   @RequirePermissions('accounting.payments.manage')
   async createPayment(@CurrentContext() ctx: RequestContext, @RequestMeta() m: RequestMetadata, @Body() dto: CreatePaymentDto) {
     return new Result(await this.subledger.createPayment(ctx, m, dto), 'Payment recorded');
+  }
+
+  @Patch('payments/:id')
+  @RequirePermissions('accounting.payments.manage')
+  async updatePayment(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdatePaymentDto,
+  ) {
+    return new Result(await this.subledger.updatePayment(ctx, m, id, dto), 'Payment updated');
   }
 
   @Post('payments/:id/void')

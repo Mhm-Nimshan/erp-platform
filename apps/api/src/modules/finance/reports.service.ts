@@ -5,8 +5,8 @@ import { Prisma } from '../../generated/prisma/client';
 import { notFound } from '../rbac/guards';
 import { AgeingQueryDto, AsOfReportQueryDto, DateRangeReportQueryDto, GeneralLedgerQueryDto, TrialBalanceQueryDto } from './dto/reports.dto';
 import {
-  AccountSummaryInput, AccountType, buildAgeingReport, buildBalanceSheet, buildCashFlow, buildProfitAndLoss, buildTrialBalance,
-  CashFlowSection, NormalBalance,
+  AccountSummaryInput, AccountType, AgeingDocInput, buildAgeingReport, buildBalanceSheet, buildCashFlow, buildProfitAndLoss, buildTrialBalance,
+  CashFlowSection, NormalBalance, parseAgeingCutoffs,
 } from './finance.logic';
 import { companyToday, invalid, isoDate, money, parseDate, Tx, ZERO } from './finance.shared';
 
@@ -239,30 +239,157 @@ export class ReportsService {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const asOfStr = q.asOf ?? (await companyToday(tx, ctx.companyId));
       const asOf = parseDate(asOfStr, 'asOf');
+      const source = q.source ?? 'all';
+      const dateBasis = q.dateBasis ?? 'due_date';
+      const cutoffs = parseAgeingCutoffs(q.buckets);
+      const sortBy = q.sortBy ?? 'party';
 
-      const docs = await tx.finSubledgerDoc.findMany({
-        where: {
-          companyId: ctx.companyId,
-          ledger: q.ledger,
-          status: { in: ['open', 'partial'] },
-          docDate: { lte: asOf },
-          ...(q.partyId ? { partyId: q.partyId } : {}),
-        },
-        orderBy: [{ partyName: 'asc' }, { dueDate: 'asc' }],
-      });
+      const company = await tx.company.findUnique({ where: { id: ctx.companyId }, select: { baseCurrency: true } });
+      const baseCurrency = company?.baseCurrency ?? 'LKR';
+      const inputs: AgeingDocInput[] = [];
 
-      const report = buildAgeingReport(
-        docs.map((d) => ({
-          partyId: d.partyId,
-          partyName: d.partyName,
-          kind: d.kind as 'invoice' | 'credit_note' | 'bill' | 'debit_note',
-          dueDate: d.dueDate,
-          amount: d.amount,
-          allocated: d.allocated,
-        })),
-        asOfStr,
-      );
-      return { ledger: q.ledger, ...report };
+      // 1. Finance subledger docs with historical as-of allocation reconstruction
+      if (source === 'all' || source === 'subledger') {
+        const docs = await tx.finSubledgerDoc.findMany({
+          where: {
+            companyId: ctx.companyId,
+            ledger: q.ledger,
+            status: { not: 'void' },
+            docDate: { lte: asOf },
+            ...(q.partyId ? { partyId: q.partyId } : {}),
+          },
+          include: {
+            receivedAllocs: {
+              include: {
+                payment: { select: { paymentDate: true, status: true } },
+                fromDoc: { select: { docDate: true, status: true } },
+              },
+            },
+            givenAllocs: {
+              include: {
+                toDoc: { select: { docDate: true, status: true } },
+              },
+            },
+          },
+          orderBy: [{ partyName: 'asc' }, { dueDate: 'asc' }],
+        });
+
+        for (const d of docs) {
+          const isNote = d.kind === 'credit_note' || d.kind === 'debit_note';
+          let allocatedAsOf = new Prisma.Decimal(0);
+          if (isNote) {
+            for (const a of d.givenAllocs) {
+              if (a.toDoc.status !== 'void' && a.toDoc.docDate <= asOf) {
+                allocatedAsOf = allocatedAsOf.plus(a.amount);
+              }
+            }
+          } else {
+            for (const a of d.receivedAllocs) {
+              const byPayment = a.payment && a.payment.status !== 'void' && a.payment.paymentDate <= asOf;
+              const byNote = a.fromDoc && a.fromDoc.status !== 'void' && a.fromDoc.docDate <= asOf;
+              if (byPayment || byNote) allocatedAsOf = allocatedAsOf.plus(a.amount);
+            }
+          }
+          inputs.push({
+            id: d.id,
+            source: 'finance_subledger',
+            docNo: d.docNo,
+            reference: d.reference,
+            partyId: d.partyId,
+            partyName: d.partyName,
+            kind: d.kind as 'invoice' | 'credit_note' | 'bill' | 'debit_note',
+            invoiceDate: d.docDate,
+            dueDate: d.dueDate,
+            currency: baseCurrency,
+            status: d.status,
+            amount: d.amount,
+            allocated: allocatedAsOf,
+          });
+        }
+      }
+
+      // 2. Operational AP: Procurement supplier invoices with historical payment reconstruction
+      if (q.ledger === 'ap' && (source === 'all' || source === 'operational')) {
+        const supInvoices = await tx.supplierInvoice.findMany({
+          where: {
+            companyId: ctx.companyId,
+            status: { in: ['approved', 'partially_paid', 'paid'] },
+            invoiceDate: { lte: asOf },
+            ...(q.partyId ? { supplierId: q.partyId } : {}),
+          },
+          include: {
+            supplier: { select: { id: true, name: true } },
+            payments: {
+              where: { status: 'posted', paymentDate: { lte: asOf } },
+              select: { amount: true },
+            },
+          },
+          orderBy: [{ dueDate: 'asc' }],
+        });
+
+        for (const inv of supInvoices) {
+          let paidAsOf = new Prisma.Decimal(0);
+          for (const p of inv.payments) paidAsOf = paidAsOf.plus(p.amount);
+          inputs.push({
+            id: inv.id,
+            source: 'procurement_invoice',
+            docNo: inv.invoiceNo,
+            reference: inv.supplierRef,
+            partyId: inv.supplier.id,
+            partyName: inv.supplier.name,
+            kind: 'bill',
+            invoiceDate: inv.invoiceDate,
+            dueDate: inv.dueDate,
+            currency: inv.currency,
+            status: inv.status,
+            amount: inv.totalAmount,
+            allocated: paidAsOf,
+          });
+        }
+      }
+
+      // 3. Operational AR: Sales invoices
+      if (q.ledger === 'ar' && (source === 'all' || source === 'operational')) {
+        const salesInvoices = await tx.salesInvoice.findMany({
+          where: {
+            companyId: ctx.companyId,
+            status: { in: ['issued', 'partially_paid', 'paid'] },
+            invoiceDate: { lte: asOf },
+            ...(q.partyId ? { customerId: q.partyId } : {}),
+          },
+          orderBy: [{ dueDate: 'asc' }],
+        });
+
+        if (salesInvoices.length > 0) {
+          const customerIds = [...new Set(salesInvoices.map((i) => i.customerId))];
+          const customers = await tx.crmCustomer.findMany({
+            where: { companyId: ctx.companyId, id: { in: customerIds } },
+            select: { id: true, name: true },
+          });
+          const custMap = new Map(customers.map((c) => [c.id, c.name]));
+
+          for (const inv of salesInvoices) {
+            inputs.push({
+              id: inv.id,
+              source: 'sales_invoice',
+              docNo: inv.invoiceNo,
+              reference: null,
+              partyId: inv.customerId,
+              partyName: custMap.get(inv.customerId) ?? 'Unknown Customer',
+              kind: 'invoice',
+              invoiceDate: inv.invoiceDate,
+              dueDate: inv.dueDate,
+              currency: inv.currency,
+              status: inv.status,
+              amount: inv.totalAmount,
+              allocated: inv.paidAmount,
+            });
+          }
+        }
+      }
+
+      const report = buildAgeingReport(inputs, asOfStr, { dateBasis, cutoffs, sortBy });
+      return { ledger: q.ledger, source, ...report };
     });
   }
 }

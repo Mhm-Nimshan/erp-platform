@@ -51,4 +51,16 @@ export class AgeingQueryDto {
 
   @IsOptional() @IsUUID()
   partyId?: string;
+
+  @IsOptional() @IsIn(['due_date', 'invoice_date'])
+  dateBasis?: 'due_date' | 'invoice_date';
+
+  @IsOptional() @Matches(/^\d{1,4}(,\d{1,4}){0,7}$/, { message: 'buckets must be comma-separated day cutoffs (e.g. 30,60,90,120)' })
+  buckets?: string;
+
+  @IsOptional() @IsIn(['all', 'subledger', 'operational'])
+  source?: 'all' | 'subledger' | 'operational';
+
+  @IsOptional() @IsIn(['party', 'total', 'overdue', 'max_overdue_days'])
+  sortBy?: 'party' | 'total' | 'overdue' | 'max_overdue_days';
 }

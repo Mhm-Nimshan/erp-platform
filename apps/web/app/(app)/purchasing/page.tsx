@@ -3,9 +3,11 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { PageHeader, RequirePermission } from '@/components/layout/page';
+import { AgeingReportPanel } from '@/components/finance/ageing-report-panel';
 import { GrnInvoicesTab } from '@/components/purchasing/grn-invoices-tab';
 import { PurchaseOrdersTab } from '@/components/purchasing/purchase-orders-tab';
 import { RequisitionsTab } from '@/components/purchasing/requisitions-tab';
+import { SupplierPaymentsTab } from '@/components/purchasing/supplier-payments-tab';
 import { SuppliersTab } from '@/components/purchasing/suppliers-tab';
 import { PageSkeleton } from '@/components/ui/states';
 import { Tabs, panelProps, type TabDef } from '@/components/ui/tabs';
@@ -15,6 +17,8 @@ const TABS: TabDef[] = [
   { id: 'requisitions', label: 'Requisitions & RFQs' },
   { id: 'purchase-orders', label: 'Purchase Orders' },
   { id: 'grn-invoices', label: 'GRNs, Invoices & Returns' },
+  { id: 'payments', label: 'Payments' },
+  { id: 'ap-ageing', label: 'AP Ageing' },
 ];
 
 const PERMISSIONS = [
@@ -53,6 +57,8 @@ function PurchasingContent() {
         {activeTab === 'requisitions' ? <RequisitionsTab /> : null}
         {activeTab === 'purchase-orders' ? <PurchaseOrdersTab /> : null}
         {activeTab === 'grn-invoices' ? <GrnInvoicesTab /> : null}
+        {activeTab === 'payments' ? <SupplierPaymentsTab /> : null}
+        {activeTab === 'ap-ageing' ? <AgeingReportPanel defaultLedger="ap" lockLedger /> : null}
       </div>
     </>
   );

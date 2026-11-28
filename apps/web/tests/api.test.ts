@@ -52,6 +52,7 @@ describe('API client', () => {
 
   it('reads the __Host- prefixed CSRF cookie used over HTTPS', () => {
     expect(readCsrfToken('a=1; __Host-erp_csrf=secure-token; b=2')).toBe('secure-token');
+    expect(readCsrfToken('__Host-erp_csrf=stale-token; erp_csrf=http-token')).toBe('http-token');
     expect(readCsrfToken('a=1')).toBeUndefined();
   });
 

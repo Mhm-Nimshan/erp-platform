@@ -101,6 +101,9 @@ export class InlineAllocationDto {
   amount!: string;
 }
 
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
+
 export class CreatePaymentDto {
   @IsIn(['receipt', 'payment'])
   direction!: 'receipt' | 'payment';
@@ -123,6 +126,24 @@ export class CreatePaymentDto {
   @IsOptional() @IsString() @MaxLength(120)
   reference?: string | null;
 
+  @IsOptional() @IsUUID()
+  bankAccountId?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string | null;
+
+  @IsOptional() @Matches(DATE_RE)
+  chequeDate?: string | null;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus | null;
+
   @IsUUID()
   cashAccountId!: string;
 
@@ -134,6 +155,41 @@ export class CreatePaymentDto {
   allocations?: InlineAllocationDto[];
 }
 
+export class UpdatePaymentDto {
+  @IsInt() @Min(1)
+  version!: number;
+
+  @IsOptional() @Matches(DATE_RE)
+  paymentDate?: string;
+
+  @IsOptional() @Matches(DECIMAL_MONEY_RE)
+  amount?: string;
+
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(40)
+  method?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string | null;
+
+  @IsOptional() @IsUUID()
+  bankAccountId?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankName?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  bankBranch?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string | null;
+
+  @IsOptional() @Matches(DATE_RE)
+  chequeDate?: string | null;
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus | null;
+}
+
 export class ListPaymentsDto extends PageQueryDto {
   @IsOptional() @IsIn(['receipt', 'payment'])
   direction?: 'receipt' | 'payment';
@@ -143,6 +199,9 @@ export class ListPaymentsDto extends PageQueryDto {
 
   @IsOptional() @IsIn(['posted', 'void'])
   status?: 'posted' | 'void';
+
+  @IsOptional() @IsIn(CHEQUE_STATUSES)
+  chequeStatus?: ChequeStatus;
 
   @IsOptional() @Matches(DATE_RE)
   from?: string;

@@ -95,13 +95,17 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
 
 export function readCsrfToken(cookieString?: string): string | undefined {
   const source = cookieString ?? (typeof document !== 'undefined' ? document.cookie : '');
+  let plain: string | undefined;
+  let host: string | undefined;
   for (const part of source.split(';')) {
     const idx = part.indexOf('=');
     if (idx < 0) continue;
     const name = part.slice(0, idx).trim();
-    if (name === 'erp_csrf' || name === '__Host-erp_csrf') return decodeURIComponent(part.slice(idx + 1).trim());
+    if (name === 'erp_csrf') plain = decodeURIComponent(part.slice(idx + 1).trim());
+    else if (name === '__Host-erp_csrf') host = decodeURIComponent(part.slice(idx + 1).trim());
   }
-  return undefined;
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  return isHttps ? (host ?? plain) : (plain ?? host);
 }
 
 export function buildUrl(path: string, query?: Query): string {

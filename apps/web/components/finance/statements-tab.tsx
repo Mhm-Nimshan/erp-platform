@@ -10,10 +10,10 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/states';
 import { api, listOf } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { formatDate, humanize, todayIso } from '@/lib/utils';
+import { AgeingReportPanel } from './ageing-report-panel';
 import {
   firstOfYearIso,
   formatMoney,
-  type AgeingResponse,
   type BalanceSheetResponse,
   type CashFlowResponse,
   type GeneralLedgerResponse,
@@ -43,7 +43,6 @@ export function StatementsTab() {
   const [asOf, setAsOf] = React.useState(todayIso());
   const [includeZero, setIncludeZero] = React.useState(false);
   const [accountId, setAccountId] = React.useState('');
-  const [ageingLedger, setAgeingLedger] = React.useState<'ar' | 'ap'>('ar');
 
   const accountsQ = useQuery({
     queryKey: ['finance', 'accounts', 'all-for-gl'],
@@ -84,19 +83,12 @@ export function StatementsTab() {
     queryFn: async () => (await api.get<CashFlowResponse>('/finance/reports/cash-flow', { from, to })).data,
   });
 
-  const ageingQ = useQuery({
-    queryKey: ['finance', 'stmt', 'ageing', ageingLedger, asOf],
-    enabled: canView && kind === 'ageing',
-    queryFn: async () => (await api.get<AgeingResponse>('/finance/reports/ageing', { ledger: ageingLedger, asOf })).data,
-  });
-
   const refetchActive = () => {
     if (kind === 'trial-balance') void tbQ.refetch();
     else if (kind === 'general-ledger') void glQ.refetch();
     else if (kind === 'profit-and-loss') void pnlQ.refetch();
     else if (kind === 'balance-sheet') void bsQ.refetch();
     else if (kind === 'cash-flow') void cfQ.refetch();
-    else void ageingQ.refetch();
   };
 
   if (!canView) {
@@ -121,6 +113,7 @@ export function StatementsTab() {
             ))}
           </div>
 
+          {kind !== 'ageing' ? (
           <div className="flex flex-wrap items-end gap-3 border-t border-border pt-3">
             {kind === 'general-ledger' ? (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
@@ -135,17 +128,7 @@ export function StatementsTab() {
               </label>
             ) : null}
 
-            {kind === 'ageing' ? (
-              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-                Ledger
-                <Select className="w-36" value={ageingLedger} onChange={(e) => setAgeingLedger(e.target.value as 'ar' | 'ap')}>
-                  <option value="ar">AR (Receivables)</option>
-                  <option value="ap">AP (Payables)</option>
-                </Select>
-              </label>
-            ) : null}
-
-            {kind === 'trial-balance' || kind === 'balance-sheet' || kind === 'ageing' ? (
+            {kind === 'trial-balance' || kind === 'balance-sheet' ? (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
                 As of date
                 <Input type="date" className="w-40" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
@@ -177,6 +160,7 @@ export function StatementsTab() {
               Refresh
             </Button>
           </div>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -534,63 +518,7 @@ export function StatementsTab() {
       ) : null}
 
       {/* 6. AR / AP Ageing */}
-      {kind === 'ageing' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{ageingLedger.toUpperCase()} Ageing Report</CardTitle>
-            <CardDescription>Open {ageingLedger === 'ar' ? 'receivables' : 'payables'} as of {formatDate(ageingQ.data?.asOf ?? asOf)}</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            {ageingQ.isPending ? <TableSkeleton rows={5} cols={7} /> : null}
-            {ageingQ.isError ? <ErrorState error={ageingQ.error} onRetry={() => void ageingQ.refetch()} /> : null}
-            {ageingQ.data ? (
-              ageingQ.data.parties.length === 0 ? (
-                <EmptyState title="No open balances" description={`No open ${ageingLedger.toUpperCase()} documents as of ${formatDate(asOf)}.`} />
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[40rem] border-collapse text-sm">
-                    <thead>
-                      <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
-                        <th className="px-4 py-2">Party</th>
-                        <th className="px-4 py-2 text-right">Current</th>
-                        <th className="px-4 py-2 text-right">1–30 d</th>
-                        <th className="px-4 py-2 text-right">31–60 d</th>
-                        <th className="px-4 py-2 text-right">61–90 d</th>
-                        <th className="px-4 py-2 text-right">90+ d</th>
-                        <th className="px-4 py-2 text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ageingQ.data.parties.map((p) => (
-                        <tr key={p.partyId} className="border-b border-border last:border-0 hover:bg-muted/40">
-                          <td className="px-4 py-2 font-medium">{p.partyName}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p.current)}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p['1-30'])}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p['31-60'])}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p['61-90'])}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p['90+'])}</td>
-                          <td className="px-4 py-2 text-right font-semibold tabular-nums">{formatMoney(p.total)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t-2 border-border bg-muted/30 font-semibold">
-                        <td className="px-4 py-2.5">Total</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals.current)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals['1-30'])}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals['31-60'])}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals['61-90'])}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals['90+'])}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(ageingQ.data.totals.total)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              )
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
+      {kind === 'ageing' ? <AgeingReportPanel asOf={asOf} onAsOfChange={setAsOf} /> : null}
     </div>
   );
 }

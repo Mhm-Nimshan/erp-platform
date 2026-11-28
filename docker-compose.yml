@@ -39,6 +39,7 @@ services:
   api:
     profiles: ["app"]
     build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile, target: runtime }
+    ports: ["127.0.0.1:3001:3001"]
     environment:
       NODE_ENV: production
       API_PORT: "3001"
@@ -48,6 +49,7 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       migrate: { condition: service_completed_successfully }

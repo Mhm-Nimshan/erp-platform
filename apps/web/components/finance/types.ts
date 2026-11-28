@@ -170,6 +170,12 @@ export interface FinPayment {
   unallocated: string;
   method: string;
   reference: string | null;
+  bankAccountId: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  chequeNo: string | null;
+  chequeDate: string | null;
+  chequeStatus: 'pending' | 'deposited' | 'cleared' | 'bounced' | 'cancelled' | null;
   cashAccountId: string;
   status: 'posted' | 'void';
   sourceType: string | null;
@@ -370,6 +376,30 @@ export interface CashFlowResponse {
   isReconciled: boolean;
 }
 
+export interface AgeingBucketDef {
+  key: string;
+  label: string;
+  minDays: number | null;
+  maxDays: number | null;
+}
+
+export interface AgeingDocumentDetail {
+  id: string;
+  source: 'finance_subledger' | 'procurement_invoice' | 'sales_invoice';
+  docNo: string;
+  reference: string | null;
+  kind: 'invoice' | 'credit_note' | 'bill' | 'debit_note';
+  invoiceDate: string;
+  dueDate: string;
+  currency: string;
+  amount: string;
+  paidAmount: string;
+  openAmount: string;
+  overdueDays: number;
+  bucket: string;
+  status: string;
+}
+
 export interface AgeingPartyRow {
   partyId: string;
   partyName: string;
@@ -378,12 +408,28 @@ export interface AgeingPartyRow {
   '31-60': string;
   '61-90': string;
   '90+': string;
+  buckets: Record<string, string>;
+  overdueTotal: string;
+  maxOverdueDays: number;
+  docCount: number;
   total: string;
+  documents: AgeingDocumentDetail[];
 }
 
 export interface AgeingResponse {
   ledger: 'ar' | 'ap';
+  source: 'all' | 'subledger' | 'operational';
   asOf: string;
+  dateBasis: 'due_date' | 'invoice_date';
+  bucketDefs: AgeingBucketDef[];
+  summary: {
+    partyCount: number;
+    docCount: number;
+    totalOpen: string;
+    currentTotal: string;
+    overdueTotal: string;
+    overduePercent: string;
+  };
   parties: AgeingPartyRow[];
   totals: {
     current: string;
@@ -391,6 +437,8 @@ export interface AgeingResponse {
     '31-60': string;
     '61-90': string;
     '90+': string;
+    buckets: Record<string, string>;
+    overdueTotal: string;
     total: string;
   };
 }
