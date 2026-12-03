@@ -17,6 +17,7 @@ import { formatDate, formatDecimal, humanize } from '@/lib/utils';
 import {
   REQUISITION_STATUSES,
   RFQ_STATUSES,
+  formatPurchasingVariantLabel,
   useSuppliersLookup,
   useVariantsLookup,
   type PurchaseRequisition,
@@ -55,6 +56,11 @@ export function RequisitionsTab() {
   const [reqQ, setReqQ] = React.useState('');
   const [reqStatus, setReqStatus] = React.useState('');
   const [reqOpen, setReqOpen] = React.useState(false);
+  const [itemTypeFilter, setItemTypeFilter] = React.useState<'' | 'raw_material' | 'finished_good'>('');
+  const filteredVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => !itemTypeFilter || v.productType === itemTypeFilter),
+    [variants.data, itemTypeFilter],
+  );
   const [reqNeededBy, setReqNeededBy] = React.useState('');
   const [reqJustification, setReqJustification] = React.useState('');
   const [reqLines, setReqLines] = React.useState<ReqLineDraft[]>([{ variantId: '', description: '', qty: '1', estimatedUnitCost: '0' }]);
@@ -498,13 +504,25 @@ export function RequisitionsTab() {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium">Lines</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setReqLines((cur) => [...cur, { variantId: '', description: '', qty: '1', estimatedUnitCost: '0' }])}
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add line
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Select
+                    aria-label="Filter requisition items by product type"
+                    className="h-8 w-52 text-xs"
+                    value={itemTypeFilter}
+                    onChange={(e) => setItemTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                  >
+                    <option value="">All products (Raw & Complete)</option>
+                    <option value="raw_material">Raw Materials (for Manufacturing)</option>
+                    <option value="finished_good">Complete Products</option>
+                  </Select>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setReqLines((cur) => [...cur, { variantId: '', description: '', qty: '1', estimatedUnitCost: '0' }])}
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add line
+                  </Button>
+                </div>
               </div>
               {reqLines.map((line, idx) => (
                 <div key={idx} className="grid gap-2 rounded-md border border-border p-2 sm:grid-cols-12">
@@ -522,10 +540,10 @@ export function RequisitionsTab() {
                         );
                       }}
                     >
-                      <option value="">Select product variant...</option>
-                      {(variants.data ?? []).map((v) => (
+                      <option value="">Select item...</option>
+                      {filteredVariants.map((v) => (
                         <option key={v.id} value={v.id}>
-                          {v.sku} — {v.productName} ({v.name})
+                          {formatPurchasingVariantLabel(v)}
                         </option>
                       ))}
                     </Select>
@@ -613,11 +631,23 @@ export function RequisitionsTab() {
             </Field>
             {!rfqReqId ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium">RFQ items</span>
-                  <Button variant="secondary" size="sm" onClick={() => setRfqItems((cur) => [...cur, { variantId: '', description: '', qty: '1' }])}>
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add item
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      aria-label="Filter RFQ items by product type"
+                      className="h-8 w-52 text-xs"
+                      value={itemTypeFilter}
+                      onChange={(e) => setItemTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                    >
+                      <option value="">All products (Raw & Complete)</option>
+                      <option value="raw_material">Raw Materials (for Manufacturing)</option>
+                      <option value="finished_good">Complete Products</option>
+                    </Select>
+                    <Button variant="secondary" size="sm" onClick={() => setRfqItems((cur) => [...cur, { variantId: '', description: '', qty: '1' }])}>
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add item
+                    </Button>
+                  </div>
                 </div>
                 {rfqItems.map((it, idx) => (
                   <div key={idx} className="grid gap-2 rounded-md border border-border p-2 sm:grid-cols-12">
@@ -628,10 +658,10 @@ export function RequisitionsTab() {
                         value={it.variantId}
                         onChange={(e) => setRfqItems((cur) => cur.map((x, i) => (i === idx ? { ...x, variantId: e.target.value } : x)))}
                       >
-                        <option value="">Select variant...</option>
-                        {(variants.data ?? []).map((v) => (
+                        <option value="">Select item...</option>
+                        {filteredVariants.map((v) => (
                           <option key={v.id} value={v.id}>
-                            {v.sku} — {v.productName}
+                            {formatPurchasingVariantLabel(v)}
                           </option>
                         ))}
                       </Select>

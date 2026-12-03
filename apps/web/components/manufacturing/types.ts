@@ -39,10 +39,16 @@ export interface BomEstimate {
 export interface BomLine {
   id: string;
   componentVariantId: string;
+  sku?: string | null;
+  name?: string | null;
+  productName?: string | null;
+  unitCode?: string | null;
   componentVariantSku?: string | null;
   componentVariantName?: string | null;
   componentProductName?: string | null;
   unitCost?: string | null;
+  estimatedUnitCost?: string | null;
+  estimatedLineCost?: string | null;
   qtyRequired: string;
   scrapPercent: string;
   notes?: string | null;
@@ -61,6 +67,14 @@ export interface BomSummary {
   code: string;
   name: string;
   finishedVariantId: string;
+  finishedVariant?: {
+    id: string;
+    sku: string;
+    name: string;
+    productId: string;
+    productName: string;
+    unitCode: string;
+  } | null;
   finishedVariantSku?: string | null;
   finishedVariantName?: string | null;
   outputQty: string;
@@ -69,6 +83,8 @@ export interface BomSummary {
   isActive: boolean;
   notes?: string | null;
   version: number;
+  lines?: BomLine[];
+  costItems?: BomCostItem[];
   linesCount?: number;
   costItemsCount?: number;
   estimate?: BomEstimate | null;

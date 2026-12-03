@@ -15,7 +15,7 @@ import {
   type PaymentInstrumentValue,
 } from '@/components/finance/payment-instrument-fields';
 import { Button } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
+import { Badge, Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
@@ -172,6 +172,7 @@ export function GrnInvoicesTab() {
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ['procurement'] });
     void qc.invalidateQueries({ queryKey: ['inventory'] });
+    void qc.invalidateQueries({ queryKey: ['manufacturing'] });
   };
 
   // --- GRN mutations ---
@@ -711,8 +712,14 @@ export function GrnInvoicesTab() {
                           checked={l.include}
                           onChange={(e) => setGrnLines((cur) => cur.map((x, i) => (i === idx ? { ...x, include: e.target.checked } : x)))}
                         />
-                        <span>
-                          <span className="font-mono font-medium">{v?.sku ?? l.variantId}</span> (rem: {formatDecimal(l.remaining)})
+                        <span className="flex flex-wrap items-center gap-1">
+                          <span className="font-mono font-medium">{v?.sku ?? l.variantId}</span>
+                          {v ? (
+                            <Badge tone={v.productType === 'raw_material' ? 'warning' : 'success'}>
+                              {v.productType === 'raw_material' ? 'Raw Material' : 'Complete'}
+                            </Badge>
+                          ) : null}
+                          <span className="text-muted-foreground">(rem: {formatDecimal(l.remaining)})</span>
                         </span>
                       </label>
                       <div className="sm:col-span-2">

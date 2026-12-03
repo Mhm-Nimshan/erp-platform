@@ -3,6 +3,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { listOf } from '@/lib/api';
 
+export const PRODUCT_TYPES = ['raw_material', 'finished_good'] as const;
+export type ProductType = (typeof PRODUCT_TYPES)[number];
+
+export function formatProductType(t: ProductType | string | undefined): string {
+  return t === 'raw_material' ? 'Raw Material' : 'Complete Product';
+}
+
 export const INBOUND_MOVEMENTS = ['opening', 'receipt', 'return_in', 'transfer_in'] as const;
 export type InboundMovementType = (typeof INBOUND_MOVEMENTS)[number];
 
@@ -70,6 +77,7 @@ export interface Product {
   description: string | null;
   category: { id: string; code: string; name: string } | null;
   unit: { id: string; code: string; name: string; decimals: number };
+  productType: ProductType;
   isStockTracked: boolean;
   costPrice: string;
   sellingPrice: string;
@@ -276,6 +284,7 @@ export interface VariantOption {
   name: string;
   productCode: string;
   productName: string;
+  productType: ProductType;
   unitCode: string;
   costPrice: string;
   isStockTracked: boolean;
@@ -325,6 +334,7 @@ export function useInventoryVariants(enabled = true, stockTrackedOnly = true) {
             name: v.name,
             productCode: p.code,
             productName: p.name,
+            productType: p.productType ?? 'finished_good',
             unitCode: p.unit.code,
             costPrice: v.effectiveCostPrice ?? v.costPrice ?? p.costPrice ?? '0',
             isStockTracked: p.isStockTracked,

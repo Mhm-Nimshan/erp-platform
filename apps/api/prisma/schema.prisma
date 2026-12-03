@@ -2009,6 +2009,8 @@ model Product {
   description    String?
   categoryId     String?          @map("category_id") @db.Uuid
   unitId         String           @map("unit_id") @db.Uuid
+  /// raw_material | finished_good — raw materials are BOM components; finished goods are complete/manufactured products. Both can be purchased.
+  productType    String           @default("finished_good") @map("product_type")
   /// false = service / non-stock item: sellable but never in the stock ledger.
   isStockTracked Boolean          @default(true) @map("is_stock_tracked")
   costPrice      Decimal          @default(0) @map("cost_price") @db.Decimal(19, 4)
@@ -2025,6 +2027,7 @@ model Product {
   variants       ProductVariant[]
 
   @@index([companyId, isActive])
+  @@index([companyId, productType])
   @@index([categoryId])
   @@index([unitId])
   @@map("products")

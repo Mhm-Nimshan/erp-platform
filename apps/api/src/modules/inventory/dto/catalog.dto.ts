@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -13,7 +14,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
-import { DECIMAL_4, DECIMAL_6 } from '../inventory.shared';
+import { DECIMAL_4, DECIMAL_6, PRODUCT_TYPES, ProductType } from '../inventory.shared';
 
 const toBool = ({ value }: { value: unknown }) => value === 'true' || value === true;
 
@@ -102,6 +103,9 @@ export class ListProductsDto extends PageQueryDto {
   @IsOptional() @IsUUID()
   categoryId?: string;
 
+  @IsOptional() @IsIn(PRODUCT_TYPES)
+  productType?: ProductType;
+
   @IsOptional() @Transform(toBool) @IsBoolean()
   includeInactive?: boolean;
 
@@ -124,6 +128,9 @@ export class CreateProductDto {
 
   @IsUUID()
   unitId!: string;
+
+  @IsOptional() @IsIn(PRODUCT_TYPES)
+  productType?: ProductType;
 
   @IsOptional() @IsBoolean()
   isStockTracked?: boolean;
@@ -155,6 +162,9 @@ export class UpdateProductDto {
 
   @IsOptional() @IsUUID()
   categoryId?: string | null;
+
+  @IsOptional() @IsIn(PRODUCT_TYPES)
+  productType?: ProductType;
 
   @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'costPrice must be a non-negative decimal (up to 4 decimals)' })
   costPrice?: string;

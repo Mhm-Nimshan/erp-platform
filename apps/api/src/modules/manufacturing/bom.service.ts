@@ -207,7 +207,27 @@ export class BomService {
       }
     }
 
-    await assertActiveVariants(tx, companyId, [finishedVariantId, ...seen]);
+    const variants = await assertActiveVariants(tx, companyId, [finishedVariantId, ...seen]);
+
+    const finished = variants.get(finishedVariantId);
+    if (finished && finished.productType !== 'finished_good') {
+      throw new BusinessRuleException(
+        'INVALID_FINISHED_PRODUCT',
+        `Finished product "${finished.sku}" must be a complete/finished product, not a raw material`,
+        422,
+      );
+    }
+
+    for (const componentId of seen) {
+      const comp = variants.get(componentId);
+      if (comp && comp.productType !== 'raw_material') {
+        throw new BusinessRuleException(
+          'INVALID_BOM_COMPONENT',
+          `Component "${comp.sku}" is a complete product; only raw material products can be added to a Bill of Materials`,
+          422,
+        );
+      }
+    }
   }
 
   async list(ctx: RequestContext, q: ListBomsDto) {

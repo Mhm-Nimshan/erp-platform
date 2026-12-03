@@ -382,6 +382,7 @@ export interface VariantChoice {
   name: string;
   productCode: string;
   productName: string;
+  productType: 'raw_material' | 'finished_good';
   costPrice: string;
 }
 
@@ -395,6 +396,7 @@ interface ProductLookupRow {
   id: string;
   code: string;
   name: string;
+  productType?: 'raw_material' | 'finished_good';
   costPrice: string;
   variants: {
     id: string;
@@ -404,6 +406,11 @@ interface ProductLookupRow {
     effectiveCostPrice?: string;
     costPrice: string | null;
   }[];
+}
+
+export function formatPurchasingVariantLabel(v: VariantChoice): string {
+  const tag = v.productType === 'raw_material' ? 'Raw Material' : 'Complete Product';
+  return `${v.sku} — ${v.productName} [${tag}]`;
 }
 
 export function useSuppliersLookup(enabled = true) {
@@ -438,6 +445,7 @@ export function useVariantsLookup(enabled = true) {
             name: v.name,
             productCode: p.code,
             productName: p.name,
+            productType: p.productType ?? 'finished_good',
             costPrice: v.effectiveCostPrice ?? v.costPrice ?? p.costPrice ?? '0',
           });
         }

@@ -6,7 +6,7 @@ import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { SearchBox } from '@/components/data/search-box';
 import { Button } from '@/components/ui/button';
-import { Card, StatusBadge } from '@/components/ui/card';
+import { Badge, Card, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
 import { Input, Select, Textarea } from '@/components/ui/input';
@@ -16,6 +16,7 @@ import { useSession } from '@/lib/session';
 import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
 import {
   PO_STATUSES,
+  formatPurchasingVariantLabel,
   useSuppliersLookup,
   useVariantsLookup,
   useWarehousesLookup,
@@ -60,8 +61,13 @@ export function PurchaseOrdersTab() {
   const [expectedDate, setExpectedDate] = React.useState('');
   const [currency, setCurrency] = React.useState('');
   const [notes, setNotes] = React.useState('');
+  const [lineTypeFilter, setLineTypeFilter] = React.useState<'' | 'raw_material' | 'finished_good'>('');
   const [lines, setLines] = React.useState<PoLineDraft[]>([{ variantId: '', description: '', qtyOrdered: '1', unitCost: '0', taxRate: '0' }]);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const filteredVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => !lineTypeFilter || v.productType === lineTypeFilter),
+    [variants.data, lineTypeFilter],
+  );
 
   const [detailPo, setDetailPo] = React.useState<PurchaseOrder | null>(null);
 
@@ -369,15 +375,27 @@ export function PurchaseOrdersTab() {
             </Field>
             {sourceMode === 'manual' ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium">Order lines</span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setLines((cur) => [...cur, { variantId: '', description: '', qtyOrdered: '1', unitCost: '0', taxRate: '0' }])}
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add line
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      aria-label="Filter items by product type"
+                      className="h-8 w-52 text-xs"
+                      value={lineTypeFilter}
+                      onChange={(e) => setLineTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                    >
+                      <option value="">All products (Raw & Complete)</option>
+                      <option value="raw_material">Raw Materials (for Manufacturing)</option>
+                      <option value="finished_good">Complete Products</option>
+                    </Select>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setLines((cur) => [...cur, { variantId: '', description: '', qtyOrdered: '1', unitCost: '0', taxRate: '0' }])}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add line
+                    </Button>
+                  </div>
                 </div>
                 {lines.map((l, idx) => (
                   <div key={idx} className="grid gap-2 rounded-md border border-border p-2 sm:grid-cols-12">
@@ -393,10 +411,10 @@ export function PurchaseOrdersTab() {
                           );
                         }}
                       >
-                        <option value="">Select variant...</option>
-                        {(variants.data ?? []).map((v) => (
+                        <option value="">Select item...</option>
+                        {filteredVariants.map((v) => (
                           <option key={v.id} value={v.id}>
-                            {v.sku} — {v.productName}
+                            {formatPurchasingVariantLabel(v)}
                           </option>
                         ))}
                       </Select>
@@ -486,7 +504,14 @@ export function PurchaseOrdersTab() {
                       return (
                         <tr key={l.id} className="border-b border-border last:border-0">
                           <td className="px-2.5 py-2">
-                            <p className="font-medium">{v ? `${v.sku} — ${v.productName}` : l.variantId}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium">{v ? `${v.sku} — ${v.productName}` : l.variantId}</span>
+                              {v ? (
+                                <Badge tone={v.productType === 'raw_material' ? 'warning' : 'success'}>
+                                  {v.productType === 'raw_material' ? 'Raw Material' : 'Complete Product'}
+                                </Badge>
+                              ) : null}
+                            </div>
                             {l.description ? <p className="text-muted-foreground">{l.description}</p> : null}
                           </td>
                           <td className="px-2.5 py-2 font-mono">{formatDecimal(l.qtyOrdered)}</td>

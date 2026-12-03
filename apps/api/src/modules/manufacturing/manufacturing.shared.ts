@@ -111,6 +111,7 @@ export interface VariantMeta {
   name: string;
   productId: string;
   productName: string;
+  productType: string;
   unitCode: string;
   costPrice: Prisma.Decimal;
   sellingPrice: Prisma.Decimal;
@@ -136,6 +137,7 @@ export async function loadVariantMetaMap(
         select: {
           id: true,
           name: true,
+          productType: true,
           costPrice: true,
           sellingPrice: true,
           unit: { select: { code: true } },
@@ -152,6 +154,7 @@ export async function loadVariantMetaMap(
         name: v.name,
         productId: v.product.id,
         productName: v.product.name,
+        productType: v.product.productType,
         unitCode: v.product.unit.code,
         costPrice: v.costPrice ?? v.product.costPrice,
         sellingPrice: v.sellingPrice ?? v.product.sellingPrice,
@@ -163,7 +166,9 @@ export async function loadVariantMetaMap(
 /** Validates that every supplied variantId exists and is active (non-deleted) in the company. */
 export async function assertActiveVariants(tx: Tx, companyId: string, variantIds: readonly string[]) {
   const unique = [...new Set(variantIds)];
-  if (unique.length === 0) return new Map<string, { id: string; sku: string; name: string; isStockTracked: boolean }>();
+  if (unique.length === 0) {
+    return new Map<string, { id: string; sku: string; name: string; isStockTracked: boolean; productType: string }>();
+  }
   const rows = await tx.productVariant.findMany({
     where: {
       companyId,
@@ -176,10 +181,21 @@ export async function assertActiveVariants(tx: Tx, companyId: string, variantIds
       id: true,
       sku: true,
       name: true,
-      product: { select: { isStockTracked: true } },
+      product: { select: { isStockTracked: true, productType: true } },
     },
   });
-  const byId = new Map(rows.map((r) => [r.id, { id: r.id, sku: r.sku, name: r.name, isStockTracked: r.product.isStockTracked }]));
+  const byId = new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        id: r.id,
+        sku: r.sku,
+        name: r.name,
+        isStockTracked: r.product.isStockTracked,
+        productType: r.product.productType,
+      },
+    ]),
+  );
   for (const id of unique) {
     if (!byId.has(id)) {
       throw new BusinessRuleException('VARIANT_NOT_FOUND', `Product variant ${id} not found or inactive`, 422);

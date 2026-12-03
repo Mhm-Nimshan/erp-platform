@@ -15,11 +15,13 @@ import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { formatDecimal } from '@/lib/utils';
 import {
+  formatProductType,
   useInventoryCategories,
   useInventoryUnits,
   type BarcodeLookupResult,
   type Category,
   type Product,
+  type ProductType,
   type Unit,
 } from './types';
 
@@ -41,6 +43,7 @@ export function CatalogTab() {
   const [prodQuery, setProdQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: 'name' });
   const [prodQ, setProdQ] = React.useState('');
   const [catFilter, setCatFilter] = React.useState('');
+  const [typeFilter, setTypeFilter] = React.useState<'' | ProductType>('');
 
   // Product modal
   const [prodOpen, setProdOpen] = React.useState(false);
@@ -50,6 +53,7 @@ export function CatalogTab() {
   const [pDesc, setPDesc] = React.useState('');
   const [pCatId, setPCatId] = React.useState('');
   const [pUnitId, setPUnitId] = React.useState('');
+  const [pType, setPType] = React.useState<ProductType>('finished_good');
   const [pStockTracked, setPStockTracked] = React.useState(true);
   const [pCost, setPCost] = React.useState('0');
   const [pSell, setPSell] = React.useState('0');
@@ -83,7 +87,7 @@ export function CatalogTab() {
   const [uError, setUError] = React.useState<string | null>(null);
 
   const prodList = useQuery({
-    queryKey: ['inventory', 'products', prodQuery, prodQ, catFilter],
+    queryKey: ['inventory', 'products', prodQuery, prodQ, catFilter, typeFilter],
     queryFn: () =>
       apiRequest<Product[], PageMeta>('/inventory/products', {
         query: {
@@ -92,6 +96,7 @@ export function CatalogTab() {
           sort: prodQuery.sort,
           q: prodQ || undefined,
           categoryId: catFilter || undefined,
+          productType: typeFilter || undefined,
         },
       }),
     placeholderData: (prev) => prev,
@@ -147,6 +152,7 @@ export function CatalogTab() {
           name: pName.trim(),
           description: pDesc.trim() || null,
           categoryId: pCatId || null,
+          productType: pType,
           costPrice: pCost.trim() || '0',
           sellingPrice: pSell.trim() || '0',
         });
@@ -157,6 +163,7 @@ export function CatalogTab() {
         description: pDesc.trim() || undefined,
         categoryId: pCatId || undefined,
         unitId: pUnitId,
+        productType: pType,
         isStockTracked: pStockTracked,
         costPrice: pCost.trim() || '0',
         sellingPrice: pSell.trim() || '0',
@@ -271,6 +278,7 @@ export function CatalogTab() {
     setPDesc('');
     setPCatId('');
     setPUnitId(unitsLookup.data?.[0]?.id ?? '');
+    setPType('finished_good');
     setPStockTracked(true);
     setPCost('0');
     setPSell('0');
@@ -286,6 +294,7 @@ export function CatalogTab() {
     setPDesc(p.description ?? '');
     setPCatId(p.category?.id ?? '');
     setPUnitId(p.unit.id);
+    setPType(p.productType ?? 'finished_good');
     setPStockTracked(p.isStockTracked);
     setPCost(p.costPrice);
     setPSell(p.sellingPrice);
@@ -306,6 +315,16 @@ export function CatalogTab() {
           <p className="text-xs text-muted-foreground">{p.category?.name ?? 'Uncategorized'}</p>
         </div>
       ),
+    },
+    {
+      key: 'type',
+      header: 'Type',
+      cell: (p) =>
+        p.productType === 'raw_material' ? (
+          <Badge tone="warning">Raw Material</Badge>
+        ) : (
+          <Badge tone="success">{formatProductType(p.productType)}</Badge>
+        ),
     },
     { key: 'unit', header: 'Unit', cell: (p) => p.unit.code },
     { key: 'tracked', header: 'Tracking', cell: (p) => (p.isStockTracked ? <Badge tone="info">Stocked</Badge> : <Badge>Service</Badge>) },
@@ -441,6 +460,19 @@ export function CatalogTab() {
               </option>
             ))}
           </Select>
+          <Select
+            aria-label="Filter products by type"
+            className="sm:w-44"
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value as '' | ProductType);
+              setProdQuery((c) => ({ ...c, page: 1 }));
+            }}
+          >
+            <option value="">All product types</option>
+            <option value="raw_material">Raw Material</option>
+            <option value="finished_good">Complete Product</option>
+          </Select>
         </div>
         <DataTable
           caption="Products"
@@ -534,6 +566,12 @@ export function CatalogTab() {
               ) : null}
               <Field label="Name" htmlFor="p-name" required>
                 <Input id="p-name" required value={pName} onChange={(e) => setPName(e.target.value)} />
+              </Field>
+              <Field label="Product type" htmlFor="p-type" required hint="Raw materials can be purchased and used as BOM components; complete products can be purchased, manufactured, or sold.">
+                <Select id="p-type" value={pType} onChange={(e) => setPType(e.target.value as ProductType)}>
+                  <option value="finished_good">Complete Product</option>
+                  <option value="raw_material">Raw Material</option>
+                </Select>
               </Field>
               <Field label="Category" htmlFor="p-cat">
                 <Select id="p-cat" value={pCatId} onChange={(e) => setPCatId(e.target.value)}>

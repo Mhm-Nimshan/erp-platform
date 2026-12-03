@@ -130,6 +130,7 @@ function productView(p: ProductRow) {
     description: p.description,
     category: p.category,
     unit: p.unit,
+    productType: p.productType,
     isStockTracked: p.isStockTracked,
     costPrice: fmtCost(p.costPrice),
     sellingPrice: fmtCost(p.sellingPrice),
@@ -465,6 +466,7 @@ export class CatalogService {
       deletedAt: null,
       ...(q.includeInactive ? {} : { isActive: true }),
       ...(q.categoryId ? { categoryId: q.categoryId } : {}),
+      ...(q.productType ? { productType: q.productType } : {}),
       ...(q.stockTrackedOnly ? { isStockTracked: true } : {}),
       ...(q.q
         ? {
@@ -531,6 +533,7 @@ export class CatalogService {
           description: dto.description?.trim() || null,
           categoryId: dto.categoryId ?? null,
           unitId: dto.unitId,
+          productType: dto.productType ?? 'finished_good',
           isStockTracked: dto.isStockTracked ?? true,
           costPrice: D(dto.costPrice ?? '0'),
           sellingPrice: D(dto.sellingPrice ?? '0'),
@@ -563,7 +566,7 @@ export class CatalogService {
           action: 'create_product',
           entityType: 'product',
           entityId: created.id,
-          after: { code: view.code, name: view.name, isStockTracked: view.isStockTracked, defaultSku },
+          after: { code: view.code, name: view.name, productType: view.productType, isStockTracked: view.isStockTracked, defaultSku },
         }),
       );
       return view;
@@ -572,8 +575,41 @@ export class CatalogService {
 
   async updateProduct(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateProductDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      const before = await tx.product.findFirst({ where: { id, companyId: ctx.companyId, deletedAt: null } });
+      const before = await tx.product.findFirst({
+        where: { id, companyId: ctx.companyId, deletedAt: null },
+        include: { variants: { where: { deletedAt: null }, select: { id: true } } },
+      });
       if (!before) throw notFound('Product');
+
+      if (dto.productType !== undefined && dto.productType !== before.productType) {
+        const variantIds = before.variants.map((v) => v.id);
+        if (variantIds.length > 0) {
+          if (dto.productType !== 'raw_material') {
+            const usedAsComponent = await tx.bomLine.count({
+              where: { companyId: ctx.companyId, componentVariantId: { in: variantIds } },
+            });
+            if (usedAsComponent > 0) {
+              throw new BusinessRuleException(
+                'PRODUCT_TYPE_IN_USE',
+                'Cannot change product type from raw material while it is used as a component in a Bill of Materials',
+                409,
+              );
+            }
+          }
+          if (dto.productType !== 'finished_good') {
+            const usedAsFinished = await tx.billOfMaterial.count({
+              where: { companyId: ctx.companyId, finishedVariantId: { in: variantIds } },
+            });
+            if (usedAsFinished > 0) {
+              throw new BusinessRuleException(
+                'PRODUCT_TYPE_IN_USE',
+                'Cannot change product type from finished product while it has a Bill of Materials',
+                409,
+              );
+            }
+          }
+        }
+      }
 
       if (dto.categoryId !== undefined && dto.categoryId !== null) {
         const cat = await tx.productCategory.findFirst({
@@ -589,6 +625,7 @@ export class CatalogService {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
+          ...(dto.productType !== undefined ? { productType: dto.productType } : {}),
           ...(dto.costPrice !== undefined ? { costPrice: D(dto.costPrice) } : {}),
           ...(dto.sellingPrice !== undefined ? { sellingPrice: D(dto.sellingPrice) } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -605,8 +642,20 @@ export class CatalogService {
           action: 'update_product',
           entityType: 'product',
           entityId: id,
-          before: { name: before.name, costPrice: fmtCost(before.costPrice), sellingPrice: fmtCost(before.sellingPrice), isActive: before.isActive },
-          after: { name: full.name, costPrice: fmtCost(full.costPrice), sellingPrice: fmtCost(full.sellingPrice), isActive: full.isActive },
+          before: {
+            name: before.name,
+            productType: before.productType,
+            costPrice: fmtCost(before.costPrice),
+            sellingPrice: fmtCost(before.sellingPrice),
+            isActive: before.isActive,
+          },
+          after: {
+            name: full.name,
+            productType: full.productType,
+            costPrice: fmtCost(full.costPrice),
+            sellingPrice: fmtCost(full.sellingPrice),
+            isActive: full.isActive,
+          },
         }),
       );
       return productView(full);

@@ -59,6 +59,14 @@ export function BomsTab() {
   const toast = useToast();
 
   const variants = useVariantLookupMap();
+  const finishedProductVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => v.productType === 'finished_good'),
+    [variants.data],
+  );
+  const rawMaterialVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => v.productType === 'raw_material'),
+    [variants.data],
+  );
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
   const [activeFilter, setActiveFilter] = React.useState<string>('');
@@ -265,7 +273,7 @@ export function BomsTab() {
         <div>
           <p className="font-medium">{b.name}</p>
           <p className="text-xs text-muted-foreground">
-            Output: {formatDecimal(b.outputQty)} · {b.linesCount ?? 0} materials · {b.costItemsCount ?? 0} costs
+            Output: {formatDecimal(b.outputQty)} · {b.lines?.length ?? b.linesCount ?? 0} raw materials · {b.costItems?.length ?? b.costItemsCount ?? 0} costs
           </p>
         </div>
       ),
@@ -275,8 +283,8 @@ export function BomsTab() {
       header: 'Finished Product',
       cell: (b) => {
         const v = variants.map.get(b.finishedVariantId);
-        const sku = b.finishedVariantSku ?? v?.sku;
-        const label = b.finishedVariantName ?? (v ? v.productName : b.finishedVariantId.slice(0, 8));
+        const sku = b.finishedVariant?.sku ?? b.finishedVariantSku ?? v?.sku;
+        const label = b.finishedVariant?.productName ?? b.finishedVariantName ?? (v ? v.productName : b.finishedVariantId.slice(0, 8));
         return (
           <div>
             <p className="text-sm font-medium">{label}</p>
@@ -410,10 +418,15 @@ export function BomsTab() {
                 <div>
                   <span className="text-muted-foreground">Finished Product: </span>
                   <span className="font-medium">
-                    {previewQuery.data.finishedVariantName ?? variants.map.get(previewQuery.data.finishedVariantId)?.productName ?? previewQuery.data.finishedVariantId}
+                    {previewQuery.data.finishedVariant?.productName ??
+                      previewQuery.data.finishedVariantName ??
+                      variants.map.get(previewQuery.data.finishedVariantId)?.productName ??
+                      previewQuery.data.finishedVariantId}
                   </span>
-                  {previewQuery.data.finishedVariantSku ? (
-                    <span className="ml-1.5 font-mono text-xs text-muted-foreground">({previewQuery.data.finishedVariantSku})</span>
+                  {(previewQuery.data.finishedVariant?.sku ?? previewQuery.data.finishedVariantSku) ? (
+                    <span className="ml-1.5 font-mono text-xs text-muted-foreground">
+                      ({previewQuery.data.finishedVariant?.sku ?? previewQuery.data.finishedVariantSku})
+                    </span>
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
@@ -471,9 +484,9 @@ export function BomsTab() {
                         return (
                           <tr key={l.id} className="border-b border-border last:border-0">
                             <td className="px-3 py-2">
-                              <span className="font-medium">{l.componentVariantName ?? v?.productName ?? l.componentVariantId}</span>
-                              {l.componentVariantSku ?? v?.sku ? (
-                                <span className="ml-1.5 font-mono text-xs text-muted-foreground">{l.componentVariantSku ?? v?.sku}</span>
+                              <span className="font-medium">{l.productName ?? l.componentVariantName ?? v?.productName ?? l.componentVariantId}</span>
+                              {l.sku ?? l.componentVariantSku ?? v?.sku ? (
+                                <span className="ml-1.5 font-mono text-xs text-muted-foreground">{l.sku ?? l.componentVariantSku ?? v?.sku}</span>
                               ) : null}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(l.qtyRequired)}</td>
@@ -562,7 +575,7 @@ export function BomsTab() {
               <Field label="BOM Name" htmlFor="bom-name" required>
                 <Input id="bom-name" required placeholder="e.g. Standard Widget Assembly" value={name} onChange={(e) => setName(e.target.value)} />
               </Field>
-              <Field label="Finished Product Variant" htmlFor="bom-finished" required>
+              <Field label="Finished Product Variant" htmlFor="bom-finished" required hint="Only Complete Products can be manufactured">
                 <Select
                   id="bom-finished"
                   required
@@ -570,8 +583,8 @@ export function BomsTab() {
                   value={finishedVariantId}
                   onChange={(e) => setFinishedVariantId(e.target.value)}
                 >
-                  <option value="">Select finished product...</option>
-                  {(variants.data ?? []).map((v) => (
+                  <option value="">Select complete product...</option>
+                  {finishedProductVariants.map((v) => (
                     <option key={v.id} value={v.id}>
                       {formatVariantLabel(v)}
                     </option>
@@ -610,12 +623,19 @@ export function BomsTab() {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold">Raw Material Components</h3>
-                  <p className="text-xs text-muted-foreground">Materials consumed per BOM batch (with optional scrap %).</p>
+                  <p className="text-xs text-muted-foreground">
+                    Only Raw Material products can be added here (complete products cannot be added as raw materials).
+                  </p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => setLines((c) => [...c, emptyLine()])}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Material
                 </Button>
               </div>
+              {rawMaterialVariants.length === 0 ? (
+                <p className="rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-muted-foreground">
+                  No Raw Material products found. Go to <strong>Inventory → Catalog</strong> and create or mark products as <strong>Raw Material</strong> first.
+                </p>
+              ) : null}
               <div className="space-y-2">
                 {lines.map((l, idx) => (
                   <div key={idx} className="grid gap-2 sm:grid-cols-12">
@@ -626,8 +646,8 @@ export function BomsTab() {
                         value={l.componentVariantId}
                         onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))}
                       >
-                        <option value="">Select component...</option>
-                        {(variants.data ?? []).map((v) => (
+                        <option value="">Select raw material...</option>
+                        {rawMaterialVariants.map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.sku} — {v.productName} (Cost: {formatMoney(v.costPrice)})
                           </option>
