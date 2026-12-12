@@ -9,10 +9,10 @@ Status: DRAFT table plan. The Prisma schema and migrations come in Phase 03/04; 
 - Money `NUMERIC(19,4)`, quantity `NUMERIC(19,4)`, percent/rate `NUMERIC(9,6)`, currency `CHAR(3)` plus `exchange_rate NUMERIC(18,8)` on foreign-currency documents.
 - `version INT NOT NULL DEFAULT 1` on editable documents (optimistic lock).
 - Soft delete (`deleted_at`) only for master data (customers, products, suppliers, employees' non-financial docs). Never for ledgers, journals, invoices, payroll, audit.
-- Status columns are Postgres enums or `TEXT` + `CHECK`; chosen per table in the Prisma phase (enums for stable, CHECK for evolving).
+- Status columns are `VARCHAR` + `CHECK` (MySQL 8.0.16+/MariaDB 10.2+); chosen per table in the Prisma phase (enums for stable, CHECK for evolving).
 - Unique constraints are tenant-scoped: `UNIQUE (company_id, code)`; partial unique indexes where `deleted_at IS NULL`.
 - Every FK column is indexed; list screens get composite indexes `(company_id, status, created_at DESC)` style.
-- Roles: `erp_migrator` (owner, runs migrations), `erp_app` (DML only, RLS enforced), `erp_readonly` (reporting/BI).
+- Users: one application user (DML + the DDL needed for migrations; on cPanel the single account user), optionally a separate migrator user and a read-only user for reporting/BI. Tenant isolation is application-level (see [mysql-migration.md](mysql-migration.md)).
 
 ## 2. Table plan by module
 (PK/tenant columns implied. "Imm" = immutable after insert/post. "Seq" = uses number sequence.)
@@ -64,7 +64,7 @@ projects, project_members, tasks, milestones, time_entries, timesheets, project_
 | Journal balanced | deferred constraint trigger on journal_entries at COMMIT when status='posted' |
 | Journal line one-sided | CHECK `(debit=0) <> (credit=0)` and both >= 0 |
 | No posting into closed period | trigger on journal_entries checking fiscal_periods.status |
-| Tenant isolation | RLS policy per tenant table + composite FKs |
+| Tenant isolation | Prisma tenant-scope extension (app layer) + composite FKs |
 | No negative stock (if setting off) | CHECK on stock_balances.qty_on_hand >= 0 conditional via trigger reading setting, or app-level atomic guarded UPDATE (decide in spike) |
 | Duplicate POS sync | PK on pos_sales(id) + upsert |
 | Duplicate document numbers | UNIQUE(company_id, doc_no) per document table |

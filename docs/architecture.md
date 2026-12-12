@@ -3,7 +3,7 @@
 Status: DRAFT for approval. Decisions D1-D11 from scope.md are taken at their proposed defaults. Nothing here is implemented or tested yet.
 
 ## 1. Overview
-Modular monolith: one NestJS API, one Next.js web app, one PostgreSQL database, Redis for cache/queues, S3-compatible object storage. Modules are separated by code boundaries and event contracts so any can later be extracted.
+Modular monolith: one NestJS API, one Next.js web app, one MySQL 8 / MariaDB 10.6+ database, optional Redis for queues (without it the schedules run in-process), S3-compatible object storage. Modules are separated by code boundaries and event contracts so any can later be extracted.
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
   Nginx --> Web[apps/web SSR]
   Nginx -->|/api/v1| API[apps/api NestJS]
   Web -->|server-side fetch| API
-  API --> PG[(PostgreSQL)]
+  API --> PG[(MySQL / MariaDB)]
   API --> Redis[(Redis)]
   API --> S3[(S3 storage)]
   Worker[apps/api worker mode: BullMQ] --> PG
@@ -66,7 +66,7 @@ As in the master prompt, with these decisions: pnpm workspaces + Turborepo; `pac
 Three layers, all required:
 1. **Context:** `company_id` comes only from the authenticated session's assignments. Request bodies/params containing `companyId` are ignored or rejected.
 2. **Application:** every repository method takes a `TenantContext` and always filters by `company_id` (and branch where relevant). A Prisma client extension injects `company_id` into `where`/`data` for tenant models and throws if absent.
-3. **Database RLS:** tenant tables have `ENABLE` + `FORCE ROW LEVEL SECURITY` with policy `company_id = current_setting('app.company_id')::uuid`. Each transaction runs `SELECT set_config('app.company_id', $1, true)`. The app connects as a non-owner, non-superuser role (`erp_app`); migrations run as a separate role. Platform-level tables (companies, permissions catalogue) are handled explicitly.
+3. **Database:** MySQL has no row level security, so layer 2 is the enforcing layer: `PrismaService.withTenant` returns a per-company Prisma client extension (`src/database/tenant-scope.ts`) that ANDs `company_id` into every read/update/delete, stamps creates and rejects a foreign `companyId`. Raw SQL is not rewritten and must filter on `company_id` itself. Integrity rules that PostgreSQL did with constraints/triggers (append-only tables, closed periods, overlap checks, partial unique indexes) are MySQL triggers and trigger-maintained unique columns; see [mysql-migration.md](mysql-migration.md). (Earlier revisions of this document describe PostgreSQL RLS here.)
 Branch scope is app-layer (list of allowed branch IDs) because it is a multi-valued per-user restriction.
 **Spike required before Phase 04** (not yet run): confirm Prisma interactive transactions + `set_config` on pooled connections work reliably with PgBouncer-less pooling, and measure overhead.
 
@@ -89,7 +89,7 @@ Detailed in security-architecture.md. Summary: built-in auth module behind an `I
 **Reporting**: v1 queries live tables with indexes and server-side aggregation; heavy reports run as BullMQ jobs producing files in object storage; materialized views added only when measured necessary.
 
 ## 8. Deployment architecture (D9)
-Docker Compose on a VM: nginx (TLS), web, api, worker, postgres, redis, minio (dev/staging; managed S3 in prod). Environments: dev (local compose), staging, prod, each with its own secrets. GitHub Actions: lint → typecheck → unit → integration (Postgres+Redis service containers) → build images → deploy (manual approval for prod). Backups: nightly `pg_dump` + WAL archiving target, retention policy documented, **restore drill scheduled** in Phase 12.
+Docker Compose on a VM: nginx (TLS), web, api, worker, mysql, optional redis, minio (dev/staging; managed S3 in prod). Environments: dev (local compose), staging, prod, each with its own secrets. GitHub Actions: lint → typecheck → unit → integration (Postgres+Redis service containers) → build images → deploy (manual approval for prod). Backups: nightly `pg_dump` + WAL archiving target, retention policy documented, **restore drill scheduled** in Phase 12.
 
 ## 9. Scalability notes
 Stateless API/worker replicas; read replicas later for reports; partition `audit_logs`, `stock_ledger`, `journal_lines`, `outbox_events` by month if volumes require; cache catalog and permission sets in Redis with explicit invalidation.

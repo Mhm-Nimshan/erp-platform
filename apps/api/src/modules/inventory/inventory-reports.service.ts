@@ -62,8 +62,8 @@ export class InventoryReportsService {
         ? {
             variant: {
               OR: [
-                { sku: { contains: q.q, mode: 'insensitive' } },
-                { product: { name: { contains: q.q, mode: 'insensitive' } } },
+                { sku: { contains: q.q } },
+                { product: { name: { contains: q.q } } },
               ],
             },
           }

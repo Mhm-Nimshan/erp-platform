@@ -67,7 +67,7 @@ export class PostingService {
       ...(q.eventType ? { eventType: q.eventType } : {}),
       ...(q.activeOnly ? { isActive: true } : {}),
       ...(q.q
-        ? { OR: [{ eventType: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] }
+        ? { OR: [{ eventType: { contains: q.q } }, { name: { contains: q.q } }] }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['eventType', 'version', 'name', 'createdAt'], 'eventType,-version');
@@ -394,7 +394,7 @@ export class PostingService {
       ...(q.status ? { status: q.status } : {}),
       ...(q.eventType ? { eventType: q.eventType } : {}),
       ...(q.q
-        ? { OR: [{ eventType: { contains: q.q, mode: 'insensitive' } }, { errorCode: { contains: q.q, mode: 'insensitive' } }] }
+        ? { OR: [{ eventType: { contains: q.q } }, { errorCode: { contains: q.q } }] }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['createdAt', 'lastAttemptAt', 'eventType', 'status', 'attempts'], '-createdAt');
@@ -418,7 +418,7 @@ export class PostingService {
   async retryFailure(ctx: RequestContext, meta: RequestMetadata, id: string) {
     const outcome = await this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM posting_failures WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM posting_failures WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Posting failure');
 
       const failure = await tx.postingFailure.findUniqueOrThrow({ where: { id } });

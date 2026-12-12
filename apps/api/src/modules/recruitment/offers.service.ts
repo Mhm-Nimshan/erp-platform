@@ -357,7 +357,7 @@ export class OffersService {
   }
 
   onWorkflowApproved = async (tx: Tx, o: WorkflowOutcome): Promise<void> => {
-    await tx.$queryRaw`SELECT id FROM job_offers WHERE id = ${o.entityId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM job_offers WHERE id = ${o.entityId} FOR UPDATE`;
     const offer = await tx.jobOffer.findFirst({ where: { id: o.entityId, companyId: o.companyId } });
     if (!offer || offer.status !== 'pending_approval') return;
     await tx.jobOffer.update({
@@ -594,8 +594,8 @@ export class OffersService {
       const vacancyId = initial.application.vacancyId;
 
       // Consistent lock order: vacancy first, then job_offer (eliminates deadlocks across concurrent hires).
-      await tx.$queryRaw`SELECT id FROM vacancies WHERE id = ${vacancyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM job_offers WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM vacancies WHERE id = ${vacancyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM job_offers WHERE id = ${id} FOR UPDATE`;
 
       const offer = await tx.jobOffer.findUniqueOrThrow({ where: { id }, include: offerInclude });
       if (offer.version !== dto.version) throw versionMismatch();

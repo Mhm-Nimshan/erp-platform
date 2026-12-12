@@ -83,7 +83,7 @@ export class OpportunitiesService {
       AND: [this.scope(ctx), {
         ...(q.status ? { status: q.status } : {}), ...(q.pipelineId ? { pipelineId: q.pipelineId } : {}), ...(q.stageId ? { stageId: q.stageId } : {}),
         ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.leadId ? { leadId: q.leadId } : {}), ...(q.ownerId ? { ownerId: q.ownerId } : {}),
-        ...(q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {}),
+        ...(q.q ? { name: { contains: q.q } } : {}),
       }],
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

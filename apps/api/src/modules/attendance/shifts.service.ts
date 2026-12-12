@@ -8,6 +8,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { notFound, versionMismatch } from '../rbac/guards';
 import { AttendanceComputeService, LIVE, Tx } from './attendance-compute.service';
+import { workingDaysOf } from './attendance-compute.service';
 import { addDays, isRealDate, shiftLengthMinutes, toDate, toIso } from './attendance.calc';
 import { CreateAssignmentDto, CreateShiftDto, ListAssignmentsDto, UpdateAssignmentDto, UpdateShiftDto } from './dto/attendance.dto';
 
@@ -18,7 +19,7 @@ const REFRESH_WINDOW_DAYS = 93;
 export const shiftView = (s: ShiftRow) => ({
   id: s.id, name: s.name, startTime: s.startTime, endTime: s.endTime, breakMinutes: s.breakMinutes, lateGraceMinutes: s.lateGraceMinutes,
   earlyGraceMinutes: s.earlyGraceMinutes, overtimeAfterMinutes: s.overtimeAfterMinutes, minOvertimeMinutes: s.minOvertimeMinutes,
-  halfDayBelowMinutes: s.halfDayBelowMinutes, workingDays: [...s.workingDays].sort((a, b) => a - b), isActive: s.isActive, version: s.version,
+  halfDayBelowMinutes: s.halfDayBelowMinutes, workingDays: workingDaysOf(s.workingDays).sort((a, b) => a - b), isActive: s.isActive, version: s.version,
 });
 
 const assignmentInclude = {

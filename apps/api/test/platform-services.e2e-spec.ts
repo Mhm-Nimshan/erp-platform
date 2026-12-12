@@ -1,11 +1,10 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { createOwnerClient } from '../src/database/owner-client';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { MAX_OUTBOX_ATTEMPTS, OutboxDispatcher } from '../src/modules/outbox/outbox.dispatcher';
 import { OutboxRegistry, OutboxService } from '../src/modules/outbox/outbox.service';
@@ -14,7 +13,7 @@ import { SequencesService } from '../src/modules/sequences/sequences.service';
 import { SettingsService } from '../src/modules/settings/settings.service';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@plat.invalid`;
 
@@ -73,7 +72,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     put: (u: string, b: object) => agent.put(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -142,10 +141,8 @@ describe('document number sequences', () => {
     expect((await next(B, 'customer')).formatted).toBe('CUS-00001'); // other company unaffected
   });
 
-  it('protects counters from deletion by the application role', async () => {
-    await expect(prisma.withTenant({ companyId: A }, (tx) => tx.numberSequence.deleteMany())).rejects.toThrow();
-    expect(await owner.numberSequence.count({ where: { companyId: A } })).toBeGreaterThan(0);
-  });
+  // PostgreSQL revoked DELETE on number_sequences from the application role. MySQL on cPanel has a single database user, so
+  // that privilege guard no longer exists; the application never deletes counters (see docs/mysql-migration.md).
 });
 
 // ======================================================================= settings
@@ -220,8 +217,9 @@ describe('transactional outbox', () => {
   it('delivers to handlers inside the event\'s tenant context, once', async () => {
     const seen: { company: string | null; payload: unknown }[] = [];
     registry.on('test.event', 'recorder', async (tx, e) => {
-      const rows = await tx.$queryRaw<{ c: string | null }[]>`SELECT current_setting('app.company_id', true) AS c`;
-      seen.push({ company: rows[0]!.c, payload: e.payload });
+      // The tenant scope stamps the active company on rows created without one, so it reveals the context the handler ran in.
+      const probe = await tx.setting.create({ data: { key: `ctx.probe.${e.id}`, value: 1 } as never });
+      seen.push({ company: probe.companyId, payload: e.payload });
     });
     await publish('test.event', { amount: '10.50' });
     expect(await dispatcher.processPending()).toMatchObject({ done: 1, retried: 0, dead: 0 });

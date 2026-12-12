@@ -1,9 +1,9 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { BusinessRuleException } from '../../common/errors/business.exception';
 import { RequestContext, toTenant } from '../../common/auth/request-context';
 import { auditEntry, RequestMetadata } from '../../common/auth/request-meta';
 import { buildOrderBy, pageArgs, toPage } from '../../common/http/pagination';
+import { advisoryLocks } from '../../database/advisory-lock';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -220,6 +220,9 @@ export class AttendanceService {
    */
   async importPunches(ctx: RequestContext, meta: RequestMetadata, dto: ImportPunchesDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      // Two imports of overlapping files would otherwise deadlock on each other's unique-key locks. Imports are batch jobs,
+      // so one at a time per company is fine; the second waits, then reports the first one's rows as duplicates.
+      await advisoryLocks(tx, [`attendance-import:${ctx.companyId}`]);
       const { timeZone, now } = await this.compute.companyNow(tx, ctx.companyId);
       const limit = now.getTime() + (await this.skewMs(tx, ctx.companyId));
       const numbers = [...new Set(dto.punches.map((r) => r.employeeNo.trim()))];
@@ -244,13 +247,21 @@ export class AttendanceService {
         if (e.terminationDate && date > toIso(e.terminationDate)) { reject('AFTER_TERMINATION', 'The timestamp is after the termination date'); continue; }
 
         const deviceId = (r.deviceId?.trim() || defaultDevice).slice(0, 80);
-        // ON CONFLICT DO NOTHING: the unique key decides, so concurrent imports of the same file cannot double-insert.
-        const inserted = await tx.$queryRaw<{ id: string }[]>`
-          INSERT INTO attendance_punches (id, company_id, employee_id, punched_at, work_date, direction, source, device_id, created_by)
-          VALUES (${randomUUID()}::uuid, ${ctx.companyId}::uuid, ${e.id}::uuid, ${at}, ${date}::date, ${r.direction}, 'biometric', ${deviceId}, ${ctx.userId}::uuid)
-          ON CONFLICT (employee_id, punched_at, direction, device_id) DO NOTHING
-          RETURNING id`;
-        if (inserted.length === 0) {
+        // The unique key decides (employee, instant, direction, device), so concurrent imports of the same file cannot
+        // double-insert. MySQL does not abort the transaction on a duplicate-key error, so we just catch it.
+        const created = await tx.attendancePunch
+          .create({
+            data: {
+              companyId: ctx.companyId, employeeId: e.id, punchedAt: at, workDate: toDate(date), direction: r.direction,
+              source: 'biometric', deviceId, createdBy: ctx.userId,
+            },
+            select: { id: true },
+          })
+          .catch((err: unknown) => {
+            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return null;
+            throw err;
+          });
+        if (!created) {
           results.push({ ...base, status: 'duplicate' });
           continue;
         }

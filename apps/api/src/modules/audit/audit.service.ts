@@ -83,9 +83,9 @@ export class AuditService {
   /** Records a tenant entry inside the caller's transaction (commits or rolls back with the business change). */
   async recordInTx(tx: Prisma.TransactionClient, entry: AuditEntry & { companyId: string }): Promise<void> {
     const cid = entry.companyId;
-    await tx.$executeRaw`INSERT INTO audit_chain_heads (company_id, last_seq) VALUES (${cid}::uuid, 0) ON CONFLICT (company_id) DO NOTHING`;
+    await tx.$executeRaw`INSERT INTO audit_chain_heads (company_id, last_seq) VALUES (${cid}, 0) ON DUPLICATE KEY UPDATE company_id = company_id`;
     const heads = await tx.$queryRaw<{ last_seq: number; last_hash: string | null }[]>`
-      SELECT last_seq, last_hash FROM audit_chain_heads WHERE company_id = ${cid}::uuid FOR UPDATE`;
+      SELECT last_seq, last_hash FROM audit_chain_heads WHERE company_id = ${cid} FOR UPDATE`;
     const head = heads[0];
     if (!head) throw new Error('Audit chain head missing');
 
@@ -96,7 +96,7 @@ export class AuditService {
     await tx.auditLog.createMany({
       data: [{ ...row, before: json(row.before), after: json(row.after), seq, prevHash: head.last_hash, hash, createdAt }],
     });
-    await tx.$executeRaw`UPDATE audit_chain_heads SET last_seq = ${seq}, last_hash = ${hash} WHERE company_id = ${cid}::uuid`;
+    await tx.$executeRaw`UPDATE audit_chain_heads SET last_seq = ${seq}, last_hash = ${hash} WHERE company_id = ${cid}`;
   }
 
   private async recordPlatform(entry: AuditEntry): Promise<void> {

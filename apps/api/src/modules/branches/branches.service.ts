@@ -29,7 +29,7 @@ export class BranchesService {
     const where: Prisma.BranchWhereInput = {
       ...this.scope(ctx),
       ...(q.isActive !== undefined ? { isActive: q.isActive } : {}),
-      ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { code: { contains: q.q, mode: 'insensitive' } }] } : {}),
+      ...(q.q ? { OR: [{ name: { contains: q.q } }, { code: { contains: q.q } }] } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['code', 'name', 'createdAt'], 'code');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

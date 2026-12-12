@@ -1,16 +1,16 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { createOwnerClient } from '../src/database/owner-client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { asOwner } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@hr.invalid`;
 const PDF = Buffer.from('%PDF-1.4\n%contract\n');
@@ -30,7 +30,7 @@ async function cleanup() {
   const cids = (await owner.company.findMany({ where: { name: { startsWith: 'HrTest' } }, select: { id: true } })).map((c) => c.id);
   await owner.outboxEvent.deleteMany({ where: { companyId: { in: cids } } });
   await owner.document.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('employment_history', () => owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.employeeAddress.deleteMany({ where: { companyId: { in: cids } } });
   await owner.emergencyContact.deleteMany({ where: { companyId: { in: cids } } });
   await owner.department.updateMany({ where: { companyId: { in: cids } }, data: { headEmployeeId: null } });
@@ -100,7 +100,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD, companyId: who === 'leaver' ? A : undefined });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),

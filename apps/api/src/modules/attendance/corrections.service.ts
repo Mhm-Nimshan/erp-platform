@@ -123,7 +123,7 @@ export class CorrectionsService {
   // ------------------------------------------------------------------ workflow completion handlers (inside the approval transaction)
 
   private async load(tx: Tx, o: WorkflowOutcome): Promise<Row | null> {
-    await tx.$queryRaw`SELECT id FROM attendance_corrections WHERE id = ${o.entityId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM attendance_corrections WHERE id = ${o.entityId} FOR UPDATE`;
     const c = await tx.attendanceCorrection.findFirst({ where: { id: o.entityId, companyId: o.companyId }, include });
     return c && c.status === 'pending' ? c : null; // already decided or cancelled: nothing to do
   }

@@ -249,8 +249,8 @@ export class ProjectCostsService {
         ...(q.q?.trim()
           ? {
               OR: [
-                { description: { contains: q.q.trim(), mode: 'insensitive' } },
-                { reference: { contains: q.q.trim(), mode: 'insensitive' } },
+                { description: { contains: q.q.trim() } },
+                { reference: { contains: q.q.trim() } },
               ],
             }
           : {}),
@@ -331,7 +331,7 @@ export class ProjectCostsService {
   ) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       await loadManagedProject(tx, ctx, projectId);
-      await tx.$queryRaw`SELECT id FROM project_expenses WHERE id = ${expenseId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM project_expenses WHERE id = ${expenseId} FOR UPDATE`;
       const existing = await tx.projectExpense.findFirst({ where: { id: expenseId, projectId, companyId: ctx.companyId } });
       if (!existing) throw notFound('Project expense');
       if (existing.status !== 'recorded') {
@@ -402,7 +402,7 @@ export class ProjectCostsService {
   };
 
   private voidExpenseFromWorkflow = async (tx: Tx, o: WorkflowOutcome, reason: string): Promise<void> => {
-    await tx.$queryRaw`SELECT id FROM project_expenses WHERE id = ${o.entityId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM project_expenses WHERE id = ${o.entityId} FOR UPDATE`;
     const expense = await tx.projectExpense.findFirst({ where: { id: o.entityId, companyId: o.companyId } });
     if (!expense || expense.status !== 'recorded') return;
     await tx.projectExpense.update({

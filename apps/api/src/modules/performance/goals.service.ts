@@ -116,7 +116,7 @@ export class PerfGoalsService {
             ...(q.cycleId ? { cycleId: q.cycleId } : {}),
             ...(q.employeeId ? { employeeId: q.employeeId } : {}),
             ...(q.status ? { status: q.status } : {}),
-            ...(q.q ? { title: { contains: q.q, mode: 'insensitive' } } : {}),
+            ...(q.q ? { title: { contains: q.q } } : {}),
           },
         ],
       };

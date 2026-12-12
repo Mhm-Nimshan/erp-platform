@@ -1,11 +1,10 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { EmailDispatcher, MAX_DELIVERY_ATTEMPTS } from '../src/modules/notifications/email-dispatcher.service';
 import { EmailMessage, EmailTransport } from '../src/modules/notifications/email.transport';
@@ -13,7 +12,7 @@ import { NotificationsService } from '../src/modules/notifications/notifications
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@notif.invalid`;
 
@@ -100,7 +99,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),

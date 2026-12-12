@@ -243,7 +243,7 @@ export class PosService {
       ...(q.includeInactive ? {} : { isActive: true }),
       ...(q.branchId ? { branchId: q.branchId } : {}),
       ...(q.q
-        ? { OR: [{ code: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] }
+        ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['code', 'name', 'createdAt'], 'code');
@@ -335,7 +335,7 @@ export class PosService {
   async listReceiptTemplates(ctx: RequestContext, q: ListReceiptTemplatesDto) {
     const where: Prisma.PosReceiptTemplateWhereInput = {
       companyId: ctx.companyId,
-      ...(q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { name: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['name', 'format', 'isDefault', 'createdAt'], 'name');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -450,7 +450,7 @@ export class PosService {
       ...(canSeeAll ? (q.cashierId ? { cashierId: q.cashierId } : {}) : { cashierId: ctx.userId }),
       ...(q.registerId ? { registerId: q.registerId } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q ? { shiftNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { shiftNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['shiftNo', 'openedAt', 'closedAt', 'status'], '-openedAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -539,7 +539,7 @@ export class PosService {
     if (amount.lte(ZERO)) throw invalid('amount', 'amount must be positive');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const shift = await tx.posShift.findFirst({
         where: { id: shiftId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
       });
@@ -587,7 +587,7 @@ export class PosService {
 
   async closeShift(ctx: RequestContext, meta: RequestMetadata, shiftId: string, dto: CloseShiftDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const shift = await tx.posShift.findFirst({
         where: { id: shiftId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
         include: shiftInclude,
@@ -681,7 +681,7 @@ export class PosService {
 
   async reconcileShift(ctx: RequestContext, meta: RequestMetadata, shiftId: string, dto: ReconcileShiftDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_shifts WHERE id = ${shiftId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const shift = await tx.posShift.findFirst({
         where: { id: shiftId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
         include: shiftInclude,
@@ -792,7 +792,7 @@ export class PosService {
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.status ? { status: q.status } : {}),
       ...(q.syncStatus ? { syncStatus: q.syncStatus } : {}),
-      ...(q.q ? { receiptNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { receiptNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['receiptNo', 'soldAt', 'totalAmount', 'status', 'createdAt'], '-soldAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1055,7 +1055,7 @@ export class PosService {
   /** Resumes and completes a held POS cart in ONE atomic transaction. */
   async completeHeldSale(ctx: RequestContext, meta: RequestMetadata, saleId: string, dto: CompleteHeldSaleDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${saleId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${saleId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const held = await tx.posSale.findFirst({
         where: { id: saleId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
         include: saleInclude,
@@ -1201,7 +1201,7 @@ export class PosService {
 
   async voidHeldSale(ctx: RequestContext, meta: RequestMetadata, saleId: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${saleId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${saleId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const held = await tx.posSale.findFirst({
         where: { id: saleId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
         include: saleInclude,
@@ -1531,7 +1531,7 @@ export class PosService {
       ...(q.saleId ? { saleId: q.saleId } : {}),
       ...(q.shiftId ? { shiftId: q.shiftId } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q ? { refundNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { refundNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['refundNo', 'totalAmount', 'status', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1562,7 +1562,7 @@ export class PosService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${dto.saleId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${dto.saleId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const sale = await tx.posSale.findFirst({
         where: { id: dto.saleId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
         include: { ...saleInclude, refunds: { where: { status: { in: ['pending', 'approved'] } } } },
@@ -1661,7 +1661,7 @@ export class PosService {
    */
   async approveRefund(ctx: RequestContext, meta: RequestMetadata, refundId: string, dto: DecidePosRefundDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_refunds WHERE id = ${refundId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_refunds WHERE id = ${refundId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const refund = await tx.posRefund.findFirst({
         where: { id: refundId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
       });
@@ -1673,7 +1673,7 @@ export class PosService {
         throw new BusinessRuleException('SELF_APPROVAL', 'You cannot approve your own POS refund request', 403);
       }
 
-      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${refund.saleId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_sales WHERE id = ${refund.saleId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const sale = await tx.posSale.findUniqueOrThrow({
         where: { id: refund.saleId },
         include: { lines: true, refunds: { where: { status: 'approved' } } },
@@ -1818,7 +1818,7 @@ export class PosService {
 
   async rejectRefund(ctx: RequestContext, meta: RequestMetadata, refundId: string, dto: DecidePosRefundDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM pos_refunds WHERE id = ${refundId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM pos_refunds WHERE id = ${refundId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const refund = await tx.posRefund.findFirst({
         where: { id: refundId, companyId: ctx.companyId, ...strictBranchScope(ctx) },
       });

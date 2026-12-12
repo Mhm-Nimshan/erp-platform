@@ -131,8 +131,8 @@ export class PerfCatalogService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),
@@ -225,8 +225,8 @@ export class PerfCatalogService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),

@@ -80,14 +80,14 @@ export class SuppliersService {
       companyId: ctx.companyId,
       deletedAt: null,
       ...(q.status ? { status: q.status } : {}),
-      ...(q.category ? { category: { equals: q.category.trim(), mode: 'insensitive' } } : {}),
+      ...(q.category ? { category: { equals: q.category.trim() } } : {}),
       ...(q.q
         ? {
             OR: [
-              { supplierNo: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
-              { email: { contains: q.q, mode: 'insensitive' } },
-              { taxId: { contains: q.q, mode: 'insensitive' } },
+              { supplierNo: { contains: q.q } },
+              { name: { contains: q.q } },
+              { email: { contains: q.q } },
+              { taxId: { contains: q.q } },
             ],
           }
         : {}),
@@ -174,7 +174,7 @@ export class SuppliersService {
 
   async update(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateSupplierDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplier.findFirst({
         where: { id, companyId: ctx.companyId, deletedAt: null },
         include: supplierInclude,
@@ -217,7 +217,7 @@ export class SuppliersService {
 
   async softDelete(ctx: RequestContext, meta: RequestMetadata, id: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplier.findFirst({
         where: { id, companyId: ctx.companyId, deletedAt: null },
       });
@@ -263,7 +263,7 @@ export class SuppliersService {
 
   async addContact(ctx: RequestContext, meta: RequestMetadata, supplierId: string, dto: CreateSupplierContactDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const supplier = await tx.supplier.findFirst({
         where: { id: supplierId, companyId: ctx.companyId, deletedAt: null },
         select: { id: true, supplierNo: true },
@@ -311,7 +311,7 @@ export class SuppliersService {
     dto: UpdateSupplierContactDto,
   ) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const supplier = await tx.supplier.findFirst({
         where: { id: supplierId, companyId: ctx.companyId, deletedAt: null },
         select: { id: true },
@@ -358,7 +358,7 @@ export class SuppliersService {
 
   async deleteContact(ctx: RequestContext, meta: RequestMetadata, supplierId: string, contactId: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${supplierId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplierContact.findFirst({
         where: { id: contactId, supplierId, companyId: ctx.companyId },
       });

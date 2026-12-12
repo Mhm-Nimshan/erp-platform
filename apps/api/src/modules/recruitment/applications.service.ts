@@ -157,10 +157,10 @@ export class ApplicationsService {
           ...(q.q
             ? {
                 OR: [
-                  { candidate: { firstName: { contains: q.q, mode: 'insensitive' } } },
-                  { candidate: { lastName: { contains: q.q, mode: 'insensitive' } } },
-                  { vacancy: { title: { contains: q.q, mode: 'insensitive' } } },
-                  { vacancy: { vacancyNo: { contains: q.q, mode: 'insensitive' } } },
+                  { candidate: { firstName: { contains: q.q } } },
+                  { candidate: { lastName: { contains: q.q } } },
+                  { vacancy: { title: { contains: q.q } } },
+                  { vacancy: { vacancyNo: { contains: q.q } } },
                 ],
               }
             : {}),

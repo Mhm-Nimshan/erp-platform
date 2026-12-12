@@ -158,8 +158,8 @@ export class CatalogService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),
@@ -297,8 +297,8 @@ export class CatalogService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),
@@ -471,9 +471,9 @@ export class CatalogService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
-              { variants: { some: { deletedAt: null, sku: { contains: q.q, mode: 'insensitive' } } } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
+              { variants: { some: { deletedAt: null, sku: { contains: q.q } } } },
             ],
           }
         : {}),

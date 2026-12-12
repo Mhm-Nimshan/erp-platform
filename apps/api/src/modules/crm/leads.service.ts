@@ -12,6 +12,7 @@ import { notFound, versionMismatch } from '../rbac/guards';
 import { SequencesService } from '../sequences/sequences.service';
 import { SettingsService } from '../settings/settings.service';
 import { CrmConfigService } from './crm-config.service';
+import { advisoryLocks } from '../../database/advisory-lock';
 import { LeadFacts, money, nameKey, normalizeEmail, phoneKey, scoreLead } from './crm.logic';
 import { assertBranch, assertCompanyUser, branchScope, invalid, ownerScope, Tx, userName } from './crm.shared';
 import { CustomersService } from './customers.service';
@@ -125,8 +126,8 @@ export class LeadsService {
         ...(q.status ? { status: q.status } : {}), ...(q.ownerId ? { ownerId: q.ownerId } : {}), ...(q.sourceId ? { sourceId: q.sourceId } : {}),
         ...(q.campaignId ? { campaignId: q.campaignId } : {}), ...(q.branchId ? { branchId: q.branchId } : {}), ...(q.minScore !== undefined ? { score: { gte: q.minScore } } : {}),
         ...(q.q ? { OR: [
-          { firstName: { contains: q.q, mode: 'insensitive' } }, { lastName: { contains: q.q, mode: 'insensitive' } }, { companyName: { contains: q.q, mode: 'insensitive' } },
-          { email: { contains: q.q, mode: 'insensitive' } }, { leadNo: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } },
+          { firstName: { contains: q.q } }, { lastName: { contains: q.q } }, { companyName: { contains: q.q } },
+          { email: { contains: q.q } }, { leadNo: { contains: q.q } }, { phone: { contains: q.q } },
         ] } : {}),
       }],
     };
@@ -182,22 +183,22 @@ export class LeadsService {
     if (opts.customers !== false) {
       if (email) {
         const rows = await tx.crmCustomer.findMany({
-          where: { companyId, OR: [{ email: { equals: email, mode: 'insensitive' } }, { contacts: { some: { email: { equals: email, mode: 'insensitive' } } } }] }, take: 20,
+          where: { companyId, OR: [{ email: { equals: email } }, { contacts: { some: { email: { equals: email } } } }] }, take: 20,
         });
         for (const c of rows) add({ type: 'customer', id: c.id, ref: c.customerCode, name: c.name, status: c.status }, 'email');
       }
       if (phone) {
         const ids = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM crm_customers WHERE company_id = ${companyId}::uuid AND right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9) = ${phone}
+          SELECT id FROM crm_customers WHERE company_id = ${companyId} AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', ''), 9) = ${phone}
           UNION
-          SELECT customer_id AS id FROM crm_customer_contacts WHERE company_id = ${companyId}::uuid AND right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9) = ${phone}
+          SELECT customer_id AS id FROM crm_customer_contacts WHERE company_id = ${companyId} AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', ''), 9) = ${phone}
           LIMIT 20`;
         const rows = await tx.crmCustomer.findMany({ where: { companyId, id: { in: ids.map((r) => r.id) } } });
         for (const c of rows) add({ type: 'customer', id: c.id, ref: c.customerCode, name: c.name, status: c.status }, 'phone');
       }
       const names = [f.companyName?.trim(), f.firstName && f.lastName ? `${f.firstName.trim()} ${f.lastName.trim()}` : null].filter((x): x is string => !!x);
       if (names.length) {
-        const rows = await tx.crmCustomer.findMany({ where: { companyId, OR: names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })) }, take: 20 });
+        const rows = await tx.crmCustomer.findMany({ where: { companyId, OR: names.map((n) => ({ name: { equals: n } })) }, take: 20 });
         for (const c of rows) add({ type: 'customer', id: c.id, ref: c.customerCode, name: c.name, status: c.status }, 'name');
       }
     }
@@ -210,7 +211,7 @@ export class LeadsService {
       normalizeEmail(f.email) ? `e:${normalizeEmail(f.email)}` : null, phoneKey(f.phone) ? `p:${phoneKey(f.phone)}` : null,
       f.firstName && f.lastName ? `n:${nameKey(f.firstName, f.lastName, f.companyName)}` : null,
     ].filter((k): k is string => k !== null).sort();
-    for (const k of keys) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`crm-lead:${companyId}:${k}`}, 0))`;
+    await advisoryLocks(tx, keys.map((k) => `crm-lead:${companyId}:${k}`));
   }
 
   private duplicateError(cands: DuplicateCandidate[]): HttpException {
@@ -358,7 +359,7 @@ export class LeadsService {
    */
   async convert(ctx: RequestContext, meta: RequestMetadata, id: string, dto: ConvertLeadDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM crm_leads WHERE id = ${id}::uuid FOR UPDATE`;
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM crm_leads WHERE id = ${id} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Lead');
       const lead = await this.load(tx, ctx, id);
       if (lead.status === 'converted') throw new BusinessRuleException('LEAD_ALREADY_CONVERTED', 'This lead has already been converted', 409);

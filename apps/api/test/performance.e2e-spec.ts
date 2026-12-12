@@ -1,19 +1,19 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { PerfAppraisalsService } from '../src/modules/performance/appraisals.service';
 import { anonymousOrderKey } from '../src/modules/performance/performance.logic';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { asOwner } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@performance.invalid`;
 const PDF = Buffer.from('%PDF-1.4\n%certificate\n');
@@ -54,7 +54,7 @@ async function cleanup() {
   await owner.setting.deleteMany({ where: { companyId: { in: cids } } });
   await owner.notificationDelivery.deleteMany({ where: { companyId: { in: cids } } });
   await owner.notification.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('employment_history', () => owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.employee.updateMany({ where: { companyId: { in: cids } }, data: { managerId: null } });
   await owner.employee.deleteMany({ where: { companyId: { in: cids } } });
   await owner.department.deleteMany({ where: { companyId: { in: cids } } });
@@ -82,7 +82,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -674,17 +674,17 @@ describe('4. Appraisal lifecycle, visibility gating, DB triggers, reminders, and
 
     // DB trigger prevents mutating a finalized appraisal's scores even as table owner
     await expect(
-      owner.$executeRaw`UPDATE performance_appraisals SET final_score = 1.00 WHERE id = ${aprId}::uuid`,
+      owner.$executeRaw`UPDATE performance_appraisals SET final_score = 1.00 WHERE id = ${aprId}`,
     ).rejects.toThrow(/finalised appraisal cannot be changed/);
 
     // DB trigger & grants prevent editing append-only history
     const histRow = await owner.perfAppraisalHistory.findFirstOrThrow({ where: { appraisalId: aprId } });
     await expect(
-      owner.$executeRaw`UPDATE performance_appraisal_history SET note = 'tampered' WHERE id = ${histRow.id}::uuid`,
+      owner.$executeRaw`UPDATE performance_appraisal_history SET note = 'tampered' WHERE id = ${histRow.id}`,
     ).rejects.toThrow(/append-only/);
     await expect(
       app.get(PrismaService).withTenant({ companyId: A }, (tx) =>
-        tx.$executeRaw`DELETE FROM performance_appraisal_history WHERE id = ${histRow.id}::uuid`,
+        tx.$executeRaw`DELETE FROM performance_appraisal_history WHERE id = ${histRow.id}`,
       ),
     ).rejects.toThrow();
 

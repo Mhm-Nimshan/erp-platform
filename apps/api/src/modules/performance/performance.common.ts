@@ -33,7 +33,7 @@ export const ownEmployee = (tx: Tx, ctx: RequestContext) => tx.employee.findFirs
 
 /** Serialises changes that must not race for one employee (goal weights). */
 export async function lockEmployee(tx: Tx, id: string): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id} FOR UPDATE`;
 }
 
 export const inBranchScope = (ctx: RequestContext, branchId: string): boolean => !ctx.branchIds || ctx.branchIds.includes(branchId);

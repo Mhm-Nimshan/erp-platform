@@ -114,8 +114,8 @@ export class JournalsService {
       ...(q.q
         ? {
             OR: [
-              { entryNo: { contains: q.q, mode: 'insensitive' } },
-              { description: { contains: q.q, mode: 'insensitive' } },
+              { entryNo: { contains: q.q } },
+              { description: { contains: q.q } },
             ],
           }
         : {}),
@@ -283,7 +283,7 @@ export class JournalsService {
   async post(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PostJournalDto = {}) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM journal_entries WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM journal_entries WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Journal entry');
 
       const entry = await tx.journalEntry.findUniqueOrThrow({
@@ -483,7 +483,7 @@ export class JournalsService {
     opts: { reversalDate?: Date; description?: string; actorUserId?: string | null; meta?: RequestMetadata } = {},
   ) {
     const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM journal_entries WHERE id = ${originalId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+      SELECT id FROM journal_entries WHERE id = ${originalId} AND company_id = ${companyId} FOR UPDATE`;
     if (locked.length === 0) throw notFound('Journal entry');
 
     const original = await tx.journalEntry.findUniqueOrThrow({

@@ -65,7 +65,7 @@ export class LeaveService {
   }
 
   private async lockEmployee(tx: Tx, id: string): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id} FOR UPDATE`;
   }
 
   private async ownEmployee(tx: Tx, ctx: RequestContext) {
@@ -219,7 +219,7 @@ export class LeaveService {
 
   /** Deducts the days and marks the request approved. Shared by auto-approval and the workflow completion handler. */
   private async approveInTx(tx: Tx, requestId: string, companyId: string): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM leave_requests WHERE id = ${requestId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM leave_requests WHERE id = ${requestId} FOR UPDATE`;
     const req = await tx.leaveRequest.findFirst({ where: { id: requestId, companyId }, include: { leaveType: true } });
     if (!req || req.status !== 'pending') return; // already decided or cancelled: nothing to do
     const year = req.startDate.getUTCFullYear();
@@ -269,7 +269,7 @@ export class LeaveService {
     if (found.status !== 'approved') throw new BusinessRuleException('INVALID_STATE', `A ${found.status} request cannot be cancelled`, 409);
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM leave_requests WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM leave_requests WHERE id = ${id} FOR UPDATE`;
       const req = await tx.leaveRequest.findFirstOrThrow({ where: { id, companyId: ctx.companyId } });
       if (req.status !== 'approved') throw new BusinessRuleException('INVALID_STATE', `A ${req.status} request cannot be cancelled`, 409);
       const now = await this.companyNow(tx, ctx.companyId);

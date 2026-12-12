@@ -1,0 +1,140 @@
+name: Deploy to cPanel
+
+# Runs automatically after CI succeeds on main, or by hand (Actions > Deploy to cPanel > Run workflow).
+# Setup guide: docs/deploy-cpanel.md
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to deploy
+        type: choice
+        options: [all, api, web]
+        default: all
+
+permissions: { contents: read }
+
+# Never run two deploys at once, and never cancel one half way through.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # For workflow_run, only deploy when CI actually passed.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Create this environment in Settings > Environments to hold the secrets below (and optionally require approval).
+    environment: production
+    env:
+      TARGET: ${{ github.event.inputs.target || 'all' }}
+      # Public URL of the API, e.g. https://api.example.com (baked into the web build)
+      API_URL: ${{ vars.API_URL }}
+      # Absolute paths of the two Node.js application roots on the server, e.g. /home/cpuser/erp-api
+      API_DIR: ${{ vars.CPANEL_API_DIR }}
+      WEB_DIR: ${{ vars.CPANEL_WEB_DIR }}
+      # tunnel (default): run migrations from this runner through an SSH tunnel to the server's MySQL
+      # server: run them on the cPanel server over SSH (use when the host blocks SSH port forwarding)
+      # skip: do not migrate (apply the SQL by hand in phpMyAdmin)
+      MIGRATION_MODE: ${{ vars.MIGRATION_MODE || 'tunnel' }}
+      # Only for MIGRATION_MODE=server: the command from cPanel > Setup Node.js App > "Enter to the virtual environment"
+      NODE_ACTIVATE: ${{ vars.CPANEL_NODE_ACTIVATE }}
+      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+    steps:
+      - name: Check configuration
+        run: |
+          missing=0
+          for v in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS API_URL API_DIR WEB_DIR; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not set (see docs/deploy-cpanel.md, section GitHub secrets and variables)"; missing=1; fi
+          done
+          exit $missing
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build release
+        run: scripts/build-release.sh "$TARGET"
+
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CFG
+          Host cpanel
+            HostName ${SSH_HOST}
+            User ${SSH_USER}
+            Port ${SSH_PORT}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          CFG
+          ssh cpanel 'echo "SSH OK on $(hostname)"'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+
+      # ---- 1. database migrations (before the new code goes live) -----------------------------------------------
+      - name: Migrate database (tunnel)
+        if: env.MIGRATION_MODE == 'tunnel' && env.TARGET != 'web'
+        run: |
+          # The secret URL must point at 127.0.0.1:3307, e.g. mysql://cpuser_erp:PASSWORD@127.0.0.1:3307/cpuser_erp
+          ssh -f -N -o ExitOnForwardFailure=yes -L 3307:127.0.0.1:3306 cpanel
+          pnpm --filter @erp/api exec prisma migrate deploy
+          # keep the permission catalogue and system roles in step with the release (idempotent; creates no demo data)
+          pnpm --filter @erp/api bootstrap
+        env:
+          DATABASE_MIGRATOR_URL: ${{ secrets.DEPLOY_DATABASE_URL }}
+
+      # ---- 2. upload -------------------------------------------------------------------------------------------
+      - name: Upload API
+        if: env.TARGET != 'web'
+        run: |
+          rsync -az --delete release/api/app/ "cpanel:$API_DIR/app-next/"
+          rsync -az release/api/app.js "cpanel:$API_DIR/app.js"
+      - name: Upload web
+        if: env.TARGET != 'api'
+        run: |
+          rsync -az --delete release/web/app/ "cpanel:$WEB_DIR/app-next/"
+          rsync -az release/web/app.js "cpanel:$WEB_DIR/app.js"
+
+      # ---- 2b. migrations on the server (needs the uploaded prisma folder) ---------------------------------------
+      - name: Migrate database (on the server)
+        if: env.MIGRATION_MODE == 'server' && env.TARGET != 'web'
+        run: |
+          [ -n "$NODE_ACTIVATE" ] || { echo "::error::Set repository variable CPANEL_NODE_ACTIVATE for MIGRATION_MODE=server"; exit 1; }
+          ssh cpanel "$NODE_ACTIVATE && cd '$API_DIR/app-next' && npx --yes prisma@7.10.1 migrate deploy"
+
+      # ---- 3. switch over: swap the folders, then restart Passenger by touching tmp/restart.txt ------------------
+      - name: Activate
+        run: |
+          swap() { # $1 = application root
+            ssh cpanel "set -e; cd '$1'; rm -rf app-prev; [ -d app ] && mv app app-prev || true; mv app-next app; mkdir -p tmp; touch tmp/restart.txt"
+          }
+          if [ "$TARGET" != "web" ]; then swap "$API_DIR"; fi
+          if [ "$TARGET" != "api" ]; then swap "$WEB_DIR"; fi
+
+      # ---- 4. verify ---------------------------------------------------------------------------------------------
+      - name: Health check
+        run: |
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors --max-time 30 \
+            "${API_URL%/}/api/v1/health/ready"
+          echo

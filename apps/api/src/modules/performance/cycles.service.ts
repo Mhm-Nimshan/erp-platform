@@ -136,7 +136,7 @@ export class PerfCyclesService {
     const where: Prisma.PerfCycleWhereInput = {
       ...(q.status ? { status: q.status } : hr ? {} : { status: { in: ['open', 'closed'] } }),
       ...(!hr && q.status === 'draft' ? { status: '__none__' } : {}),
-      ...(q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { name: { contains: q.q } } : {}),
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const items = await tx.perfCycle.findMany({
@@ -307,7 +307,7 @@ export class PerfCyclesService {
   async open(ctx: RequestContext, meta: RequestMetadata, id: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       // Lock the cycle row so simultaneous open requests cannot race.
-      await tx.$queryRaw`SELECT id FROM performance_cycles WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM performance_cycles WHERE id = ${id} FOR UPDATE`;
       const cycle = await tx.perfCycle.findFirst({ where: { id }, include: cycleInclude });
       if (!cycle) throw notFound('Cycle');
       if (cycle.status !== 'draft') {
@@ -394,7 +394,7 @@ export class PerfCyclesService {
 
   async close(ctx: RequestContext, meta: RequestMetadata, id: string, dto: CloseCycleDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM performance_cycles WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM performance_cycles WHERE id = ${id} FOR UPDATE`;
       const cycle = await tx.perfCycle.findFirst({ where: { id } });
       if (!cycle) throw notFound('Cycle');
       if (cycle.status !== 'open') {

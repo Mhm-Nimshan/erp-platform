@@ -167,8 +167,8 @@ export class VacanciesService {
           ...(q.q
             ? {
                 OR: [
-                  { title: { contains: q.q, mode: 'insensitive' } },
-                  { vacancyNo: { contains: q.q, mode: 'insensitive' } },
+                  { title: { contains: q.q } },
+                  { vacancyNo: { contains: q.q } },
                 ],
               }
             : {}),
@@ -464,7 +464,7 @@ export class VacanciesService {
   // ------------------------------------------------------- workflow callbacks
 
   onWorkflowApproved = async (tx: Tx, o: WorkflowOutcome): Promise<void> => {
-    await tx.$queryRaw`SELECT id FROM vacancies WHERE id = ${o.entityId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM vacancies WHERE id = ${o.entityId} FOR UPDATE`;
     const v = await tx.vacancy.findFirst({ where: { id: o.entityId, companyId: o.companyId } });
     if (!v || v.status !== 'pending_approval') return;
     await tx.vacancy.update({

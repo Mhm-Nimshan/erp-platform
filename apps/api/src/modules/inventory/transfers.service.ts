@@ -119,7 +119,7 @@ export class TransfersService {
       ...(q.fromWarehouseId ? { fromWarehouseId: q.fromWarehouseId } : {}),
       ...(q.toWarehouseId ? { toWarehouseId: q.toWarehouseId } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q ? { transferNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { transferNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['transferNo', 'status', 'createdAt', 'dispatchedAt', 'receivedAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -192,7 +192,7 @@ export class TransfersService {
 
   async update(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateTransferDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.stockTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,
@@ -242,7 +242,7 @@ export class TransfersService {
   /** Step 1: Dispatch issues stock from source warehouse, locks in unitCost per line, marks `in_transit`. */
   async dispatch(ctx: RequestContext, meta: RequestMetadata, id: string, dto: TransferActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.stockTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,
@@ -314,7 +314,7 @@ export class TransfersService {
   /** Step 2: Receive posts stock into destination warehouse preserving the dispatched weighted-average cost. */
   async receive(ctx: RequestContext, meta: RequestMetadata, id: string, dto: TransferActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.stockTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,
@@ -383,7 +383,7 @@ export class TransfersService {
   /** Cancels a draft transfer. Dispatched or received transfers cannot be cancelled. */
   async cancel(ctx: RequestContext, meta: RequestMetadata, id: string, dto: TransferActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.stockTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,

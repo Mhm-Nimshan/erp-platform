@@ -47,12 +47,19 @@ export class SequencesService {
       ? new Intl.DateTimeFormat('en', { timeZone: company.timezone, year: 'numeric' }).format(at)
       : '';
 
-    const rows = await tx.$queryRaw<{ value: number }[]>`
-      INSERT INTO number_sequences (id, company_id, key, period, next_value)
-      VALUES (${randomUUID()}::uuid, ${companyId}::uuid, ${key}, ${period}, 2)
-      ON CONFLICT (company_id, key, period) DO UPDATE SET next_value = number_sequences.next_value + 1
-      RETURNING next_value - 1 AS value`;
-    const value = rows[0]!.value;
+    // MySQL has no INSERT ... RETURNING: make sure the counter row exists (taking its row lock), read it, bump it.
+    // The lock is held until the caller's transaction ends, so concurrent allocators queue exactly as before.
+    await tx.$executeRaw`
+      INSERT INTO number_sequences (id, company_id, \`key\`, period, next_value)
+      VALUES (${randomUUID()}, ${companyId}, ${key}, ${period}, 1)
+      ON DUPLICATE KEY UPDATE next_value = next_value`;
+    const rows = await tx.$queryRaw<{ next_value: number }[]>`
+      SELECT next_value FROM number_sequences
+      WHERE company_id = ${companyId} AND \`key\` = ${key} AND period = ${period} FOR UPDATE`;
+    const value = Number(rows[0]!.next_value);
+    await tx.$executeRaw`
+      UPDATE number_sequences SET next_value = ${value + 1}
+      WHERE company_id = ${companyId} AND \`key\` = ${key} AND period = ${period}`;
     return { value, formatted: formatNumber(prefix, period, padding, value) };
   }
 

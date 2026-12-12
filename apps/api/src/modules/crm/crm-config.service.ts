@@ -37,7 +37,7 @@ export class CrmConfigService {
   // ----------------------------------------------------- code/name catalogues
 
   private async listCodeName(ctx: RequestContext, q: ListConfigDto, kind: 'source' | 'category') {
-    const where = { ...(q.includeInactive ? {} : { isActive: true }), ...(q.q ? { OR: [{ code: { contains: q.q, mode: 'insensitive' as const } }, { name: { contains: q.q, mode: 'insensitive' as const } }] } : {}) };
+    const where = { ...(q.includeInactive ? {} : { isActive: true }), ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] } : {}) };
     const orderBy = buildOrderBy(q.sort, ['code', 'name'], 'name');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const [items, total] = kind === 'source'
@@ -199,7 +199,7 @@ export class CrmConfigService {
   }
 
   private async lockPipeline(tx: Tx, id: string): Promise<void> {
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM crm_pipelines WHERE id = ${id}::uuid FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM crm_pipelines WHERE id = ${id} FOR UPDATE`;
     if (rows.length === 0) throw notFound('Pipeline');
   }
 
