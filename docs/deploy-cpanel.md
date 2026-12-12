@@ -29,6 +29,7 @@ push to main → CI (lint, typecheck, tests on MySQL 8 AND MariaDB 10.11, build)
 | **SSH access** | cPanel → Security → *SSH Access* | Ask the host to enable it. Without SSH see §11. |
 | **MySQL 8 or MariaDB 10.6+** | cPanel → Databases → MySQL Databases; phpMyAdmin shows the version | MySQL 5.7 and MariaDB before 10.6 are too old (the schema relies on enforced CHECK constraints, `SKIP LOCKED` and `REGEXP_REPLACE`). |
 | `rsync` on the server | `ssh you@host rsync --version` | Ask the host, or use §11. |
+| Linux x86-64 server | `uname -m` over SSH prints `x86_64` | The release is built on GitHub's Linux x64 runners and contains native modules (argon2); other CPU types are not supported by the workflow. |
 | Enough memory | The apps need roughly 300 to 500 MB each while running. | Shared plans with a 512 MB / 1 GB limit may kill them (503 or restarts). Choose a plan with more, or a VPS. |
 
 You also need two (sub)domains, for example `erp.example.com` (web) and `api.example.com` (API), both with HTTPS.

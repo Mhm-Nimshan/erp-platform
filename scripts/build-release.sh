@@ -23,6 +23,7 @@ build_api() {
   # --legacy: a flat, real-file node_modules (no pnpm symlink store), which is what Passenger/CloudLinux expects
   pnpm --filter @erp/api deploy --prod --legacy "$OUT/api/app"
   rm -rf "$OUT/api/app/src" "$OUT/api/app/test" "$OUT/api/app/dist"
+  rm -f "$OUT/api/app/prisma.config.ts" "$OUT/api/app/eslint.config.mjs" "$OUT/api/app/jest.config.js" "$OUT/api/app"/tsconfig*.json
   cp -r apps/api/dist "$OUT/api/app/dist"
   cp deploy/cpanel/prisma.config.js "$OUT/api/app/prisma.config.js"
   cp deploy/cpanel/api.app.js "$OUT/api/app.js"

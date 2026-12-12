@@ -87,7 +87,7 @@ async function cleanup() {
   await owner.attendanceRecord.deleteMany({ where: { companyId: { in: cids } } });
   const restorePunches = await triggersOff(['attendance_punches']); // raw punches are append-only; teardown drops the guard briefly
   try {
-    await owner.attendancePunch.deleteMany({ where: { companyId: { in: cids } } });
+    await asOwner('attendance_punches', () => owner.attendancePunch.deleteMany({ where: { companyId: { in: cids } } }));
   } finally {
     await restorePunches();
   }

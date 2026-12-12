@@ -1,7 +1,7 @@
 /** DB-level guarantees for the core security tables. Seeds as owner, asserts as the runtime role. */
 import { createOwnerClient } from '../src/database/owner-client';
 import { PrismaService } from '../src/database/prisma.service';
-import { triggersOff } from './trigger-tools';
+import { asOwner, triggersOff } from './trigger-tools';
 
 const owner = createOwnerClient();
 const app = new PrismaService(process.env.DATABASE_URL);
@@ -14,7 +14,7 @@ async function cleanup() {
   // audit_logs is append-only by design; tests tag rows and the owner role removes them by disabling the trigger.
   const restore = await triggersOff(['audit_logs']);
   try {
-    await owner.auditLog.deleteMany({ where: { module: 'test' } });
+    await asOwner('audit_logs', () => owner.auditLog.deleteMany({ where: { module: 'test' } }));
   } finally {
     await restore();
   }
@@ -51,16 +51,14 @@ describe('users constraints', () => {
   });
 });
 
-describe('roles row level security', () => {
+describe('roles tenant scope', () => {
   const names = (rows: { name: string }[]) => rows.map((r) => r.name).filter((n) => n.startsWith('T-')).sort();
 
   it('tenant sees system roles plus only its own roles', async () => {
     expect(names(await app.withTenant({ companyId: a }, (tx) => tx.role.findMany()))).toEqual(['T-A-only', 'T-System']);
     expect(names(await app.withTenant({ companyId: b }, (tx) => tx.role.findMany()))).toEqual(['T-B-only', 'T-System']);
   });
-  it('with no tenant only system roles are visible (fails closed)', async () => {
-    expect(names(await app.role.findMany())).toEqual(['T-System']);
-  });
+  // (PostgreSQL also showed only system roles to a connection with no tenant; MySQL cannot, access is always through withTenant.)
   it('tenant cannot create a system role or a role for another company', async () => {
     await expect(app.withTenant({ companyId: a }, (tx) => tx.role.create({ data: { companyId: null, name: 'T-evil-sys' } }))).rejects.toThrow();
     await expect(app.withTenant({ companyId: a }, (tx) => tx.role.create({ data: { companyId: b, name: 'T-evil-b' } }))).rejects.toThrow();

@@ -10,6 +10,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Parses `mysql://user:password@host:3306/database?connection_limit=10` (the password may be URL-encoded, which
  * matters for generated cPanel passwords full of symbols) into a driver config.
  */
+/**
+ * Text protocol (`query`) instead of prepared statements (`execute`): MySQL refuses SAVEPOINT / RELEASE SAVEPOINT / DDL in the
+ * prepared-statement protocol, and the services use savepoints to retry a failed posting without aborting the transaction.
+ */
+export const ADAPTER_OPTIONS = { useTextProtocol: true } as const;
+
 export function parseDatabaseUrl(connectionString: string) {
   const url = new URL(connectionString);
   if (url.protocol !== 'mysql:' && url.protocol !== 'mariadb:') {
@@ -48,7 +54,7 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
   private readonly scoped = new Map<string, ScopedClient>();
 
   constructor(connectionString: string = process.env.DATABASE_URL ?? '') {
-    super({ adapter: new PrismaMariaDb(parseDatabaseUrl(connectionString)) });
+    super({ adapter: new PrismaMariaDb(parseDatabaseUrl(connectionString), ADAPTER_OPTIONS) });
   }
 
   private scopedFor(companyId: string): ScopedClient {

@@ -155,6 +155,7 @@ describe('Manufacturing module (e2e)', () => {
       // Raw material 1: Timber (cost 10.00/kg)
       const pTimber = await mgr.post('/inventory/products', {
         code: 'RM-TIMBER',
+        productType: 'raw_material',
         name: 'Oak Timber',
         unitId: ids.uKg,
         costPrice: '10.0000',
@@ -166,6 +167,7 @@ describe('Manufacturing module (e2e)', () => {
       // Raw material 2: Screws (cost 0.50/ea)
       const pScrew = await mgr.post('/inventory/products', {
         code: 'RM-SCREW',
+        productType: 'raw_material',
         name: 'Steel Screws',
         unitId: ids.uEa,
         costPrice: '0.5000',

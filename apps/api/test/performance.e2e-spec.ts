@@ -42,7 +42,7 @@ async function cleanup() {
   await owner.document.deleteMany({ where: { companyId: { in: cids } } });
   await owner.trainingRecord.deleteMany({ where: { companyId: { in: cids } } });
   await owner.perfFeedback.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.perfAppraisalHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('performance_appraisal_history', () => owner.perfAppraisalHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.perfAppraisalRating.deleteMany({ where: { companyId: { in: cids } } });
   await owner.perfAppraisal.deleteMany({ where: { companyId: { in: cids } } });
   await owner.perfGoal.deleteMany({ where: { companyId: { in: cids } } });

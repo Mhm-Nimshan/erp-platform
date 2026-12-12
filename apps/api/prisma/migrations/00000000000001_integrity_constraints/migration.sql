@@ -71,7 +71,7 @@ ALTER TABLE `crm_customers` ADD CONSTRAINT `crm_customers_status_valid` CHECK ((
 ALTER TABLE `crm_customers` ADD CONSTRAINT `crm_customers_terms_valid` CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 3650)));
 ALTER TABLE `crm_customers` ADD CONSTRAINT `crm_customers_type_valid` CHECK ((type IN ('individual', 'business')));
 ALTER TABLE `crm_customer_addresses` ADD CONSTRAINT `crm_customer_addresses_type_valid` CHECK ((type IN ('billing', 'shipping')));
-ALTER TABLE `crm_pipeline_stages` ADD CONSTRAINT `crm_pipeline_stages_position_valid` CHECK (("position" >= 1));
+ALTER TABLE `crm_pipeline_stages` ADD CONSTRAINT `crm_pipeline_stages_position_valid` CHECK ((`position` >= 1));
 ALTER TABLE `crm_pipeline_stages` ADD CONSTRAINT `crm_pipeline_stages_probability_valid` CHECK (((probability >= 0) AND (probability <= 100)));
 ALTER TABLE `crm_opportunities` ADD CONSTRAINT `crm_opportunities_closed_consistent` CHECK (((status = 'open') = (closed_at IS NULL)));
 ALTER TABLE `crm_opportunities` ADD CONSTRAINT `crm_opportunities_lost_reason` CHECK (((status <> 'lost') OR (close_reason IS NOT NULL)));
@@ -93,7 +93,7 @@ ALTER TABLE `crm_tickets` ADD CONSTRAINT `crm_tickets_status_valid` CHECK ((stat
 ALTER TABLE `crm_ticket_comments` ADD CONSTRAINT `crm_ticket_comments_body_present` CHECK ((CHAR_LENGTH(TRIM(body)) > 0));
 ALTER TABLE `recruitment_stages` ADD CONSTRAINT `recruitment_stages_code_valid` CHECK ((code COLLATE utf8mb4_bin REGEXP '^[a-z][a-z0-9_]{1,39}$'));
 ALTER TABLE `recruitment_stages` ADD CONSTRAINT `recruitment_stages_kind_valid` CHECK ((kind IN ('initial', 'in_progress', 'hired', 'rejected')));
-ALTER TABLE `recruitment_stages` ADD CONSTRAINT `recruitment_stages_position_valid` CHECK (("position" >= 0));
+ALTER TABLE `recruitment_stages` ADD CONSTRAINT `recruitment_stages_position_valid` CHECK ((`position` >= 0));
 ALTER TABLE `vacancies` ADD CONSTRAINT `vacancies_employment_type_valid` CHECK ((employment_type IN ('permanent', 'contract', 'probation', 'intern', 'part_time')));
 ALTER TABLE `vacancies` ADD CONSTRAINT `vacancies_filled_valid` CHECK (((filled_count >= 0) AND (filled_count <= headcount)));
 ALTER TABLE `vacancies` ADD CONSTRAINT `vacancies_headcount_valid` CHECK (((headcount >= 1) AND (headcount <= 1000)));
