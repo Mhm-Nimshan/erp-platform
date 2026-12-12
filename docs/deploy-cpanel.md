@@ -18,7 +18,7 @@ GitHub Actions does everything after the one-time setup: every merge to `main` r
 
 ```
 push to main → CI (lint, typecheck, tests on MySQL 8 AND MariaDB 10.11, build)
-            → Deploy (build release → migrate DB → rsync → swap folders → restart → health check)
+            → Deploy (build release → migrate DB → upload (rsync or tar over SSH) → swap folders → restart → health check)
 ```
 
 ### What your hosting plan must provide
@@ -28,7 +28,7 @@ push to main → CI (lint, typecheck, tests on MySQL 8 AND MariaDB 10.11, build)
 | **Setup Node.js App** in cPanel (CloudLinux Node.js Selector / Passenger) with **Node 22** | cPanel → Software → *Setup Node.js App* → Create Application → Node.js version list | Ask the host to enable Node 22 (the code needs 22+). Without Node hosting the app cannot run on cPanel at all; use a VPS (`docker-compose.yml`). |
 | **SSH access** | cPanel → Security → *SSH Access* | Ask the host to enable it. Without SSH see §11. |
 | **MySQL 8 or MariaDB 10.6+** | cPanel → Databases → MySQL Databases; phpMyAdmin shows the version | MySQL 5.7 and MariaDB before 10.6 are too old (the schema relies on enforced CHECK constraints, `SKIP LOCKED` and `REGEXP_REPLACE`). |
-| `rsync` on the server | `ssh you@host rsync --version` | Ask the host, or use §11. |
+| `rsync` on the server (optional) | `ssh you@host rsync --version` | Not required: without it the workflow streams a `tar` archive over SSH instead. |
 | Linux x86-64 server | `uname -m` over SSH prints `x86_64` | The release is built on GitHub's Linux x64 runners and contains native modules (argon2); other CPU types are not supported by the workflow. |
 | Enough memory | The apps need roughly 300 to 500 MB each while running. | Shared plans with a 512 MB / 1 GB limit may kill them (503 or restarts). Choose a plan with more, or a VPS. |
 
@@ -257,7 +257,7 @@ The database guards that PostgreSQL did with constraints (append-only audit/jour
 
 * **No SSH at all**: run `scripts/build-release.sh` on your computer (`API_URL=https://api.example.com scripts/build-release.sh`), zip `release/api/app` and `release/web/app`, upload and extract them with cPanel File Manager into `erp-api/app` and `erp-web/app` (plus `release/*/app.js`), then press *Restart* on each Node.js App page. Run the migrations from your computer: add your IP in cPanel → *Remote MySQL*, then
   `DATABASE_MIGRATOR_URL="mysql://cpuser_erp:PASSWORD@yourserver:3306/cpuser_erp" pnpm --filter @erp/api exec prisma migrate deploy` and set `MIGRATION_MODE=skip` if you still use the workflow for other parts.
-* **SSH works but no rsync**: ask the host to install it; there is no scp fallback in the workflow.
+* **SSH works but no rsync**: nothing to do; the workflow detects it and uses `tar` over SSH.
 
 ## 12. Checklist
 

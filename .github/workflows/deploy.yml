@@ -105,16 +105,19 @@ jobs:
           DATABASE_MIGRATOR_URL: ${{ secrets.DEPLOY_DATABASE_URL }}
 
       # ---- 2. upload -------------------------------------------------------------------------------------------
+      # Uses rsync when the server has it, otherwise streams a tar archive over SSH (tar exists on every Linux server).
       - name: Upload API
         if: env.TARGET != 'web'
         run: |
-          rsync -az --delete release/api/app/ "cpanel:$API_DIR/app-next/"
-          rsync -az release/api/app.js "cpanel:$API_DIR/app.js"
+          source scripts/ci-upload.sh
+          upload_dir release/api/app "$API_DIR/app-next"
+          upload_file release/api/app.js "$API_DIR/app.js"
       - name: Upload web
         if: env.TARGET != 'api'
         run: |
-          rsync -az --delete release/web/app/ "cpanel:$WEB_DIR/app-next/"
-          rsync -az release/web/app.js "cpanel:$WEB_DIR/app.js"
+          source scripts/ci-upload.sh
+          upload_dir release/web/app "$WEB_DIR/app-next"
+          upload_file release/web/app.js "$WEB_DIR/app.js"
 
       # ---- 2b. migrations on the server (needs the uploaded prisma folder) ---------------------------------------
       - name: Migrate database (on the server)
