@@ -71,6 +71,18 @@ jobs:
 
       - name: Configure SSH
         run: |
+          # Secrets are often pasted with stray whitespace, a CR, "https://" or ":port". Clean them, then fail with a clear reason.
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+          raw_host="$SSH_HOST"
+          SSH_HOST=$(clean "$raw_host"); SSH_USER=$(clean "$SSH_USER"); SSH_PORT=$(clean "$SSH_PORT")
+          SSH_HOST=${SSH_HOST#*://}; SSH_HOST=${SSH_HOST%%/*}; SSH_HOST=${SSH_HOST%@*}; SSH_HOST=${SSH_HOST##*@}
+          if [[ "$SSH_HOST" =~ ^(.+):[0-9]+$ ]]; then SSH_HOST=${BASH_REMATCH[1]}; fi
+          echo "SSH_HOST length: raw=${#raw_host} cleaned=${#SSH_HOST}; has whitespace: $([[ "$raw_host" =~ [[:space:]] ]] && echo yes || echo no); has scheme: $([[ "$raw_host" == *://* ]] && echo yes || echo no)"
+          if ! getent hosts "$SSH_HOST" >/dev/null; then
+            echo "::error::The SSH_HOST secret does not resolve in DNS. Set it to a bare host name or IP (e.g. server.example.com), with no https://, no port, no spaces. Use the server name from cPanel > Server Information, or your domain's A record."
+            exit 1
+          fi
+          [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || { echo "::error::SSH_PORT must be a number (leave the secret unset for 22)"; exit 1; }
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
