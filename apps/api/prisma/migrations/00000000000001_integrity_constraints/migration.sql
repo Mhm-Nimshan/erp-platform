@@ -220,7 +220,7 @@ ALTER TABLE `project_task_dependencies` ADD CONSTRAINT `project_task_dependencie
 ALTER TABLE `project_budget_lines` ADD CONSTRAINT `project_budget_lines_amount_valid` CHECK ((amount >= 0));
 ALTER TABLE `project_budget_lines` ADD CONSTRAINT `project_budget_lines_category_valid` CHECK ((category IN ('labour', 'materials', 'travel', 'subcontract', 'other')));
 ALTER TABLE `project_cost_rates` ADD CONSTRAINT `project_cost_rates_rate_valid` CHECK ((hourly_rate >= 0));
-ALTER TABLE `timesheets` ADD CONSTRAINT `timesheets_period_valid` CHECK (((period_end >= period_start) AND ((period_end - period_start) <= 30)));
+ALTER TABLE `timesheets` ADD CONSTRAINT `timesheets_period_valid` CHECK (((period_end >= period_start) AND (DATEDIFF(period_end, period_start) <= 30)));
 ALTER TABLE `timesheets` ADD CONSTRAINT `timesheets_status_valid` CHECK ((status IN ('draft', 'submitted', 'approved', 'rejected', 'cancelled')));
 ALTER TABLE `timesheets` ADD CONSTRAINT `timesheets_total_valid` CHECK ((total_hours >= 0));
 ALTER TABLE `time_entries` ADD CONSTRAINT `time_entries_cost_valid` CHECK ((((cost_rate IS NULL) = (cost_amount IS NULL)) AND ((cost_amount IS NULL) OR (cost_amount >= 0))));
