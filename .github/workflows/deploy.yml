@@ -67,7 +67,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Build release
-        run: scripts/build-release.sh "$TARGET"
+        run: bash scripts/build-release.sh "$TARGET"
 
       - name: Configure SSH
         run: |
