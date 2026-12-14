@@ -147,8 +147,8 @@ export class RequisitionsService {
       ...(q.q
         ? {
             OR: [
-              { reqNo: { contains: q.q, mode: 'insensitive' } },
-              { justification: { contains: q.q, mode: 'insensitive' } },
+              { reqNo: { contains: q.q } },
+              { justification: { contains: q.q } },
             ],
           }
         : {}),
@@ -228,7 +228,7 @@ export class RequisitionsService {
       dto.neededBy === undefined ? undefined : dto.neededBy === null ? null : parseDate(dto.neededBy, 'neededBy');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.purchaseRequisition.findFirst({
         where: { id, companyId: ctx.companyId },
         include: reqInclude,
@@ -295,7 +295,7 @@ export class RequisitionsService {
    */
   async submitRequisition(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RequisitionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const req = await tx.purchaseRequisition.findFirst({
         where: { id, companyId: ctx.companyId },
         include: reqInclude,
@@ -388,7 +388,7 @@ export class RequisitionsService {
   /** Direct approval when no workflow is attached (requires `procurement.requisitions.approve`). */
   async approveRequisition(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RequisitionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const req = await tx.purchaseRequisition.findFirst({
         where: { id, companyId: ctx.companyId },
         include: reqInclude,
@@ -435,7 +435,7 @@ export class RequisitionsService {
 
   async rejectRequisition(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RequisitionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const req = await tx.purchaseRequisition.findFirst({
         where: { id, companyId: ctx.companyId },
         include: reqInclude,
@@ -495,7 +495,7 @@ export class RequisitionsService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_requisitions WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const req = await tx.purchaseRequisition.findFirstOrThrow({ where: { id, companyId: ctx.companyId } });
       if (req.status !== 'draft' && req.status !== 'pending_approval') {
         throw new BusinessRuleException('INVALID_STATE', `Cannot cancel a ${req.status} requisition`, 409);
@@ -589,8 +589,8 @@ export class RequisitionsService {
       ...(q.q
         ? {
             OR: [
-              { rfqNo: { contains: q.q, mode: 'insensitive' } },
-              { title: { contains: q.q, mode: 'insensitive' } },
+              { rfqNo: { contains: q.q } },
+              { title: { contains: q.q } },
             ],
           }
         : {}),
@@ -696,7 +696,7 @@ export class RequisitionsService {
       dto.dueDate === undefined ? undefined : dto.dueDate === null ? null : parseDate(dto.dueDate, 'dueDate');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.rfq.findFirst({ where: { id, companyId: ctx.companyId }, include: rfqInclude });
       if (!existing) throw notFound('RFQ');
       if (existing.status !== 'open') {
@@ -748,7 +748,7 @@ export class RequisitionsService {
 
   async closeRfq(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RfqActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.rfq.findFirst({ where: { id, companyId: ctx.companyId } });
       if (!existing) throw notFound('RFQ');
       if (dto.version !== undefined && existing.version !== dto.version) throw versionMismatch();
@@ -777,7 +777,7 @@ export class RequisitionsService {
 
   async cancelRfq(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RfqActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.rfq.findFirst({ where: { id, companyId: ctx.companyId } });
       if (!existing) throw notFound('RFQ');
       if (dto.version !== undefined && existing.version !== dto.version) throw versionMismatch();
@@ -807,7 +807,7 @@ export class RequisitionsService {
   async recordQuotation(ctx: RequestContext, meta: RequestMetadata, rfqId: string, dto: RecordQuotationDto) {
     const validUntil = dto.validUntil ? parseDate(dto.validUntil, 'validUntil') : null;
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${rfqId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${rfqId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const rfq = await tx.rfq.findFirst({ where: { id: rfqId, companyId: ctx.companyId } });
       if (!rfq) throw notFound('RFQ');
       if (rfq.status !== 'open') {
@@ -924,7 +924,7 @@ export class RequisitionsService {
 
   async awardRfq(ctx: RequestContext, meta: RequestMetadata, rfqId: string, dto: AwardRfqDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${rfqId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM rfqs WHERE id = ${rfqId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const rfq = await tx.rfq.findFirst({ where: { id: rfqId, companyId: ctx.companyId }, include: rfqInclude });
       if (!rfq) throw notFound('RFQ');
       if (dto.version !== undefined && rfq.version !== dto.version) throw versionMismatch();

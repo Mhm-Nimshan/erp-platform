@@ -5,12 +5,11 @@
  */
 import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { createOwnerClient } from '../src/database/owner-client';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
 
-const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const db = createOwnerClient();
 
 async function company(name: string) {
   return (await db.company.findFirst({ where: { name } })) ?? (await db.company.create({ data: { name } }));

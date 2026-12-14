@@ -296,8 +296,8 @@ export class PayrollConfigService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),
@@ -401,8 +401,8 @@ export class PayrollConfigService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),
@@ -611,7 +611,7 @@ export class PayrollConfigService {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       // Lock the employee row so concurrent revisions serialise cleanly
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM employees WHERE id = ${dto.employeeId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM employees WHERE id = ${dto.employeeId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Employee');
 
       const emp = await tx.employee.findFirst({
@@ -726,7 +726,7 @@ export class PayrollConfigService {
       if (!existing) throw notFound('Employee salary');
 
       await tx.$queryRaw`
-        SELECT id FROM employees WHERE id = ${existing.employeeId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM employees WHERE id = ${existing.employeeId} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const emp = await tx.employee.findFirst({
         where: { id: existing.employeeId, ...this.employeeScope(ctx) },
@@ -847,8 +847,8 @@ export class PayrollConfigService {
       ...(q.q
         ? {
             OR: [
-              { code: { contains: q.q, mode: 'insensitive' } },
-              { name: { contains: q.q, mode: 'insensitive' } },
+              { code: { contains: q.q } },
+              { name: { contains: q.q } },
             ],
           }
         : {}),

@@ -5,8 +5,10 @@ const schema = z.object({
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   APP_URL: z.url(),
   CORS_ORIGINS: z.string().min(1),
-  DATABASE_URL: z.string().startsWith('postgresql://'),
-  REDIS_URL: z.string().startsWith('redis://'),
+  /** mysql://user:password@host:3306/database (MySQL 8 or MariaDB 10.6+). Percent-encode symbols in the password. */
+  DATABASE_URL: z.string().regex(/^(mysql|mariadb):\/\//, 'DATABASE_URL must start with mysql://'),
+  /** Optional. With Redis the schedules run on BullMQ (safe to scale out); without it they run on in-process timers (single instance, e.g. cPanel). */
+  REDIS_URL: z.string().startsWith('redis://').optional(),
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
 

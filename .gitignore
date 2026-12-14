@@ -54,3 +54,6 @@ Desktop.ini
 
 # Claude Code local files
 .claude
+
+# cPanel release output
+/release

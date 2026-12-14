@@ -235,7 +235,7 @@ export class WorkOrdersService {
   }
 
   private async lockAndLoadWorkOrder(tx: Tx, ctx: RequestContext, id: string): Promise<WorkOrderDetailRow> {
-    await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
     const wo = await tx.workOrder.findFirst({
       where: { id, companyId: ctx.companyId },
       include: workOrderDetailInclude,
@@ -328,10 +328,10 @@ export class WorkOrdersService {
       ...(search
         ? {
             OR: [
-              { workOrderNo: { contains: search, mode: 'insensitive' } },
-              { batchNo: { contains: search, mode: 'insensitive' } },
-              { bom: { name: { contains: search, mode: 'insensitive' } } },
-              { bom: { code: { contains: search, mode: 'insensitive' } } },
+              { workOrderNo: { contains: search } },
+              { batchNo: { contains: search } },
+              { bom: { name: { contains: search } } },
+              { bom: { code: { contains: search } } },
             ],
           }
         : {}),

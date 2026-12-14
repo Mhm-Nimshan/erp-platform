@@ -28,7 +28,7 @@ export class RolesService {
   ) {}
 
   async list(ctx: RequestContext, q: ListRolesDto) {
-    const where: Prisma.RoleWhereInput = q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {};
+    const where: Prisma.RoleWhereInput = q.q ? { name: { contains: q.q } } : {};
     const orderBy = buildOrderBy(q.sort, ['name'], 'name');
     // RLS already limits rows to system roles + this company's roles.
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

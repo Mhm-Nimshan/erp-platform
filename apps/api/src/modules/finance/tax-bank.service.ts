@@ -111,7 +111,7 @@ export class TaxBankService {
           }
         : {}),
       ...(q.q
-        ? { OR: [{ code: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] }
+        ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['code', 'name', 'effectiveFrom', 'rate'], 'code,-effectiveFrom');
@@ -286,7 +286,7 @@ export class TaxBankService {
   async listBankAccounts(ctx: RequestContext, q: ListBankAccountsDto) {
     const where: Prisma.FinBankAccountWhereInput = {
       ...(q.includeInactive ? {} : { isActive: true }),
-      ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { bankName: { contains: q.q, mode: 'insensitive' } }] } : {}),
+      ...(q.q ? { OR: [{ name: { contains: q.q } }, { bankName: { contains: q.q } }] } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['name', 'bankName', 'currency', 'createdAt'], 'name');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -403,7 +403,7 @@ export class TaxBankService {
             }
           : {}),
         ...(q.q
-          ? { OR: [{ description: { contains: q.q, mode: 'insensitive' } }, { reference: { contains: q.q, mode: 'insensitive' } }] }
+          ? { OR: [{ description: { contains: q.q } }, { reference: { contains: q.q } }] }
           : {}),
       };
       const orderBy = buildOrderBy(q.sort, ['lineDate', 'amount', 'createdAt'], '-lineDate,-createdAt');
@@ -662,7 +662,7 @@ export class TaxBankService {
   async completeReconciliation(ctx: RequestContext, meta: RequestMetadata, id: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_reconciliations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_reconciliations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Bank reconciliation');
 
       const rec = await tx.finReconciliation.findUniqueOrThrow({ where: { id }, include: { bankAccount: true } });

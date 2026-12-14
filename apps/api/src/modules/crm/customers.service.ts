@@ -118,7 +118,7 @@ export class CustomersService {
   }
 
   private async lock(tx: Tx, id: string): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM crm_customers WHERE id = ${id}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM crm_customers WHERE id = ${id} FOR UPDATE`;
   }
 
   private assertEditable(c: { status: string }): void {
@@ -134,8 +134,8 @@ export class CustomersService {
       ...(q.type ? { type: q.type } : {}), ...(q.categoryId ? { categoryId: q.categoryId } : {}),
       ...(q.ownerId ? { ownerId: q.ownerId } : {}), ...(q.branchId ? { branchId: q.branchId } : {}),
       ...(q.q ? { OR: [
-        { name: { contains: q.q, mode: 'insensitive' } }, { customerCode: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q, mode: 'insensitive' } },
-        { phone: { contains: q.q } }, { registrationNo: { contains: q.q, mode: 'insensitive' } },
+        { name: { contains: q.q } }, { customerCode: { contains: q.q } }, { email: { contains: q.q } },
+        { phone: { contains: q.q } }, { registrationNo: { contains: q.q } },
       ] } : {}),
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -192,7 +192,7 @@ export class CustomersService {
   private async assertRegistrationFree(tx: Tx, companyId: string, registrationNo: string | null, exceptId?: string): Promise<void> {
     if (!registrationNo) return;
     const hit = await tx.crmCustomer.findFirst({
-      where: { companyId, registrationNo: { equals: registrationNo, mode: 'insensitive' }, ...(exceptId ? { NOT: { id: exceptId } } : {}) }, select: { id: true },
+      where: { companyId, registrationNo: { equals: registrationNo }, ...(exceptId ? { NOT: { id: exceptId } } : {}) }, select: { id: true },
     });
     if (hit) throw new BusinessRuleException('DUPLICATE_REGISTRATION_NO', 'A customer with this business registration number already exists', 409);
   }
@@ -430,8 +430,8 @@ export class CustomersService {
       where: {
         companyId, status: opts.includeInactive ? { not: 'archived' } : 'active',
         ...(term ? { OR: [
-          { name: { contains: term, mode: 'insensitive' } }, { customerCode: { contains: term, mode: 'insensitive' } },
-          { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } },
+          { name: { contains: term } }, { customerCode: { contains: term } },
+          { email: { contains: term } }, { phone: { contains: term } },
         ] } : {}),
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }], take: Math.min(Math.max(opts.limit ?? 20, 1), 100),

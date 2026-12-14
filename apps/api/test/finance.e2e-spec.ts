@@ -1,20 +1,20 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { OutboxDispatcher } from '../src/modules/outbox/outbox.dispatcher';
 import { OutboxService } from '../src/modules/outbox/outbox.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { triggersOff } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@finance.invalid`;
 
@@ -40,40 +40,31 @@ async function cleanup() {
 
   if (cids.length > 0) {
     const where = { companyId: { in: cids } };
-    // Temporarily disable USER immutability triggers inside a single transaction for test fixture teardown only.
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRaw`ALTER TABLE fin_allocations DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE fin_statement_lines DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE fin_reconciliations DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE posting_rules DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_lines DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_entries DISABLE TRIGGER USER`;
+    const restore = await triggersOff(['fin_allocations', 'fin_statement_lines', 'fin_reconciliations', 'posting_rules', 'journal_lines', 'journal_entries']);
+    try {
+      await owner.$transaction(async (tx) => {
 
-      await tx.finAllocation.deleteMany({ where });
-      await tx.finStatementLine.deleteMany({ where });
-      await tx.finReconciliation.deleteMany({ where });
-      await tx.finPayment.deleteMany({ where });
-      await tx.finSubledgerDoc.deleteMany({ where });
-      await tx.finBankAccount.deleteMany({ where });
-      await tx.finTaxCode.deleteMany({ where });
-      await tx.postingFailure.deleteMany({ where });
-      await tx.postingRule.deleteMany({ where });
-      await tx.journalLine.deleteMany({ where });
-      await tx.journalEntry.updateMany({ where, data: { reversesId: null, reversedById: null } });
-      await tx.journalEntry.deleteMany({ where });
-      await tx.fiscalPeriod.deleteMany({ where });
-      await tx.fiscalYear.deleteMany({ where });
-      await tx.glAccount.updateMany({ where, data: { parentId: null } });
-      await tx.glAccount.deleteMany({ where });
-      await tx.glAccountCategory.deleteMany({ where });
-
-      await tx.$executeRaw`ALTER TABLE fin_allocations ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE fin_statement_lines ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE fin_reconciliations ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE posting_rules ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_lines ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_entries ENABLE TRIGGER USER`;
-    });
+        await tx.finAllocation.deleteMany({ where });
+        await tx.finStatementLine.deleteMany({ where });
+        await tx.finReconciliation.deleteMany({ where });
+        await tx.finPayment.deleteMany({ where });
+        await tx.finSubledgerDoc.deleteMany({ where });
+        await tx.finBankAccount.deleteMany({ where });
+        await tx.finTaxCode.deleteMany({ where });
+        await tx.postingFailure.deleteMany({ where });
+        await tx.postingRule.deleteMany({ where });
+        await tx.journalLine.deleteMany({ where });
+        await tx.journalEntry.updateMany({ where, data: { reversesId: null, reversedById: null } });
+        await tx.journalEntry.deleteMany({ where });
+        await tx.fiscalPeriod.deleteMany({ where });
+        await tx.fiscalYear.deleteMany({ where });
+        await tx.glAccount.updateMany({ where, data: { parentId: null } });
+        await tx.glAccount.deleteMany({ where });
+        await tx.glAccountCategory.deleteMany({ where });
+      });
+    } finally {
+      await restore();
+    }
 
     await owner.document.deleteMany({ where });
     await owner.outboxEvent.deleteMany({ where });
@@ -101,7 +92,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -285,7 +276,7 @@ describe('Finance & Accounting (e2e)', () => {
       // Verify DB trigger ALSO refuses direct SQL posting into closed period
       await expect(
         prisma.withTenant({ companyId: A }, (tx) =>
-          tx.$executeRaw`UPDATE journal_entries SET status = 'posted', entry_no = 'JV-BYPASS', posted_at = NOW() WHERE id = ${draftId}::uuid`,
+          tx.$executeRaw`UPDATE journal_entries SET status = 'posted', entry_no = 'JV-BYPASS', posted_at = NOW() WHERE id = ${draftId}`,
         ),
       ).rejects.toThrow(/PERIOD_CLOSED/);
 
@@ -363,13 +354,13 @@ describe('Finance & Accounting (e2e)', () => {
       // DB trigger ALSO enforces posted immutability on direct SQL UPDATE/DELETE
       await expect(
         prisma.withTenant({ companyId: A }, (tx) =>
-          tx.$executeRaw`UPDATE journal_entries SET description = 'HACKED' WHERE id = ${jId}::uuid`,
+          tx.$executeRaw`UPDATE journal_entries SET description = 'HACKED' WHERE id = ${jId}`,
         ),
       ).rejects.toThrow(/JOURNAL_IMMUTABLE/);
 
       await expect(
         prisma.withTenant({ companyId: A }, (tx) =>
-          tx.$executeRaw`DELETE FROM journal_lines WHERE entry_id = ${jId}::uuid`,
+          tx.$executeRaw`DELETE FROM journal_lines WHERE entry_id = ${jId}`,
         ),
       ).rejects.toThrow(/JOURNAL_IMMUTABLE/);
 

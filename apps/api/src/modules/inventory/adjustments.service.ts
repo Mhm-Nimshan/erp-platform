@@ -126,7 +126,7 @@ export class AdjustmentsService {
       ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
       ...(q.status ? { status: q.status } : {}),
       ...(q.reason ? { reason: q.reason } : {}),
-      ...(q.q ? { adjustmentNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { adjustmentNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['adjustmentNo', 'status', 'reason', 'createdAt', 'postedAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -194,7 +194,7 @@ export class AdjustmentsService {
 
   async update(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateAdjustmentDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.stockAdjustment.findFirst({
         where: { id, companyId: ctx.companyId },
         include: adjustmentInclude,
@@ -251,7 +251,7 @@ export class AdjustmentsService {
    */
   async submit(ctx: RequestContext, meta: RequestMetadata, id: string, dto: AdjustmentActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const adj = await tx.stockAdjustment.findFirst({
         where: { id, companyId: ctx.companyId },
         include: adjustmentInclude,
@@ -328,7 +328,7 @@ export class AdjustmentsService {
   /** Direct approval when no workflow is attached (requires `inventory.adjust.approve`). */
   async approve(ctx: RequestContext, meta: RequestMetadata, id: string, dto: AdjustmentActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const adj = await tx.stockAdjustment.findFirst({
         where: { id, companyId: ctx.companyId },
         include: adjustmentInclude,
@@ -354,7 +354,7 @@ export class AdjustmentsService {
   /** Direct rejection when no workflow is attached (requires `inventory.adjust.approve`). */
   async reject(ctx: RequestContext, meta: RequestMetadata, id: string, dto: AdjustmentActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const adj = await tx.stockAdjustment.findFirst({
         where: { id, companyId: ctx.companyId },
         include: adjustmentInclude,
@@ -410,7 +410,7 @@ export class AdjustmentsService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const adj = await tx.stockAdjustment.findFirstOrThrow({ where: { id, companyId: ctx.companyId } });
       if (adj.status !== 'draft' && adj.status !== 'pending_approval') {
         throw new BusinessRuleException('INVALID_STATE', `Cannot cancel a ${adj.status} adjustment`, 409);
@@ -448,7 +448,7 @@ export class AdjustmentsService {
     actorUserId: string | null,
     meta?: RequestMetadata,
   ): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${adjustmentId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM stock_adjustments WHERE id = ${adjustmentId} AND company_id = ${companyId} FOR UPDATE`;
     const adj = await tx.stockAdjustment.findFirst({
       where: { id: adjustmentId, companyId },
       include: adjustmentInclude,

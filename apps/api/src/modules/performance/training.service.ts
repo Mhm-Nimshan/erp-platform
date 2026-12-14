@@ -99,9 +99,9 @@ export class TrainingService {
             ...(q.q
               ? {
                   OR: [
-                    { course: { contains: q.q, mode: 'insensitive' } },
-                    { provider: { contains: q.q, mode: 'insensitive' } },
-                    { recordNo: { contains: q.q, mode: 'insensitive' } },
+                    { course: { contains: q.q } },
+                    { provider: { contains: q.q } },
+                    { recordNo: { contains: q.q } },
                   ],
                 }
               : {}),

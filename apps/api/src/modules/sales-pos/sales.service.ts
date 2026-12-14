@@ -358,7 +358,7 @@ export class SalesService {
       ...(q.status ? { status: q.status } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.branchId ? { branchId: q.branchId } : {}),
-      ...(q.q ? { quoteNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { quoteNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['quoteNo', 'quoteDate', 'validUntil', 'totalAmount', 'status', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -535,7 +535,7 @@ export class SalesService {
 
   async submitQuotation(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const quote = await tx.salesQuotation.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: quoteInclude,
@@ -594,7 +594,7 @@ export class SalesService {
 
   async approveQuotation(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const quote = await tx.salesQuotation.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: quoteInclude,
@@ -634,7 +634,7 @@ export class SalesService {
 
   async rejectQuotation(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const quote = await tx.salesQuotation.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: quoteInclude,
@@ -674,7 +674,7 @@ export class SalesService {
 
   async cancelQuotation(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const quote = await tx.salesQuotation.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: quoteInclude,
@@ -765,7 +765,7 @@ export class SalesService {
 
   async convertQuotationToOrder(ctx: RequestContext, meta: RequestMetadata, id: string, dto: ConvertQuotationDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const quote = await tx.salesQuotation.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: quoteInclude,
@@ -867,7 +867,7 @@ export class SalesService {
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
       ...(q.branchId ? { branchId: q.branchId } : {}),
-      ...(q.q ? { orderNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { orderNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['orderNo', 'orderDate', 'totalAmount', 'status', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1051,7 +1051,7 @@ export class SalesService {
    */
   async confirmOrder(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const order = await tx.salesOrder.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: orderInclude,
@@ -1117,7 +1117,7 @@ export class SalesService {
   /** Cancels a draft or confirmed order; releases any active stock reservations in the SAME transaction. */
   async cancelOrder(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const order = await tx.salesOrder.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: orderInclude,
@@ -1172,7 +1172,7 @@ export class SalesService {
       AND: [branchScope(ctx)],
       ...(q.salesOrderId ? { salesOrderId: q.salesOrderId } : {}),
       ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
-      ...(q.q ? { deliveryNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { deliveryNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['deliveryNo', 'deliveryDate', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1209,7 +1209,7 @@ export class SalesService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${dto.salesOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${dto.salesOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const order = await tx.salesOrder.findFirst({
         where: { id: dto.salesOrderId, companyId: ctx.companyId, ...branchScope(ctx) },
         include: orderInclude,
@@ -1360,7 +1360,7 @@ export class SalesService {
       ...(q.status ? { status: q.status } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.salesOrderId ? { salesOrderId: q.salesOrderId } : {}),
-      ...(q.q ? { invoiceNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { invoiceNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['invoiceNo', 'invoiceDate', 'dueDate', 'totalAmount', 'status', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1590,7 +1590,7 @@ export class SalesService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const inv = await tx.salesInvoice.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: { ...invoiceInclude, salesOrder: true },
@@ -1680,7 +1680,7 @@ export class SalesService {
 
   async voidInvoice(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const inv = await tx.salesInvoice.findFirst({
         where: { id, companyId: ctx.companyId, ...branchScope(ctx) },
         include: invoiceInclude,
@@ -1724,7 +1724,7 @@ export class SalesService {
       AND: [branchScope(ctx)],
       ...(q.invoiceId ? { invoiceId: q.invoiceId } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
-      ...(q.q ? { creditNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { creditNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['creditNo', 'creditDate', 'totalAmount', 'createdAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -1750,7 +1750,7 @@ export class SalesService {
     const creditDate = parseDate(dto.creditDate, 'creditDate');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${dto.invoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${dto.invoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const inv = await tx.salesInvoice.findFirst({
         where: { id: dto.invoiceId, companyId: ctx.companyId, ...branchScope(ctx) },
         include: { salesOrder: true, creditNotes: true },
@@ -1927,7 +1927,7 @@ export class SalesService {
       chequeStatus: string | null;
     },
   ) {
-    let bankAccountId = input.bankAccountId;
+    const bankAccountId = input.bankAccountId;
     let bankName = input.bankName?.trim() || null;
     let bankBranch = input.bankBranch?.trim() || null;
 
@@ -2029,10 +2029,10 @@ export class SalesService {
         ...(q.q
           ? {
               OR: [
-                { paymentNo: { contains: q.q, mode: 'insensitive' } },
-                { chequeNo: { contains: q.q, mode: 'insensitive' } },
-                { bankName: { contains: q.q, mode: 'insensitive' } },
-                { reference: { contains: q.q, mode: 'insensitive' } },
+                { paymentNo: { contains: q.q } },
+                { chequeNo: { contains: q.q } },
+                { bankName: { contains: q.q } },
+                { reference: { contains: q.q } },
               ],
             }
           : {}),
@@ -2129,7 +2129,7 @@ export class SalesService {
       });
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Sales invoice');
 
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${dto.salesInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${dto.salesInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const inv = await tx.salesInvoice.findFirstOrThrow({
         where: { id: dto.salesInvoiceId, companyId: ctx.companyId },
@@ -2291,8 +2291,8 @@ export class SalesService {
       });
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Customer payment');
 
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${prelim.salesInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${prelim.salesInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const existing = await tx.salesPayment.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -2396,8 +2396,8 @@ export class SalesService {
       });
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Customer payment');
 
-      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${prelim.salesInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_invoices WHERE id = ${prelim.salesInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const payment = await tx.salesPayment.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },

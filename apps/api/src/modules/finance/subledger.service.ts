@@ -120,7 +120,7 @@ export class SubledgerService {
           }
         : {}),
       ...(q.q
-        ? { OR: [{ docNo: { contains: q.q, mode: 'insensitive' } }, { partyName: { contains: q.q, mode: 'insensitive' } }] }
+        ? { OR: [{ docNo: { contains: q.q } }, { partyName: { contains: q.q } }] }
         : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['docDate', 'dueDate', 'docNo', 'amount', 'status', 'createdAt'], '-docDate,-createdAt');
@@ -289,7 +289,7 @@ export class SubledgerService {
     const revDate = dto.reversalDate ? parseDate(dto.reversalDate, 'reversalDate') : undefined;
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_subledger_docs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_subledger_docs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Subledger document');
 
       const doc = await tx.finSubledgerDoc.findUniqueOrThrow({ where: { id } });
@@ -343,7 +343,7 @@ export class SubledgerService {
       chequeStatus: string | null;
     },
   ) {
-    let bankAccountId = input.bankAccountId;
+    const bankAccountId = input.bankAccountId;
     let bankName = input.bankName?.trim() || null;
     let bankBranch = input.bankBranch?.trim() || null;
 
@@ -395,11 +395,11 @@ export class SubledgerService {
       ...(q.q
         ? {
             OR: [
-              { paymentNo: { contains: q.q, mode: 'insensitive' } },
-              { partyName: { contains: q.q, mode: 'insensitive' } },
-              { chequeNo: { contains: q.q, mode: 'insensitive' } },
-              { bankName: { contains: q.q, mode: 'insensitive' } },
-              { reference: { contains: q.q, mode: 'insensitive' } },
+              { paymentNo: { contains: q.q } },
+              { partyName: { contains: q.q } },
+              { chequeNo: { contains: q.q } },
+              { bankName: { contains: q.q } },
+              { reference: { contains: q.q } },
             ],
           }
         : {}),
@@ -533,7 +533,7 @@ export class SubledgerService {
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payment');
 
       const existing = await tx.finPayment.findUniqueOrThrow({ where: { id } });
@@ -648,7 +648,7 @@ export class SubledgerService {
     const revDate = dto.reversalDate ? parseDate(dto.reversalDate, 'reversalDate') : undefined;
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payment');
 
       const payment = await tx.finPayment.findUniqueOrThrow({ where: { id } });
@@ -720,11 +720,11 @@ export class SubledgerService {
     if (dto.paymentId) {
       // Lock payment and target doc FOR UPDATE to eliminate concurrent over-allocation races
       const pLock = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_payments WHERE id = ${dto.paymentId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_payments WHERE id = ${dto.paymentId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (pLock.length === 0) throw notFound('Payment');
 
       const dLock = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fin_subledger_docs WHERE id = ${dto.toDocId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fin_subledger_docs WHERE id = ${dto.toDocId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (dLock.length === 0) throw notFound('Subledger document');
 
       const [payment, target] = await Promise.all([
@@ -801,7 +801,7 @@ export class SubledgerService {
     const [firstId, secondId] = fromDocId < dto.toDocId ? [fromDocId, dto.toDocId] : [dto.toDocId, fromDocId];
     const locks = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM fin_subledger_docs
-      WHERE id IN (${firstId}::uuid, ${secondId}::uuid) AND company_id = ${ctx.companyId}::uuid
+      WHERE id IN (${firstId}, ${secondId}) AND company_id = ${ctx.companyId}
       ORDER BY id
       FOR UPDATE`;
     if (locks.length < 2) throw notFound('Subledger document');

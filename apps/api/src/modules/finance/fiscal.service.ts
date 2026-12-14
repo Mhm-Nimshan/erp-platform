@@ -44,7 +44,7 @@ export class FiscalService {
   ) {}
 
   async listFiscalYears(ctx: RequestContext, q: ListFiscalYearsDto) {
-    const where: Prisma.FiscalYearWhereInput = q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {};
+    const where: Prisma.FiscalYearWhereInput = q.q ? { name: { contains: q.q } } : {};
     const orderBy = buildOrderBy(q.sort, ['name', 'startDate', 'createdAt'], '-startDate');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const [items, total] = await Promise.all([
@@ -144,7 +144,7 @@ export class FiscalService {
     const where: Prisma.FiscalPeriodWhereInput = {
       ...(q.fiscalYearId ? { fiscalYearId: q.fiscalYearId } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { name: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['number', 'startDate', 'status', 'name'], 'startDate');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -160,7 +160,7 @@ export class FiscalService {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       // Lock FOR UPDATE to serialize with in-flight journal postings (which take FOR SHARE in journal_entries_guard).
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fiscal_periods WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fiscal_periods WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Fiscal period');
 
       const before = await tx.fiscalPeriod.findUniqueOrThrow({ where: { id } });
@@ -192,7 +192,7 @@ export class FiscalService {
   async reopenPeriod(ctx: RequestContext, meta: RequestMetadata, id: string, dto: TransitionFiscalPeriodDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM fiscal_periods WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM fiscal_periods WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Fiscal period');
 
       const before = await tx.fiscalPeriod.findUniqueOrThrow({ where: { id } });

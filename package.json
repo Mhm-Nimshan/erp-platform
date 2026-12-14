@@ -11,7 +11,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "format": "prettier --write .",
-    "infra:up": "docker compose up -d postgres redis",
+    "infra:up": "docker compose up -d mysql",
     "infra:down": "docker compose down"
   },
   "devDependencies": {

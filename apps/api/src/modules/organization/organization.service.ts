@@ -38,7 +38,7 @@ export class OrganizationService {
   private search<T extends Record<string, unknown>>(q: ListOrgDto, base: T, fields: string[]): T {
     const where: Record<string, unknown> = { ...base };
     if (q.isActive !== undefined) where.isActive = q.isActive;
-    if (q.q) where.OR = fields.map((f) => ({ [f]: { contains: q.q, mode: 'insensitive' } }));
+    if (q.q) where.OR = fields.map((f) => ({ [f]: { contains: q.q } }));
     return where as T;
   }
 

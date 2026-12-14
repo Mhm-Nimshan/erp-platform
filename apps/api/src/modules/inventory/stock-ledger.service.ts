@@ -265,13 +265,13 @@ export class StockLedgerService {
   private async lockBalance(tx: Tx, companyId: string, variantId: string, warehouseId: string) {
     await tx.$executeRaw`
       INSERT INTO stock_balances (id, company_id, variant_id, warehouse_id, qty_on_hand, qty_reserved, avg_cost, updated_at)
-      VALUES (${randomUUID()}::uuid, ${companyId}::uuid, ${variantId}::uuid, ${warehouseId}::uuid, 0, 0, 0, NOW())
-      ON CONFLICT (variant_id, warehouse_id) DO NOTHING
+      VALUES (${randomUUID()}, ${companyId}, ${variantId}, ${warehouseId}, 0, 0, 0, UTC_TIMESTAMP(3))
+      ON DUPLICATE KEY UPDATE id = id
     `;
     const rows = await tx.$queryRaw<LockedBalanceRow[]>`
       SELECT id, qty_on_hand, qty_reserved, avg_cost
       FROM stock_balances
-      WHERE company_id = ${companyId}::uuid AND variant_id = ${variantId}::uuid AND warehouse_id = ${warehouseId}::uuid
+      WHERE company_id = ${companyId} AND variant_id = ${variantId} AND warehouse_id = ${warehouseId}
       FOR UPDATE
     `;
     const row = rows[0];
@@ -627,7 +627,7 @@ export class StockLedgerService {
     tx: Tx,
     input: ReleaseReservationInput,
   ): Promise<{ reservation: StockReservationView; balance: StockBalanceView }> {
-    await tx.$queryRaw`SELECT id FROM stock_reservations WHERE id = ${input.reservationId}::uuid AND company_id = ${input.companyId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM stock_reservations WHERE id = ${input.reservationId} AND company_id = ${input.companyId} FOR UPDATE`;
     const resRow = await tx.stockReservation.findFirst({ where: { id: input.reservationId, companyId: input.companyId } });
     if (!resRow) throw notFound('Stock reservation');
     if (resRow.status !== 'active') {
@@ -676,7 +676,7 @@ export class StockLedgerService {
     tx: Tx,
     input: ConsumeReservationInput,
   ): Promise<{ reservation: StockReservationView; ledger: StockLedgerView; balance: StockBalanceView }> {
-    await tx.$queryRaw`SELECT id FROM stock_reservations WHERE id = ${input.reservationId}::uuid AND company_id = ${input.companyId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM stock_reservations WHERE id = ${input.reservationId} AND company_id = ${input.companyId} FOR UPDATE`;
     const resRow = await tx.stockReservation.findFirst({ where: { id: input.reservationId, companyId: input.companyId } });
     if (!resRow) throw notFound('Stock reservation');
     if (resRow.status !== 'active') {
@@ -946,9 +946,9 @@ export class StockLedgerService {
         ? {
             variant: {
               OR: [
-                { sku: { contains: q.q, mode: 'insensitive' } },
-                { name: { contains: q.q, mode: 'insensitive' } },
-                { product: { name: { contains: q.q, mode: 'insensitive' } } },
+                { sku: { contains: q.q } },
+                { name: { contains: q.q } },
+                { product: { name: { contains: q.q } } },
               ],
             },
           }

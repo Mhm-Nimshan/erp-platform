@@ -1,16 +1,16 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { triggersOff } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 
 let app: INestApplication;
@@ -294,9 +294,12 @@ describe('audit trail', () => {
     expect(before).toEqual({ ok: true, checked: 3 });
 
     // tamper as the table owner (needs DDL to defeat the trigger; the chain must still expose it)
-    await owner.$executeRaw`ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_no_update_delete`;
-    await owner.$executeRaw`UPDATE audit_logs SET action = 'forged' WHERE company_id = ${companyC}::uuid AND seq = 2`;
-    await owner.$executeRaw`ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_no_update_delete`;
+    const restore = await triggersOff(['audit_logs']);
+    try {
+      await owner.$executeRaw`UPDATE audit_logs SET action = 'forged' WHERE company_id = ${companyC} AND seq = 2`;
+    } finally {
+      await restore();
+    }
     expect(await audit.verifyChain(companyC)).toEqual({ ok: false, checked: 1, brokenAtSeq: 2 });
   });
 

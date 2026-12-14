@@ -1632,7 +1632,7 @@ export class ReportingService {
         companyId: ctx.companyId,
         ...(q.reportType ? { reportType: q.reportType } : {}),
         ...(q.isActive !== undefined ? { isActive: q.isActive } : {}),
-        ...(q.q ? { name: { contains: q.q.trim(), mode: 'insensitive' } } : {}),
+        ...(q.q ? { name: { contains: q.q.trim() } } : {}),
       };
       const orderBy = buildOrderBy(
         q.sort,
@@ -1756,7 +1756,7 @@ export class ReportingService {
       const nextRecipients =
         dto.recipients !== undefined
           ? [...new Set(dto.recipients.map((r) => r.trim().toLowerCase()))]
-          : existing.recipients;
+          : (existing.recipients as Prisma.InputJsonValue);
 
       const updated = await tx.scheduledReport.updateMany({
         where: { id, companyId: ctx.companyId, version: dto.version },

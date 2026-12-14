@@ -1,15 +1,14 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { createOwnerClient } from '../src/database/owner-client';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@mgmt.invalid`;
 
@@ -83,7 +82,7 @@ async function as(who: string, companyId?: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD, companyId });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   const api = '/api/v1';
   return {
     agent, csrf,

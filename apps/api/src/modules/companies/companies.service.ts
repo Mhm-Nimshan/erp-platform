@@ -45,7 +45,7 @@ export class CompaniesService {
   // ---- platform level (Super Admin) ----
 
   async listAll(q: ListCompaniesDto) {
-    const where = q.q ? { name: { contains: q.q, mode: 'insensitive' as const } } : {};
+    const where = q.q ? { name: { contains: q.q } } : {};
     const orderBy = buildOrderBy(q.sort, ['name', 'createdAt'], 'name');
     const items = await this.prisma.company.findMany({ where, orderBy, ...pageArgs(q) });
     const total = await this.prisma.company.count({ where });

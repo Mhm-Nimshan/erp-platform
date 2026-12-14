@@ -36,7 +36,7 @@ export class EmailDispatcher {
           SELECT id, to_address, subject, body_text, body_html, attempts
           FROM notification_deliveries
           WHERE status = 'pending' AND next_attempt_at <= ${now}
-          ORDER BY created_at
+          ORDER BY next_attempt_at, id -- follows the (status, next_attempt_at) index, so SKIP LOCKED locks only the rows it returns
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED`;
         for (const r of rows) {

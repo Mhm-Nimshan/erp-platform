@@ -67,7 +67,7 @@ export class AccountsService {
 
   async listCategories(ctx: RequestContext, q: ListCategoriesDto) {
     const where: Prisma.GlAccountCategoryWhereInput = q.q
-      ? { OR: [{ code: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] }
+      ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] }
       : {};
     const orderBy = buildOrderBy(q.sort, ['code', 'name', 'createdAt'], 'code');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -135,7 +135,7 @@ export class AccountsService {
       ...(q.categoryId ? { categoryId: q.categoryId } : {}),
       ...(q.isPostable !== undefined ? { isPostable: q.isPostable } : {}),
       ...(q.isCash !== undefined ? { isCash: q.isCash } : {}),
-      ...(q.q ? { OR: [{ code: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] } : {}),
+      ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['code', 'name', 'type', 'createdAt'], 'code');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

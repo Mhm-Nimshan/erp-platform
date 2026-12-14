@@ -1,20 +1,19 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { Prisma, PrismaClient } from '../src/generated/prisma/client';
+import { Prisma } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
 import { ReportingModule } from '../src/modules/reporting/reporting.module';
 import { ReportingService } from '../src/modules/reporting/reporting.service';
+import { triggersOff } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }),
-});
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n.toLowerCase()}@reporting.invalid`;
 
@@ -53,87 +52,78 @@ async function cleanup() {
 
   if (cids.length > 0) {
     const where = { companyId: { in: cids } };
-    await owner.$transaction(async (tx) => {
-      // Disable user immutability triggers inside this teardown transaction only.
-      await tx.$executeRaw`ALTER TABLE journal_lines DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_entries DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE project_cost_entries DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE payroll_items DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE sales_invoices DISABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE audit_logs DISABLE TRIGGER USER`;
+    const restore = await triggersOff(['journal_lines', 'journal_entries', 'project_cost_entries', 'payroll_items', 'sales_invoices', 'audit_logs']);
+    try {
+      await owner.$transaction(async (tx) => {
 
-      await tx.reportExecution.deleteMany({ where });
-      await tx.scheduledReport.deleteMany({ where });
+        await tx.reportExecution.deleteMany({ where });
+        await tx.scheduledReport.deleteMany({ where });
 
-      await tx.posPayment.deleteMany({ where });
-      await tx.posSaleLine.deleteMany({ where });
-      await tx.posSale.deleteMany({ where });
-      await tx.posShift.deleteMany({ where });
-      await tx.posRegister.deleteMany({ where });
+        await tx.posPayment.deleteMany({ where });
+        await tx.posSaleLine.deleteMany({ where });
+        await tx.posSale.deleteMany({ where });
+        await tx.posShift.deleteMany({ where });
+        await tx.posRegister.deleteMany({ where });
 
-      await tx.salesInvoiceLine.deleteMany({ where });
-      await tx.salesInvoice.deleteMany({ where });
+        await tx.salesInvoiceLine.deleteMany({ where });
+        await tx.salesInvoice.deleteMany({ where });
 
-      await tx.purchaseOrderLine.deleteMany({ where });
-      await tx.purchaseOrder.deleteMany({ where });
-      await tx.purchaseRequisitionLine.deleteMany({ where });
-      await tx.purchaseRequisition.deleteMany({ where });
-      await tx.supplier.deleteMany({ where });
+        await tx.purchaseOrderLine.deleteMany({ where });
+        await tx.purchaseOrder.deleteMany({ where });
+        await tx.purchaseRequisitionLine.deleteMany({ where });
+        await tx.purchaseRequisition.deleteMany({ where });
+        await tx.supplier.deleteMany({ where });
 
-      await tx.timesheet.updateMany({ where, data: { status: 'draft', reversedAt: null } });
-      await tx.projectCostEntry.deleteMany({ where });
-      await tx.timeEntry.deleteMany({ where });
-      await tx.timesheet.deleteMany({ where });
-      await tx.projectBudgetLine.deleteMany({ where });
-      await tx.project.deleteMany({ where });
+        await tx.timesheet.updateMany({ where, data: { status: 'draft', reversedAt: null } });
+        await tx.projectCostEntry.deleteMany({ where });
+        await tx.timeEntry.deleteMany({ where });
+        await tx.timesheet.deleteMany({ where });
+        await tx.projectBudgetLine.deleteMany({ where });
+        await tx.project.deleteMany({ where });
 
-      await tx.finSubledgerDoc.deleteMany({ where });
-      await tx.journalLine.deleteMany({ where });
-      await tx.journalEntry.updateMany({ where, data: { reversesId: null, reversedById: null } });
-      await tx.journalEntry.deleteMany({ where });
-      await tx.fiscalPeriod.deleteMany({ where });
-      await tx.fiscalYear.deleteMany({ where });
-      await tx.glAccount.updateMany({ where, data: { parentId: null } });
-      await tx.glAccount.deleteMany({ where });
+        await tx.finSubledgerDoc.deleteMany({ where });
+        await tx.journalLine.deleteMany({ where });
+        await tx.journalEntry.updateMany({ where, data: { reversesId: null, reversedById: null } });
+        await tx.journalEntry.deleteMany({ where });
+        await tx.fiscalPeriod.deleteMany({ where });
+        await tx.fiscalYear.deleteMany({ where });
+        await tx.glAccount.updateMany({ where, data: { parentId: null } });
+        await tx.glAccount.deleteMany({ where });
 
-      await tx.reorderLevel.deleteMany({ where });
-      await tx.stockBalance.deleteMany({ where });
-      await tx.productVariant.deleteMany({ where });
-      await tx.product.deleteMany({ where });
-      await tx.unit.deleteMany({ where });
-      await tx.productCategory.deleteMany({ where });
-      await tx.warehouse.deleteMany({ where });
+        await tx.reorderLevel.deleteMany({ where });
+        await tx.stockBalance.deleteMany({ where });
+        await tx.productVariant.deleteMany({ where });
+        await tx.product.deleteMany({ where });
+        await tx.unit.deleteMany({ where });
+        await tx.productCategory.deleteMany({ where });
+        await tx.warehouse.deleteMany({ where });
 
-      await tx.crmTicket.deleteMany({ where });
-      await tx.crmOpportunity.deleteMany({ where });
-      await tx.crmPipelineStage.deleteMany({ where });
-      await tx.crmPipeline.deleteMany({ where });
-      await tx.crmLead.deleteMany({ where });
-      await tx.crmCustomer.deleteMany({ where });
+        await tx.crmTicket.deleteMany({ where });
+        await tx.crmOpportunity.deleteMany({ where });
+        await tx.crmPipelineStage.deleteMany({ where });
+        await tx.crmPipeline.deleteMany({ where });
+        await tx.crmLead.deleteMany({ where });
+        await tx.crmCustomer.deleteMany({ where });
 
-      await tx.payrollItem.deleteMany({ where });
-      await tx.payrollRun.deleteMany({ where });
+        await tx.payrollItem.deleteMany({ where });
+        await tx.payrollRun.deleteMany({ where });
 
-      await tx.attendanceRecord.deleteMany({ where });
-      await tx.leaveRequest.deleteMany({ where });
-      await tx.leaveType.deleteMany({ where });
+        await tx.attendanceRecord.deleteMany({ where });
+        await tx.leaveRequest.deleteMany({ where });
+        await tx.leaveType.deleteMany({ where });
 
-      await tx.employee.updateMany({ where, data: { managerId: null } });
-      await tx.employee.deleteMany({ where });
-      await tx.department.deleteMany({ where });
-      await tx.designation.deleteMany({ where });
+        await tx.employee.updateMany({ where, data: { managerId: null } });
+        await tx.employee.deleteMany({ where });
+        await tx.department.deleteMany({ where });
+        await tx.designation.deleteMany({ where });
 
-      await tx.auditLog.deleteMany({ where });
-      await tx.auditChainHead.deleteMany({ where });
-      await tx.branch.deleteMany({ where });
-
-      await tx.$executeRaw`ALTER TABLE journal_lines ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE journal_entries ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE project_cost_entries ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE payroll_items ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE sales_invoices ENABLE TRIGGER USER`;
-      await tx.$executeRaw`ALTER TABLE audit_logs ENABLE TRIGGER USER`;
-    });
+        await tx.auditLog.deleteMany({ where });
+        await tx.auditChainHead.deleteMany({ where });
+        await tx.branch.deleteMany({ where });
+      });
+    } finally {
+      await restore();
+    }
   }
 
   if (uids.length > 0 || cids.length > 0) {
@@ -160,8 +150,8 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec(
-    (res.headers['set-cookie'] as unknown as string[]).join(';'),
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec(
+    (res.headers['set-cookie'] as unknown as string[]).join('; '),
   )![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),

@@ -118,8 +118,8 @@ export class CandidatesService {
         ...(q.q
           ? {
               OR: [
-                { firstName: { contains: q.q, mode: 'insensitive' } },
-                { lastName: { contains: q.q, mode: 'insensitive' } },
+                { firstName: { contains: q.q } },
+                { lastName: { contains: q.q } },
                 { emailNorm: { contains: q.q.trim().toLowerCase() } },
                 { phoneNorm: { contains: q.q.replace(/\D/g, '') || q.q } },
               ],

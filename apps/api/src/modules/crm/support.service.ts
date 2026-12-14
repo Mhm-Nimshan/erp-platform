@@ -90,7 +90,7 @@ export class SupportService {
         ...(q.status ? { status: q.status } : {}), ...(q.priority ? { priority: q.priority } : {}), ...(q.customerId ? { customerId: q.customerId } : {}),
         ...(q.assigneeId ? { assigneeId: q.assigneeId } : {}), ...(q.isComplaint !== undefined ? { isComplaint: q.isComplaint } : {}),
         ...(q.overdue ? { slaDueAt: { lt: now }, status: { notIn: DONE } } : {}),
-        ...(q.q ? { OR: [{ subject: { contains: q.q, mode: 'insensitive' } }, { ticketNo: { contains: q.q, mode: 'insensitive' } }] } : {}),
+        ...(q.q ? { OR: [{ subject: { contains: q.q } }, { ticketNo: { contains: q.q } }] } : {}),
       }],
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

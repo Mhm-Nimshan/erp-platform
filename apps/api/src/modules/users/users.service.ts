@@ -39,7 +39,7 @@ export class UsersService {
       ...this.inCompany(ctx),
       ...(q.status ? { status: q.status } : {}),
       ...(q.roleId ? { assignments: { some: { companyId: ctx.companyId, roleId: q.roleId } } } : {}),
-      ...(q.q ? { OR: [{ email: { contains: q.q, mode: 'insensitive' } }, { fullName: { contains: q.q, mode: 'insensitive' } }] } : {}),
+      ...(q.q ? { OR: [{ email: { contains: q.q } }, { fullName: { contains: q.q } }] } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['email', 'fullName', 'createdAt'], 'fullName');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

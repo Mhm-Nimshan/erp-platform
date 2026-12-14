@@ -207,7 +207,7 @@ export class TasksService {
         ...(q.priority ? { priority: q.priority } : {}),
         ...(q.assigneeId ? { assigneeId: q.assigneeId } : {}),
         ...(q.milestoneId ? { milestoneId: q.milestoneId } : {}),
-        ...(q.q?.trim() ? { title: { contains: q.q.trim(), mode: 'insensitive' } } : {}),
+        ...(q.q?.trim() ? { title: { contains: q.q.trim() } } : {}),
       };
       const orderBy = buildOrderBy(q.sort, ['taskNo', 'createdAt', 'dueDate', 'priority', 'status', 'title'], 'taskNo');
       const [rows, total] = await Promise.all([

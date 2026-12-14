@@ -1,18 +1,18 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { PayrollModule } from '../src/modules/payroll/payroll.module';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { asOwner, triggersOff } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@payroll.invalid`;
 
@@ -85,10 +85,15 @@ async function cleanup() {
   await owner.outboxEvent.deleteMany({ where: { companyId: { in: cids } } });
   await owner.attendanceCorrection.deleteMany({ where: { companyId: { in: cids } } });
   await owner.attendanceRecord.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.attendancePunch.deleteMany({ where: { companyId: { in: cids } } });
+  const restorePunches = await triggersOff(['attendance_punches']); // raw punches are append-only; teardown drops the guard briefly
+  try {
+    await asOwner('attendance_punches', () => owner.attendancePunch.deleteMany({ where: { companyId: { in: cids } } }));
+  } finally {
+    await restorePunches();
+  }
   await owner.shiftAssignment.deleteMany({ where: { companyId: { in: cids } } });
   await owner.shift.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.leaveLedger.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('leave_ledger', () => owner.leaveLedger.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.leaveRequest.deleteMany({ where: { companyId: { in: cids } } });
   await owner.holiday.deleteMany({ where: { companyId: { in: cids } } });
   await owner.leaveType.deleteMany({ where: { companyId: { in: cids } } });
@@ -97,7 +102,7 @@ async function cleanup() {
   await owner.notification.deleteMany({ where: { companyId: { in: cids } } });
   await owner.workflowInstance.deleteMany({ where: { companyId: { in: cids } } });
   await owner.workflowDefinition.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('employment_history', () => owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.employee.updateMany({ where: { companyId: { in: cids } }, data: { managerId: null } });
   await owner.employee.deleteMany({ where: { companyId: { in: cids } } });
   await owner.department.deleteMany({ where: { companyId: { in: cids } } });
@@ -124,7 +129,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -635,11 +640,11 @@ describe('HRM Payroll E2E (HR-05, HR-06, HR-07)', () => {
 
       // DB trigger `payroll_items_frozen_upd` MUST reject direct UPDATE and DELETE on approved payslips!
       await expect(
-        owner.$executeRaw`UPDATE payroll_items SET bonus_pay = 999999 WHERE id = ${ids.payslip1}::uuid`,
+        owner.$executeRaw`UPDATE payroll_items SET bonus_pay = 999999 WHERE id = ${ids.payslip1}`,
       ).rejects.toThrow(/immutable once the payroll run is approved or paid/i);
 
       await expect(
-        owner.$executeRaw`DELETE FROM payroll_items WHERE id = ${ids.payslip1}::uuid`,
+        owner.$executeRaw`DELETE FROM payroll_items WHERE id = ${ids.payslip1}`,
       ).rejects.toThrow(/immutable once the payroll run is approved or paid/i);
 
       // Verify `payroll.approved` outbox event (Integration I4) was published atomically

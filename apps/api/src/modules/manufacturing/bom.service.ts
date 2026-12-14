@@ -239,8 +239,8 @@ export class BomService {
       ...(search
         ? {
             OR: [
-              { code: { contains: search, mode: 'insensitive' } },
-              { name: { contains: search, mode: 'insensitive' } },
+              { code: { contains: search } },
+              { name: { contains: search } },
             ],
           }
         : {}),
@@ -300,7 +300,7 @@ export class BomService {
       if (dto.code?.trim()) {
         code = dto.code.trim();
         const dup = await tx.billOfMaterial.findFirst({
-          where: { companyId: ctx.companyId, code: { equals: code, mode: 'insensitive' } },
+          where: { companyId: ctx.companyId, code: { equals: code } },
           select: { id: true },
         });
         if (dup) throw new BusinessRuleException('DUPLICATE_CODE', `BOM code "${code}" already exists`, 409);
@@ -390,7 +390,7 @@ export class BomService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM boms WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM boms WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.billOfMaterial.findFirst({
         where: { id, companyId: ctx.companyId },
         include: bomInclude,
@@ -416,7 +416,7 @@ export class BomService {
         if (!trimmed) throw invalid('code', 'code cannot be empty');
         if (trimmed.toLowerCase() !== existing.code.toLowerCase()) {
           const dup = await tx.billOfMaterial.findFirst({
-            where: { companyId: ctx.companyId, id: { not: id }, code: { equals: trimmed, mode: 'insensitive' } },
+            where: { companyId: ctx.companyId, id: { not: id }, code: { equals: trimmed } },
             select: { id: true },
           });
           if (dup) throw new BusinessRuleException('DUPLICATE_CODE', `BOM code "${trimmed}" already exists`, 409);

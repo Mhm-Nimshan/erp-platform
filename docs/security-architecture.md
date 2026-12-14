@@ -20,7 +20,7 @@ Status: DRAFT design. Controls listed are **planned**, none are implemented or v
 - Super Admin actions across tenants are separately audited and require MFA.
 
 ## 3. Tenant isolation
-Three layers (architecture §5): session-derived context, repository scoping via Prisma extension, PostgreSQL RLS with a non-owner app role. Mandatory automated tests: for every list/get/update/delete endpoint, a user from company B gets 404/empty for company A's data (generated from the route table). Failing this suite blocks merge.
+Three layers (architecture §5): session-derived context, repository scoping via a Prisma tenant-scope extension that the database cannot back up (MySQL has no row level security; see mysql-migration.md). Mandatory automated tests: for every list/get/update/delete endpoint, a user from company B gets 404/empty for company A's data (generated from the route table). Failing this suite blocks merge.
 
 ## 4. Input and output handling
 - Validation allow-lists (DTO + Zod); reject unknown fields.
@@ -35,7 +35,7 @@ Three layers (architecture §5): session-derived context, repository scoping via
 Extension and MIME allow-list with magic-byte check, size caps, random storage keys, no direct bucket public access, authorization on every download, pre-signed URLs ≤ 60 s, optional ClamAV scan queue, images re-encoded where practical, `Content-Disposition: attachment` for non-images.
 
 ## 6. Data protection
-TLS everywhere (HSTS) in prod; Postgres and Redis not exposed publicly; disk/volume encryption and encrypted backups; application-level encryption (AES-256-GCM, key from secret manager, key id stored) for MFA secrets, bank account numbers, national IDs. No card numbers stored or processed (D10). Personal-data inventory and PDPA mapping to be completed before production (needs legal review).
+TLS everywhere (HSTS) in prod; MySQL (and Redis, if used) not exposed publicly; disk/volume encryption and encrypted backups; application-level encryption (AES-256-GCM, key from secret manager, key id stored) for MFA secrets, bank account numbers, national IDs. No card numbers stored or processed (D10). Personal-data inventory and PDPA mapping to be completed before production (needs legal review).
 
 ## 7. Secrets and configuration
 `.env.example` documents variables; real secrets only from environment/secret manager; startup validation (Zod) fails fast; secrets never logged; CI uses GitHub encrypted secrets; gitleaks in CI; separate secrets per environment.
@@ -60,7 +60,7 @@ RPO ≤ 15 min (WAL archiving), RTO ≤ 4 h, nightly full backup encrypted offsi
 | Spoofing | Stolen refresh token | Rotation + reuse detection, httpOnly cookies |
 | Tampering | Edit posted journal / ledger | Triggers, no UPDATE grants, reversal-only |
 | Repudiation | Approver denies approval | Immutable audit with actor, IP, correlation |
-| Info disclosure | Cross-tenant read; salary leak | RLS + scoping + field permissions + 404 on foreign IDs |
+| Info disclosure | Cross-tenant read; salary leak | Tenant-scope extension + field permissions + 404 on foreign IDs |
 | DoS | Report/export flood | Rate limits, queued exports, timeouts |
 | Elevation | Self-approval, role escalation | Segregation of duties, role-management permission audited, no self-role-edit |
 | POS fraud | Duplicate or altered offline sale | Client UUID idempotency, device registration, server-side price/tax recalculation, discount/refund permissions |
@@ -73,6 +73,6 @@ Unit tests for guards and scope logic; integration tests for tenancy, RBAC and i
 
 ## 15. Implementation notes (Phase 04, slice 4.1)
 - **Audit writes must not use RETURNING.** `INSERT ... RETURNING` (Prisma `create`) requires the new row to satisfy the SELECT policy. Platform-level audit rows (`company_id IS NULL`, e.g. failed logins) are deliberately unreadable by tenants, so the audit writer uses `createMany` (no RETURNING). Verified in `apps/api/test/core-security.e2e-spec.ts`.
-- **Audit immutability is enforced three ways**, all tested: `erp_app` has UPDATE/DELETE/TRUNCATE revoked, a trigger blocks UPDATE/DELETE/TRUNCATE for every role including the owner, and RLS limits reads to the active tenant. (The owner can still disable the trigger with DDL; protecting that requires restricting who holds the owner credential and monitoring DDL, which is an operational control.)
+- **Audit immutability (MySQL build)**: triggers block UPDATE and DELETE for every user, and the tenant-scope extension limits reads to the active tenant. MySQL has no TRUNCATE trigger and no per-role REVOKE on a single statement for the owner, so the application user should not hold DROP/ALTER where the host allows it (cPanel usually does not let you split this), and rows removed by a foreign-key cascade do not fire triggers either. (The owner can still disable the trigger with DDL; protecting that requires restricting who holds the owner credential and monitoring DDL, which is an operational control.)
 - **Default-deny**: `PermissionsGuard` rejects any route without `@Public()` or `@RequirePermissions()`; `test/route-audit.e2e-spec.ts` fails CI if a real route lacks a declaration.
-- Identity tables (`users`, `user_sessions`, `permissions`, `role_permissions`, `user_role_assignments`) are intentionally not RLS-protected: they are read by the auth layer before a tenant is known and are always filtered by `user_id`. Only the auth/rbac services may touch them (enforced by module boundaries, to be checked by dependency-cruiser in CI).
+- Identity tables (`users`, `user_sessions`, `permissions`, `role_permissions`, `user_role_assignments`) are intentionally not tenant-scoped: they are read by the auth layer before a tenant is known and are always filtered by `user_id`. Only the auth/rbac services may touch them (enforced by module boundaries, to be checked by dependency-cruiser in CI).

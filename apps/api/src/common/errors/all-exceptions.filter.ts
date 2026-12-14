@@ -61,6 +61,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       if (exception.code === 'P2002') return { status: 409, code: 'CONFLICT', message: 'A record with these values already exists' };
       if (exception.code === 'P2025') return { status: 404, code: 'NOT_FOUND', message: 'Resource not found' };
+      if (exception.code === 'P2034') return { status: 409, code: 'CONFLICT', message: 'The record was changed by someone else at the same moment; please retry' };
       if (exception.code === 'P2003') return { status: 422, code: 'BUSINESS_RULE', message: 'Referenced record does not exist or is in use' };
     }
     return { status: HttpStatus.INTERNAL_SERVER_ERROR, code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' };

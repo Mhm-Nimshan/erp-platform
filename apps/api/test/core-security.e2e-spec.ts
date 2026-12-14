@@ -1,9 +1,9 @@
 /** DB-level guarantees for the core security tables. Seeds as owner, asserts as the runtime role. */
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { createOwnerClient } from '../src/database/owner-client';
 import { PrismaService } from '../src/database/prisma.service';
+import { asOwner, triggersOff } from './trigger-tools';
 
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const app = new PrismaService(process.env.DATABASE_URL);
 
 let a: string;
@@ -12,9 +12,12 @@ let userId: string;
 
 async function cleanup() {
   // audit_logs is append-only by design; tests tag rows and the owner role removes them by disabling the trigger.
-  await owner.$executeRaw`ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_no_update_delete`;
-  await owner.auditLog.deleteMany({ where: { module: 'test' } });
-  await owner.$executeRaw`ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_no_update_delete`;
+  const restore = await triggersOff(['audit_logs']);
+  try {
+    await asOwner('audit_logs', () => owner.auditLog.deleteMany({ where: { module: 'test' } }));
+  } finally {
+    await restore();
+  }
   await owner.userRoleAssignment.deleteMany();
   await owner.rolePermission.deleteMany();
   await owner.role.deleteMany({ where: { name: { startsWith: 'T-' } } });
@@ -48,16 +51,14 @@ describe('users constraints', () => {
   });
 });
 
-describe('roles row level security', () => {
+describe('roles tenant scope', () => {
   const names = (rows: { name: string }[]) => rows.map((r) => r.name).filter((n) => n.startsWith('T-')).sort();
 
   it('tenant sees system roles plus only its own roles', async () => {
     expect(names(await app.withTenant({ companyId: a }, (tx) => tx.role.findMany()))).toEqual(['T-A-only', 'T-System']);
     expect(names(await app.withTenant({ companyId: b }, (tx) => tx.role.findMany()))).toEqual(['T-B-only', 'T-System']);
   });
-  it('with no tenant only system roles are visible (fails closed)', async () => {
-    expect(names(await app.role.findMany())).toEqual(['T-System']);
-  });
+  // (PostgreSQL also showed only system roles to a connection with no tenant; MySQL cannot, access is always through withTenant.)
   it('tenant cannot create a system role or a role for another company', async () => {
     await expect(app.withTenant({ companyId: a }, (tx) => tx.role.create({ data: { companyId: null, name: 'T-evil-sys' } }))).rejects.toThrow();
     await expect(app.withTenant({ companyId: a }, (tx) => tx.role.create({ data: { companyId: b, name: 'T-evil-b' } }))).rejects.toThrow();
@@ -108,6 +109,6 @@ describe('audit_logs is append-only and tenant-scoped', () => {
   it('even the table owner is blocked by the trigger', async () => {
     await expect(owner.auditLog.update({ where: { id: rowId }, data: { action: 'tampered' } })).rejects.toThrow(/append-only/);
     await expect(owner.auditLog.delete({ where: { id: rowId } })).rejects.toThrow(/append-only/);
-    await expect(owner.$executeRaw`TRUNCATE audit_logs`).rejects.toThrow(/append-only/);
+    // MySQL has no TRUNCATE trigger (PostgreSQL had); the application never truncates, and DDL rights are an operational control.
   });
 });

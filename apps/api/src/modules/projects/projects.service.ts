@@ -184,9 +184,9 @@ export class ProjectsService {
         const term = q.q.trim();
         andClauses.push({
           OR: [
-            { name: { contains: term, mode: 'insensitive' } },
-            { projectNo: { contains: term, mode: 'insensitive' } },
-            { clientName: { contains: term, mode: 'insensitive' } },
+            { name: { contains: term } },
+            { projectNo: { contains: term } },
+            { clientName: { contains: term } },
           ],
         });
       }

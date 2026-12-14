@@ -170,8 +170,8 @@ export class ManufacturingTransfersService {
       ...(search
         ? {
             OR: [
-              { transferNo: { contains: search, mode: 'insensitive' } },
-              { workOrder: { workOrderNo: { contains: search, mode: 'insensitive' } } },
+              { transferNo: { contains: search } },
+              { workOrder: { workOrderNo: { contains: search } } },
             ],
           }
         : {}),
@@ -218,7 +218,7 @@ export class ManufacturingTransfersService {
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       // Lock work order row to serialize concurrent transfer creations against producedQty
-      await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${workOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${workOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const wo = await tx.workOrder.findFirst({
         where: { id: workOrderId, companyId: ctx.companyId },
       });
@@ -387,7 +387,7 @@ export class ManufacturingTransfersService {
 
   async dispatch(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.manufacturingTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,
@@ -438,7 +438,7 @@ export class ManufacturingTransfersService {
 
   async receive(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.manufacturingTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,
@@ -499,7 +499,7 @@ export class ManufacturingTransfersService {
 
   async cancel(ctx: RequestContext, meta: RequestMetadata, id: string, dto: VersionActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM manufacturing_transfers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const transfer = await tx.manufacturingTransfer.findFirst({
         where: { id, companyId: ctx.companyId },
         include: transferInclude,

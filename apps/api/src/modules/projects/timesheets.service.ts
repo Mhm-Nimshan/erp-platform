@@ -440,7 +440,7 @@ export class TimesheetsService {
 
   async submit(ctx: RequestContext, meta: RequestMetadata, id: string, dto: SubmitTimesheetDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id} FOR UPDATE`;
       const existing = await this.loadVisible(tx, ctx, id);
       const isOwner = existing.employee.userId === ctx.userId || existing.createdBy === ctx.userId;
       if (!ctx.permissions.has('projects.manage') && !(isOwner && ctx.permissions.has('projects.timesheets.submit'))) {
@@ -530,7 +530,7 @@ export class TimesheetsService {
    * 5. Publishes `timesheet.approved` outbox event (integration I16) and writes audit entry.
    */
   private async approveInTx(tx: Tx, timesheetId: string, companyId: string, actorUserId: string | null): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${timesheetId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${timesheetId} FOR UPDATE`;
     const ts = await tx.timesheet.findFirst({ where: { id: timesheetId, companyId }, include: tsInclude });
     if (!ts || ts.status !== 'submitted') return; // idempotent guard
 
@@ -655,7 +655,7 @@ export class TimesheetsService {
   /** Direct rejection fallback when no active `timesheet` workflow definition is configured. */
   async reject(ctx: RequestContext, meta: RequestMetadata, id: string, dto: RejectTimesheetDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id} FOR UPDATE`;
       const ts = await this.loadVisible(tx, ctx, id);
       if (ts.status !== 'submitted') {
         throw new BusinessRuleException('INVALID_STATE', `A ${ts.status} timesheet cannot be rejected`, 409);
@@ -737,7 +737,7 @@ export class TimesheetsService {
    */
   async reverse(ctx: RequestContext, meta: RequestMetadata, id: string, dto: ReverseTimesheetDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM timesheets WHERE id = ${id} FOR UPDATE`;
       const ts = await this.loadVisible(tx, ctx, id);
       if (ts.status !== 'approved' || ts.reversedAt !== null) {
         throw new BusinessRuleException('INVALID_STATE', 'Only an approved, non-reversed timesheet can be reversed', 409);

@@ -121,8 +121,8 @@ export class EmployeesService {
       ...(q.managerId ? { managerId: q.managerId } : {}), ...(q.status ? { status: q.status } : {}),
       ...(q.employmentType ? { employmentType: q.employmentType } : {}),
       ...(q.q ? { OR: [
-        { firstName: { contains: q.q, mode: 'insensitive' } }, { lastName: { contains: q.q, mode: 'insensitive' } },
-        { employeeNo: { contains: q.q, mode: 'insensitive' } }, { workEmail: { contains: q.q, mode: 'insensitive' } },
+        { firstName: { contains: q.q } }, { lastName: { contains: q.q } },
+        { employeeNo: { contains: q.q } }, { workEmail: { contains: q.q } },
       ] } : {}),
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {

@@ -640,7 +640,7 @@ export class PayrollRunService {
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM payroll_runs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM payroll_runs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payroll run');
 
       const run = await tx.payrollRun.findUniqueOrThrow({
@@ -741,7 +741,7 @@ export class PayrollRunService {
   async submitRun(ctx: RequestContext, meta: RequestMetadata, id: string, dto: SubmitPayrollRunDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM payroll_runs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM payroll_runs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payroll run');
 
       const run = await tx.payrollRun.findUniqueOrThrow({ where: { id } });
@@ -813,7 +813,7 @@ export class PayrollRunService {
   async approveRun(ctx: RequestContext, meta: RequestMetadata, id: string, dto: ApprovePayrollRunDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM payroll_runs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM payroll_runs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payroll run');
 
       const run = await tx.payrollRun.findUniqueOrThrow({ where: { id } });
@@ -852,7 +852,7 @@ export class PayrollRunService {
     comment?: string | null,
   ): Promise<void> {
     await tx.$queryRaw`
-      SELECT id FROM payroll_runs WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`;
+      SELECT id FROM payroll_runs WHERE id = ${runId} AND company_id = ${companyId} FOR UPDATE`;
     const run = await tx.payrollRun.findFirst({ where: { id: runId, companyId } });
     if (!run || (run.status !== 'draft' && run.status !== 'pending_approval')) return;
 
@@ -964,7 +964,7 @@ export class PayrollRunService {
   async markPaid(ctx: RequestContext, meta: RequestMetadata, id: string, dto: MarkPaidPayrollRunDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM payroll_runs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM payroll_runs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payroll run');
 
       const run = await tx.payrollRun.findUniqueOrThrow({ where: { id } });
@@ -1013,7 +1013,7 @@ export class PayrollRunService {
   async cancelRun(ctx: RequestContext, meta: RequestMetadata, id: string, dto: CancelPayrollRunDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM payroll_runs WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        SELECT id FROM payroll_runs WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('Payroll run');
 
       const run = await tx.payrollRun.findUniqueOrThrow({ where: { id } });
@@ -1056,7 +1056,7 @@ export class PayrollRunService {
       ...(q.month !== undefined ? { month: q.month } : {}),
       ...(q.status ? { status: q.status } : {}),
       ...(q.branchId ? { branchId: q.branchId } : {}),
-      ...(q.q ? { runNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { runNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['year', 'month', 'payDate', 'runNo', 'status', 'createdAt'], '-year,-month,-createdAt');
 
@@ -1117,7 +1117,7 @@ export class PayrollRunService {
               },
             }
           : {}),
-        ...(q.q ? { payslipNo: { contains: q.q, mode: 'insensitive' } } : {}),
+        ...(q.q ? { payslipNo: { contains: q.q } } : {}),
       };
 
       const [items, total] = await Promise.all([

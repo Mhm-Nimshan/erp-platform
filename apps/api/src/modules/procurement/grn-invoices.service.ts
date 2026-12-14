@@ -312,7 +312,7 @@ export class GrnInvoicesService {
       ...(q.supplierId ? { supplierId: q.supplierId } : {}),
       ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q ? { grnNo: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { grnNo: { contains: q.q } } : {}),
     };
     const orderBy = buildOrderBy(q.sort, ['grnNo', 'receivedDate', 'status', 'totalCost', 'createdAt', 'postedAt'], '-createdAt');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
@@ -338,7 +338,7 @@ export class GrnInvoicesService {
   async createGrn(ctx: RequestContext, meta: RequestMetadata, dto: CreateGrnDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       // Lock PO row while checking receivable quantities
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${dto.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${dto.purchaseOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirst({
         where: { id: dto.purchaseOrderId, companyId: ctx.companyId },
         include: { lines: true },
@@ -418,8 +418,8 @@ export class GrnInvoicesService {
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Goods received note');
 
       // Consistent lock order: PO first, then GRN
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const existing = await tx.goodsReceivedNote.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -496,8 +496,8 @@ export class GrnInvoicesService {
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Goods received note');
 
       // Consistent lock ordering (PO then GRN) eliminates deadlocks across concurrent GRN posts on the same PO
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const grn = await tx.goodsReceivedNote.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -646,7 +646,7 @@ export class GrnInvoicesService {
 
   async cancelGrn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: GrnActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM goods_received_notes WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const grn = await tx.goodsReceivedNote.findFirst({ where: { id, companyId: ctx.companyId }, include: grnInclude });
       if (!grn || !isBranchInScope(ctx, grn.branchId)) throw notFound('Goods received note');
       if (dto.version !== undefined && grn.version !== dto.version) throw versionMismatch();
@@ -798,8 +798,8 @@ export class GrnInvoicesService {
       ...(q.q
         ? {
             OR: [
-              { invoiceNo: { contains: q.q, mode: 'insensitive' } },
-              { supplierRef: { contains: q.q, mode: 'insensitive' } },
+              { invoiceNo: { contains: q.q } },
+              { supplierRef: { contains: q.q } },
             ],
           }
         : {}),
@@ -988,7 +988,7 @@ export class GrnInvoicesService {
     const dueDate = dto.dueDate ? parseDate(dto.dueDate, 'dueDate') : undefined;
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplierInvoice.findFirst({
         where: { id, companyId: ctx.companyId },
         include: invoiceInclude,
@@ -1114,7 +1114,7 @@ export class GrnInvoicesService {
   /** Re-runs 3-way match on a draft supplier invoice (e.g. after a GRN is posted). */
   async rematchInvoice(ctx: RequestContext, meta: RequestMetadata, id: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplierInvoice.findFirst({
         where: { id, companyId: ctx.companyId },
         include: invoiceInclude,
@@ -1173,9 +1173,9 @@ export class GrnInvoicesService {
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
 
       if (prelim.purchaseOrderId) {
-        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       }
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const inv = await tx.supplierInvoice.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -1295,9 +1295,9 @@ export class GrnInvoicesService {
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
 
       if (prelim.purchaseOrderId) {
-        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${prelim.purchaseOrderId} AND company_id = ${ctx.companyId} FOR UPDATE`;
       }
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const inv = await tx.supplierInvoice.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -1381,8 +1381,8 @@ export class GrnInvoicesService {
       ...(q.q
         ? {
             OR: [
-              { returnNo: { contains: q.q, mode: 'insensitive' } },
-              { reason: { contains: q.q, mode: 'insensitive' } },
+              { returnNo: { contains: q.q } },
+              { reason: { contains: q.q } },
             ],
           }
         : {}),
@@ -1485,7 +1485,7 @@ export class GrnInvoicesService {
   async updateReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdatePurchaseReturnDto) {
     const returnDate = dto.returnDate ? parseDate(dto.returnDate, 'returnDate') : undefined;
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.purchaseReturn.findFirst({
         where: { id, companyId: ctx.companyId },
         include: returnInclude,
@@ -1547,7 +1547,7 @@ export class GrnInvoicesService {
    */
   async postReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseReturnActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const ret = await tx.purchaseReturn.findFirst({
         where: { id, companyId: ctx.companyId },
         include: returnInclude,
@@ -1647,7 +1647,7 @@ export class GrnInvoicesService {
 
   async cancelReturn(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseReturnActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_returns WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const ret = await tx.purchaseReturn.findFirst({
         where: { id, companyId: ctx.companyId },
         include: returnInclude,
@@ -1699,7 +1699,7 @@ export class GrnInvoicesService {
       chequeStatus: string | null;
     },
   ) {
-    let bankAccountId = input.bankAccountId;
+    const bankAccountId = input.bankAccountId;
     let bankName = input.bankName?.trim() || null;
     let bankBranch = input.bankBranch?.trim() || null;
 
@@ -1747,10 +1747,10 @@ export class GrnInvoicesService {
         ...(q.q
           ? {
               OR: [
-                { paymentNo: { contains: q.q, mode: 'insensitive' } },
-                { chequeNo: { contains: q.q, mode: 'insensitive' } },
-                { bankName: { contains: q.q, mode: 'insensitive' } },
-                { reference: { contains: q.q, mode: 'insensitive' } },
+                { paymentNo: { contains: q.q } },
+                { chequeNo: { contains: q.q } },
+                { bankName: { contains: q.q } },
+                { reference: { contains: q.q } },
               ],
             }
           : {}),
@@ -1837,7 +1837,7 @@ export class GrnInvoicesService {
       });
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier invoice');
 
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${dto.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${dto.supplierInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const inv = await tx.supplierInvoice.findFirstOrThrow({
         where: { id: dto.supplierInvoiceId, companyId: ctx.companyId },
@@ -1994,8 +1994,8 @@ export class GrnInvoicesService {
       });
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier payment');
 
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const existing = await tx.supplierPayment.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },
@@ -2094,8 +2094,8 @@ export class GrnInvoicesService {
       if (!prelim || !isBranchInScope(ctx, prelim.branchId)) throw notFound('Supplier payment');
 
       // Lock invoice first, then payment (consistent lock ordering with createPayment)
-      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id = ${prelim.supplierInvoiceId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM supplier_payments WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
 
       const payment = await tx.supplierPayment.findFirstOrThrow({
         where: { id, companyId: ctx.companyId },

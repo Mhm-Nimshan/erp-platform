@@ -28,9 +28,12 @@ export interface AssignmentPeriod {
   shift: ShiftRow;
 }
 
+/** `working_days` is a JSON array of weekday numbers (0 = Sunday); MySQL has no native int[] column. */
+export const workingDaysOf = (v: Prisma.JsonValue): number[] => (Array.isArray(v) ? v.map(Number) : []);
+
 export const shiftRules = (s: ShiftRow): ShiftRules => ({
   startTime: s.startTime, endTime: s.endTime, breakMinutes: s.breakMinutes, lateGraceMinutes: s.lateGraceMinutes, earlyGraceMinutes: s.earlyGraceMinutes,
-  overtimeAfterMinutes: s.overtimeAfterMinutes, minOvertimeMinutes: s.minOvertimeMinutes, halfDayBelowMinutes: s.halfDayBelowMinutes, workingDays: s.workingDays,
+  overtimeAfterMinutes: s.overtimeAfterMinutes, minOvertimeMinutes: s.minOvertimeMinutes, halfDayBelowMinutes: s.halfDayBelowMinutes, workingDays: workingDaysOf(s.workingDays),
 });
 
 export interface Coverage {
@@ -74,7 +77,7 @@ export class AttendanceComputeService {
   }
 
   async lockEmployee(tx: Tx, id: string): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${id} FOR UPDATE`;
   }
 
   async assignments(tx: Tx, employeeIds: string[], from: string, to: string): Promise<Map<string, AssignmentPeriod[]>> {
@@ -95,7 +98,7 @@ export class AttendanceComputeService {
   /** Shift and day kind for one date. */
   dayContext(periods: readonly AssignmentPeriod[], cal: CompanyCalendar, date: string): { shift: ShiftRow | null; kind: DayKind } {
     const shift = pickPeriod(periods, date)?.shift ?? null;
-    return { shift, kind: dayKind(date, shift?.workingDays ?? null, cal.weekend, cal.holidays) };
+    return { shift, kind: dayKind(date, shift ? workingDaysOf(shift.workingDays) : null, cal.weekend, cal.holidays) };
   }
 
   /**

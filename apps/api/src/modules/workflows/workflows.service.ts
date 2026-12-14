@@ -484,7 +484,7 @@ export class WorkflowsService {
 
   /** Serialises concurrent decisions on one instance, then returns its current state. */
   private async lockAndLoad(tx: Prisma.TransactionClient, companyId: string, id: string): Promise<Instance> {
-    await tx.$queryRaw`SELECT id FROM workflow_instances WHERE id = ${id}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM workflow_instances WHERE id = ${id} FOR UPDATE`;
     const inst = await tx.workflowInstance.findFirst({ where: { id, companyId }, include: includeDef });
     if (!inst) throw notFound('Workflow instance');
     return inst;

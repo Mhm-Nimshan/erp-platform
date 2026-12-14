@@ -44,7 +44,7 @@ export class CampaignsService {
 
   async list(ctx: RequestContext, q: ListCampaignsDto) {
     const where: Prisma.CrmCampaignWhereInput = {
-      ...(q.status ? { status: q.status } : {}), ...(q.channel ? { channel: q.channel } : {}), ...(q.q ? { name: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.status ? { status: q.status } : {}), ...(q.channel ? { channel: q.channel } : {}), ...(q.q ? { name: { contains: q.q } } : {}),
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const items = await tx.crmCampaign.findMany({ where, orderBy: buildOrderBy(q.sort, ['name', 'status', 'startDate', 'createdAt'], '-createdAt'), ...pageArgs(q) });

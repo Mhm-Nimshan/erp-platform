@@ -1,18 +1,18 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
 import { SalesPosModule } from '../src/modules/sales-pos/sales-pos.module';
+import { asOwner } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n.toLowerCase()}@salespos.invalid`;
 
@@ -39,7 +39,7 @@ async function cleanup() {
   const where = { companyId: { in: cids } };
 
   // Sales & POS tables (children before parents)
-  await owner.loyaltyLedger.deleteMany({ where });
+  await asOwner('loyalty_ledger', () => owner.loyaltyLedger.deleteMany({ where }));
   await owner.posRefund.deleteMany({ where });
   await owner.posPayment.deleteMany({ where });
   await owner.posSaleLine.deleteMany({ where });
@@ -64,7 +64,7 @@ async function cleanup() {
   await owner.notification.deleteMany({ where });
   await owner.setting.deleteMany({ where });
   await owner.stockReservation.deleteMany({ where });
-  await owner.stockLedger.deleteMany({ where });
+  await asOwner('stock_ledger', () => owner.stockLedger.deleteMany({ where }));
   await owner.stockBalance.deleteMany({ where });
   await owner.warehouseLocation.deleteMany({ where });
   await owner.warehouse.deleteMany({ where });
@@ -106,7 +106,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -408,7 +408,7 @@ describe('Sales & POS (e2e)', () => {
 
       // DB trigger `sales_invoices_immutable_guard` blocks direct total alteration even as owner
       await expect(
-        owner.$executeRaw`UPDATE sales_invoices SET total_amount = 1 WHERE id = ${ids.inv1}::uuid`,
+        owner.$executeRaw`UPDATE sales_invoices SET total_amount = 1 WHERE id = ${ids.inv1}`,
       ).rejects.toThrow(/immutable/i);
 
       // Verify `invoice.issued` outbox event published
@@ -572,7 +572,7 @@ describe('Sales & POS (e2e)', () => {
       const loyaltyRowId = loy.body.data.entries[0].id as string;
 
       await expect(
-        owner.$executeRaw`UPDATE loyalty_ledger SET points = 999 WHERE id = ${loyaltyRowId}::uuid`,
+        owner.$executeRaw`UPDATE loyalty_ledger SET points = 999 WHERE id = ${loyaltyRowId}`,
       ).rejects.toThrow(/append-only/i);
 
       // Verify `pos.sale.completed` outbox event published

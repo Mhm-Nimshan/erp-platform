@@ -1,16 +1,16 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { asOwner } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@recruitment.invalid`;
 const PDF = Buffer.from('%PDF-1.4\n%candidate cv\n');
@@ -45,7 +45,7 @@ async function cleanup() {
   await owner.interviewFeedback.deleteMany({ where: { companyId: { in: cids } } });
   await owner.interviewPanelMember.deleteMany({ where: { companyId: { in: cids } } });
   await owner.interview.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.applicationStageHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('application_stage_history', () => owner.applicationStageHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.recruitmentApplication.deleteMany({ where: { companyId: { in: cids } } });
   await owner.candidate.deleteMany({ where: { companyId: { in: cids } } });
   await owner.vacancy.deleteMany({ where: { companyId: { in: cids } } });
@@ -58,7 +58,7 @@ async function cleanup() {
   await owner.workflowInstance.deleteMany({ where: { companyId: { in: cids } } });
   await owner.workflowDefinition.deleteMany({ where: { companyId: { in: cids } } });
 
-  await owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('employment_history', () => owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.employeeAddress.deleteMany({ where: { companyId: { in: cids } } });
   await owner.emergencyContact.deleteMany({ where: { companyId: { in: cids } } });
   await owner.employee.updateMany({ where: { companyId: { in: cids } }, data: { managerId: null } });
@@ -88,7 +88,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),
@@ -519,7 +519,7 @@ describe('applications, stage history and notifications', () => {
     // Verify append-only enforcement at the database level
     const firstHistId = hist.body.data[0].id as string;
     await expect(
-      owner.$executeRaw`UPDATE application_stage_history SET to_code = 'tampered' WHERE id = ${firstHistId}::uuid`,
+      owner.$executeRaw`UPDATE application_stage_history SET to_code = 'tampered' WHERE id = ${firstHistId}`,
     ).rejects.toThrow(/append-only/);
 
     // Apply candidate 2 and reject
@@ -607,7 +607,7 @@ describe('interviews, feedback finality and PDPA anonymisation', () => {
     expect((await p1.put(`/recruitment/interviews/${ivId}/feedback`, { rating: 2, recommendation: 'no' })).body.error.code).toBe('FEEDBACK_FINAL');
     expect((await p1.post(`/recruitment/interviews/${ivId}/feedback/submit`, { rating: 2 })).body.error.code).toBe('FEEDBACK_FINAL');
     await expect(
-      owner.$executeRaw`UPDATE interview_feedback SET rating = 1 WHERE id = ${sub.body.data.id}::uuid`,
+      owner.$executeRaw`UPDATE interview_feedback SET rating = 1 WHERE id = ${sub.body.data.id}`,
     ).rejects.toThrow(/submitted interview feedback is final/);
 
     // Complete interview

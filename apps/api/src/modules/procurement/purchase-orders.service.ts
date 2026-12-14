@@ -130,9 +130,9 @@ export class PurchaseOrdersService {
       ...(q.q
         ? {
             OR: [
-              { poNo: { contains: q.q, mode: 'insensitive' } },
-              { notes: { contains: q.q, mode: 'insensitive' } },
-              { supplier: { name: { contains: q.q, mode: 'insensitive' } } },
+              { poNo: { contains: q.q } },
+              { notes: { contains: q.q } },
+              { supplier: { name: { contains: q.q } } },
             ],
           }
         : {}),
@@ -316,7 +316,7 @@ export class PurchaseOrdersService {
           : parseDate(dto.expectedDate, 'expectedDate');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!existing || !isBranchInScope(ctx, existing.branchId)) throw notFound('Purchase order');
       if (existing.status !== 'draft') {
@@ -404,7 +404,7 @@ export class PurchaseOrdersService {
           : parseDate(dto.expectedDate, 'expectedDate');
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!existing || !isBranchInScope(ctx, existing.branchId)) throw notFound('Purchase order');
       if (existing.version !== dto.version) throw versionMismatch();
@@ -501,7 +501,7 @@ export class PurchaseOrdersService {
    */
   async submit(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseOrderActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!po || !isBranchInScope(ctx, po.branchId)) throw notFound('Purchase order');
       if (dto.version !== undefined && po.version !== dto.version) throw versionMismatch();
@@ -594,7 +594,7 @@ export class PurchaseOrdersService {
   /** Direct approval when no workflow is attached (requires `procurement.po.approve`). */
   async approve(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseOrderActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!po || !isBranchInScope(ctx, po.branchId)) throw notFound('Purchase order');
       if (dto.version !== undefined && po.version !== dto.version) throw versionMismatch();
@@ -639,7 +639,7 @@ export class PurchaseOrdersService {
   /** Direct rejection returns a pending PO back to `draft` for revision. */
   async reject(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseOrderActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!po || !isBranchInScope(ctx, po.branchId)) throw notFound('Purchase order');
       if (dto.version !== undefined && po.version !== dto.version) throw versionMismatch();
@@ -696,7 +696,7 @@ export class PurchaseOrdersService {
     }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirstOrThrow({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!['draft', 'pending_approval', 'approved'].includes(po.status)) {
         throw new BusinessRuleException('INVALID_STATE', `Cannot cancel a ${po.status} purchase order`, 409);
@@ -727,7 +727,7 @@ export class PurchaseOrdersService {
 
   async close(ctx: RequestContext, meta: RequestMetadata, id: string, dto: PurchaseOrderActionDto) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const po = await tx.purchaseOrder.findFirst({ where: { id, companyId: ctx.companyId }, include: poInclude });
       if (!po || !isBranchInScope(ctx, po.branchId)) throw notFound('Purchase order');
       if (dto.version !== undefined && po.version !== dto.version) throw versionMismatch();

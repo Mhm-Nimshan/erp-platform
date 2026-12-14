@@ -1,17 +1,17 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createOwnerClient } from '../src/database/owner-client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/database/prisma.service';
-import { PrismaClient } from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { seedPermissionsAndRoles } from '../src/modules/rbac/seed';
+import { asOwner } from './trigger-tools';
 
 const PASSWORD = 'Correct-Horse-Battery-9';
-const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_MIGRATOR_URL }) });
+const owner = createOwnerClient();
 const passwords = new PasswordService();
 const email = (n: string) => `${n}@projects.invalid`;
 
@@ -45,7 +45,7 @@ async function cleanup() {
 
   // Reset approved/reversed timesheets first so time_entries_frozen_guard allows cleanup deletes.
   await owner.timesheet.updateMany({ where: { companyId: { in: cids } }, data: { status: 'draft', reversedAt: null } });
-  await owner.projectCostEntry.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('project_cost_entries', () => owner.projectCostEntry.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.projectExpense.deleteMany({ where: { companyId: { in: cids } } });
   await owner.timeEntry.deleteMany({ where: { companyId: { in: cids } } });
   await owner.timesheet.deleteMany({ where: { companyId: { in: cids } } });
@@ -63,7 +63,7 @@ async function cleanup() {
   await owner.notification.deleteMany({ where: { companyId: { in: cids } } });
   await owner.workflowInstance.deleteMany({ where: { companyId: { in: cids } } });
   await owner.workflowDefinition.deleteMany({ where: { companyId: { in: cids } } });
-  await owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } });
+  await asOwner('employment_history', () => owner.employmentHistory.deleteMany({ where: { companyId: { in: cids } } }));
   await owner.employee.updateMany({ where: { companyId: { in: cids } }, data: { managerId: null } });
   await owner.employee.deleteMany({ where: { companyId: { in: cids } } });
   await owner.department.deleteMany({ where: { companyId: { in: cids } } });
@@ -90,7 +90,7 @@ async function as(who: string) {
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/api/v1/auth/login').send({ email: email(who), password: PASSWORD });
   expect(res.status).toBe(200);
-  const csrf = /erp_csrf=([^;]*)/.exec((res.headers['set-cookie'] as unknown as string[]).join(';'))![1]!;
+  const csrf = /(?:^|; )erp_csrf=([^;]*)/.exec((res.headers["set-cookie"] as unknown as string[]).join("; "))![1]!;
   return {
     get: (u: string) => agent.get(`/api/v1${u}`),
     post: (u: string, b: object = {}) => agent.post(`/api/v1${u}`).set('x-csrf-token', csrf).send(b),

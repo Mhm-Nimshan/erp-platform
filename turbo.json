@@ -1,10 +1,33 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**"] },
+    "build": {
+      "dependsOn": ["^build"],
+      "env": ["API_URL"],
+      "outputs": ["dist/**", ".next/**"]
+    },
     "dev": { "cache": false, "persistent": true },
     "lint": {},
     "typecheck": { "dependsOn": ["^build"] },
-    "test": { "dependsOn": ["^build"] }
+    "test": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": [
+        "NODE_ENV",
+        "APP_URL",
+        "CORS_ORIGINS",
+        "DATABASE_URL",
+        "DATABASE_MIGRATOR_URL",
+        "JWT_ACCESS_SECRET",
+        "ENCRYPTION_KEY",
+        "REDIS_URL",
+        "LOG_LEVEL",
+        "EMAIL_TRANSPORT",
+        "STORAGE_DRIVER",
+        "STORAGE_DIR",
+        "WORKERS_ENABLED",
+        "COOKIE_SECURE"
+      ]
+    }
   }
 }

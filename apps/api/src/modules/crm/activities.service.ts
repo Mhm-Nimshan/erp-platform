@@ -81,7 +81,7 @@ export class ActivitiesService {
       ...(q.type ? { type: q.type } : {}), ...(q.leadId ? { leadId: q.leadId } : {}), ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.opportunityId ? { opportunityId: q.opportunityId } : {}), ...(q.ticketId ? { ticketId: q.ticketId } : {}), ...(q.ownerId ? { ownerId: q.ownerId } : {}),
       ...(q.completed === undefined ? {} : q.completed ? { completedAt: { not: null } } : { completedAt: null }),
-      ...(q.q ? { subject: { contains: q.q, mode: 'insensitive' } } : {}),
+      ...(q.q ? { subject: { contains: q.q } } : {}),
     };
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const items = await tx.crmActivity.findMany({ where, orderBy: buildOrderBy(q.sort, ['occurredAt', 'dueAt', 'createdAt', 'subject'], '-occurredAt'), ...pageArgs(q) });
