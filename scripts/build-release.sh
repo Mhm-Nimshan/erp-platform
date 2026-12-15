@@ -38,6 +38,8 @@ build_web() {
   mkdir -p "$OUT/web"
   API_URL="$API_URL" pnpm --filter @erp/web build
   cp -a apps/web/.next/standalone "$OUT/web/app"
+  # pnpm's symlinked layout (and packages Next's tracing misses, e.g. @swc/helpers) do not resolve on cPanel: flatten it
+  node scripts/flatten-standalone.cjs "$OUT/web/app"
   mkdir -p "$OUT/web/app/apps/web/.next"
   cp -r apps/web/.next/static "$OUT/web/app/apps/web/.next/static"
   if [ -d apps/web/public ]; then cp -r apps/web/public "$OUT/web/app/apps/web/public"; fi
