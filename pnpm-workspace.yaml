@@ -9,7 +9,6 @@ allowBuilds:
   esbuild: true
   "@scarf/scarf": false
   "@parcel/watcher": false
-  argon2: true
   msgpackr-extract: false
 
 # Never let pnpm auto-install before run/exec: parallel worktrees share node_modules through junctions.

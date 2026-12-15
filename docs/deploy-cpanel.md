@@ -29,7 +29,7 @@ push to main → CI (lint, typecheck, tests on MySQL 8 AND MariaDB 10.11, build)
 | **SSH access** | cPanel → Security → *SSH Access* | Ask the host to enable it. Without SSH see §11. |
 | **MySQL 8 or MariaDB 10.6+** | cPanel → Databases → MySQL Databases; phpMyAdmin shows the version | MySQL 5.7 and MariaDB before 10.6 are too old (the schema relies on enforced CHECK constraints, `SKIP LOCKED` and `REGEXP_REPLACE`). |
 | `rsync` on the server (optional) | `ssh you@host rsync --version` | Not required: without it the workflow streams a `tar` archive over SSH instead. |
-| Linux x86-64 server | `uname -m` over SSH prints `x86_64` | The release is built on GitHub's Linux x64 runners and contains native modules (argon2); other CPU types are not supported by the workflow. |
+| Linux x86-64 server | `uname -m` over SSH prints `x86_64` | The release is built on GitHub's Linux x64 runners, so other CPU types are not supported by the workflow. Keep native addons out of the API: the runner's prebuilt binaries need a recent glibc (2.34+) that many shared hosts lack (password hashing therefore uses WebAssembly, `hash-wasm`). |
 | Enough memory | The apps need roughly 300 to 500 MB each while running. | Shared plans with a 512 MB / 1 GB limit may kill them (503 or restarts). Choose a plan with more, or a VPS. |
 
 You also need two (sub)domains, for example `erp.example.com` (web) and `api.example.com` (API), both with HTTPS.
@@ -222,6 +222,7 @@ Migrations are forward-only. If a release changed the database in a way the old 
 | Web loads, API calls fail with 500/502 | `API_URL` was wrong when the web app was built. Fix the variable and re-run the deploy for `web`. |
 | Random 503 / apps restart | The account hit its memory (LVE) or process limit. Ask the host to raise it, or move to a VPS. |
 | Scheduled reports / escalations do not run | The API process was idle-stopped. Add the keep-alive cron (§9). |
+| Health check returns the host's HTML *503 Service Unavailable* page | The app crashes on start. Read `~/erp-api/stderr.log`. `version 'GLIBC_2.xx' not found ... .node` means a native addon needs a newer glibc than the host has: replace the addon with a pure JS/WASM package. |
 | `Cannot find module ...` at start | The release folder is incomplete. Re-run the deploy; make sure `app/node_modules` exists on the server. |
 
 ## 9. Operations
