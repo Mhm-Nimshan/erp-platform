@@ -42,6 +42,7 @@ export interface BomLine {
   sku?: string | null;
   name?: string | null;
   productName?: string | null;
+  categoryName?: string | null;
   unitCode?: string | null;
   componentVariantSku?: string | null;
   componentVariantName?: string | null;
@@ -100,6 +101,11 @@ export interface BomDetail extends BomSummary {
 export interface WorkOrderMaterial {
   id: string;
   componentVariantId: string;
+  sku?: string | null;
+  name?: string | null;
+  productName?: string | null;
+  categoryName?: string | null;
+  unitCode?: string | null;
   componentVariantSku?: string | null;
   componentVariantName?: string | null;
   plannedQty: string;

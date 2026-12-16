@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Copy, Eye, Layers, ListPlus, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { Button } from '@/components/ui/button';
@@ -50,6 +50,138 @@ function emptyLine(): BomLineDraft {
 
 function emptyCostItem(): BomCostDraft {
   return { costType: 'labour', description: '', amount: '0', basis: 'per_unit' };
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+interface GroupedBomSection<T> {
+  category: string;
+  items: T[];
+}
+
+function groupByCategory<T>(items: readonly T[], getCategory: (item: T) => string | null | undefined): GroupedBomSection<T>[] {
+  const order: string[] = [];
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const raw = getCategory(item)?.trim();
+    const key = raw && raw.length > 0 ? raw : 'Uncategorized';
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+      order.push(key);
+    }
+    list.push(item);
+  }
+  return order.map((category) => ({ category, items: buckets.get(category)! }));
+}
+
+function printBomCostSheet(bom: BomDetail, variantMap: ReadonlyMap<string, { productName: string; sku: string; unitCode: string; categoryName: string | null }>) {
+  const win = window.open('', '_blank', 'width=900,height=1000');
+  if (!win) return;
+
+  const grouped = groupByCategory(bom.lines, (l) => l.categoryName ?? variantMap.get(l.componentVariantId)?.categoryName);
+  const outQty = Math.max(Number(bom.outputQty) || 1, 0.0001);
+
+  let materialTotal = 0;
+  const materialRowsHtml = grouped
+    .map((sec) => {
+      const header = `<tr class="cat-row"><td colspan="5">${escapeHtml(sec.category.toUpperCase())}</td></tr>`;
+      const rows = sec.items
+        .map((l) => {
+          const v = variantMap.get(l.componentVariantId);
+          const itemName = l.productName ?? l.componentVariantName ?? v?.productName ?? l.componentVariantId;
+          const unit = l.unitCode ?? v?.unitCode ?? '';
+          const qty = formatDecimal(l.qtyRequired);
+          const scrap = Number(l.scrapPercent) > 0 ? ` (+${formatDecimal(l.scrapPercent)}%)` : '';
+          const unitPrice = l.estimatedUnitCost ?? l.unitCost ?? '0';
+          const lineTotal = l.estimatedLineCost ?? String((Number(l.qtyRequired) || 0) * (Number(unitPrice) || 0));
+          materialTotal += Number(lineTotal) || 0;
+          return `<tr>
+            <td>${escapeHtml(itemName)}</td>
+            <td class="c">${escapeHtml(unit)}</td>
+            <td class="r">${escapeHtml(qty + scrap)}</td>
+            <td class="r">${escapeHtml(formatMoney(unitPrice))}</td>
+            <td class="r">${escapeHtml(formatMoney(lineTotal))}</td>
+          </tr>`;
+        })
+        .join('');
+      return header + rows;
+    })
+    .join('');
+
+  let extraTotal = 0;
+  const costRowsHtml = bom.costItems
+    .map((c) => {
+      const amt = Number(c.amount) || 0;
+      const batchAmt = c.basis === 'per_batch' ? amt : amt * outQty;
+      extraTotal += batchAmt;
+      return `<tr class="extra-row">
+        <td>${escapeHtml(c.description.toUpperCase())}</td>
+        <td class="c">${escapeHtml(humanize(c.costType).toUpperCase())}</td>
+        <td class="r">${c.basis === 'per_batch' ? '1' : escapeHtml(formatDecimal(bom.outputQty))}</td>
+        <td class="r">${escapeHtml(formatMoney(c.amount))}</td>
+        <td class="r">${escapeHtml(formatMoney(batchAmt.toFixed(2)))}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const grandTotal = materialTotal + extraTotal;
+  const unitCost = grandTotal / outQty;
+
+  win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(bom.name)} — Cost Sheet</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 24px; }
+    h1 { text-align: center; font-size: 20px; margin: 0 0 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .meta { text-align: center; font-size: 12px; color: #555; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #333; padding: 5px 8px; }
+    th { background: #f3f4f6; text-transform: uppercase; font-weight: 700; }
+    .cat-row td { background: #dcfce7; font-weight: 700; text-decoration: underline; }
+    .extra-row td { background: #fef9c3; }
+    .c { text-align: center; }
+    .r { text-align: right; font-variant-numeric: tabular-nums; }
+    .total-row td { font-weight: 700; font-size: 13px; border-top: 2px solid #111; background: #f9fafb; }
+    @media print { body { margin: 10mm; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(bom.name)}</h1>
+  <div class="meta">BOM Code: ${escapeHtml(bom.code)} &middot; Batch Output: ${escapeHtml(formatDecimal(bom.outputQty))} &middot; Unit Cost: ${escapeHtml(formatMoney(unitCost.toFixed(2)))}</div>
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align:left">Raw Material (Item)</th>
+        <th>Units</th>
+        <th class="r">Qty</th>
+        <th class="r">Unit Price</th>
+        <th class="r">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${materialRowsHtml}
+      ${costRowsHtml}
+      <tr class="total-row">
+        <td colspan="4" class="r">GRAND TOTAL (${escapeHtml(formatDecimal(bom.outputQty))} unit${outQty === 1 ? '' : 's'})</td>
+        <td class="r">${escapeHtml(formatMoney(grandTotal.toFixed(2)))}</td>
+      </tr>
+    </tbody>
+  </table>
+  <script>window.onload = function() { window.print(); };</script>
+</body>
+</html>`);
+  win.document.close();
 }
 
 export function BomsTab() {
@@ -158,16 +290,74 @@ export function BomsTab() {
     setEditorOpen(true);
   };
 
+  const openCloneFromDetail = (bom: BomDetail) => {
+    setPreviewId(null);
+    setEditingBom(null);
+    setName(`${bom.name} (Copy)`);
+    setFinishedVariantId('');
+    setOutputQty(formatDecimal(bom.outputQty));
+    setMarginType(bom.marginType);
+    setMarginValue(formatDecimal(bom.marginValue));
+    setIsActive(true);
+    setNotes(bom.notes ?? '');
+    setLines(
+      bom.lines.length > 0
+        ? bom.lines.map((l) => ({
+            componentVariantId: l.componentVariantId,
+            qtyRequired: formatDecimal(l.qtyRequired),
+            scrapPercent: formatDecimal(l.scrapPercent),
+            notes: l.notes ?? '',
+          }))
+        : [emptyLine()],
+    );
+    setCostItems(
+      bom.costItems.map((c) => ({
+        costType: c.costType,
+        description: c.description,
+        amount: formatDecimal(c.amount),
+        basis: c.basis,
+      })),
+    );
+    setFormError(null);
+    setEditorOpen(true);
+  };
+
+  const loadAllRawMaterials = () => {
+    const existingIds = new Set(lines.map((l) => l.componentVariantId).filter(Boolean));
+    const remaining = [...rawMaterialVariants]
+      .filter((v) => !existingIds.has(v.id))
+      .sort((a, b) => (a.categoryName ?? 'zzz').localeCompare(b.categoryName ?? 'zzz') || a.productName.localeCompare(b.productName));
+    if (remaining.length === 0) {
+      toast.info('All raw materials are already listed in this BOM.');
+      return;
+    }
+    setLines((curr) => [
+      ...curr.filter((l) => l.componentVariantId),
+      ...remaining.map((v) => ({
+        componentVariantId: v.id,
+        qtyRequired: '',
+        scrapPercent: '0',
+        notes: '',
+      })),
+    ]);
+  };
+
   const loadForEdit = useMutation({
     mutationFn: async (id: string) => (await api.get<BomDetail>(`/manufacturing/boms/${id}`)).data,
     onSuccess: (bom) => openEditFromDetail(bom),
     onError: (err) => toast.error(err),
   });
 
+  const loadForClone = useMutation({
+    mutationFn: async (id: string) => (await api.get<BomDetail>(`/manufacturing/boms/${id}`)).data,
+    onSuccess: (bom) => openCloneFromDetail(bom),
+    onError: (err) => toast.error(err),
+  });
+
   const saveBom = useMutation({
     mutationFn: async () => {
       const cleanedLines = lines
-        .filter((l) => l.componentVariantId)
+        .filter((l) => l.componentVariantId && Number(l.qtyRequired) > 0)
         .map((l) => ({
           componentVariantId: l.componentVariantId,
           qtyRequired: l.qtyRequired.trim(),
@@ -175,7 +365,7 @@ export function BomsTab() {
           notes: l.notes.trim() || undefined,
         }));
       if (cleanedLines.length === 0) {
-        throw new Error('Add at least one raw material component line.');
+        throw new Error('Enter a quantity greater than 0 for at least one raw material component.');
       }
 
       const cleanedCosts = costItems
@@ -331,9 +521,14 @@ export function BomsTab() {
             <Eye className="h-3.5 w-3.5" aria-hidden="true" /> View
           </Button>
           {canManageBom ? (
-            <Button variant="ghost" size="sm" loading={loadForEdit.isPending && loadForEdit.variables === b.id} onClick={() => loadForEdit.mutate(b.id)}>
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
-            </Button>
+            <>
+              <Button variant="ghost" size="sm" loading={loadForClone.isPending && loadForClone.variables === b.id} onClick={() => loadForClone.mutate(b.id)}>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Clone
+              </Button>
+              <Button variant="ghost" size="sm" loading={loadForEdit.isPending && loadForEdit.variables === b.id} onClick={() => loadForEdit.mutate(b.id)}>
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+              </Button>
+            </>
           ) : null}
         </div>
       ),
@@ -465,36 +660,61 @@ export function BomsTab() {
                 </div>
               ) : null}
 
-              {/* Raw Materials Table */}
+              {/* Category-Grouped Cost Sheet Table */}
               <div>
-                <h3 className="mb-2 text-sm font-semibold">Raw Material Components ({previewQuery.data.lines.length})</h3>
+                <h3 className="mb-2 text-sm font-semibold">Cost Sheet — Raw Materials ({previewQuery.data.lines.length})</h3>
                 <div className="overflow-x-auto rounded-md border border-border">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-muted/40 text-left text-xs uppercase text-muted-foreground">
-                        <th className="px-3 py-2 font-medium">Component</th>
-                        <th className="px-3 py-2 text-right font-medium">Qty Required</th>
-                        <th className="px-3 py-2 text-right font-medium">Scrap %</th>
-                        <th className="px-3 py-2 font-medium">Notes</th>
+                        <th className="px-3 py-2 font-medium">Raw Material (Item)</th>
+                        <th className="px-3 py-2 text-center font-medium">Units</th>
+                        <th className="px-3 py-2 text-right font-medium">Qty</th>
+                        <th className="px-3 py-2 text-right font-medium">Unit Price</th>
+                        <th className="px-3 py-2 text-right font-medium">Total</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {previewQuery.data.lines.map((l) => {
-                        const v = variants.map.get(l.componentVariantId);
-                        return (
-                          <tr key={l.id} className="border-b border-border last:border-0">
-                            <td className="px-3 py-2">
-                              <span className="font-medium">{l.productName ?? l.componentVariantName ?? v?.productName ?? l.componentVariantId}</span>
-                              {l.sku ?? l.componentVariantSku ?? v?.sku ? (
-                                <span className="ml-1.5 font-mono text-xs text-muted-foreground">{l.sku ?? l.componentVariantSku ?? v?.sku}</span>
-                              ) : null}
+                      {groupByCategory(
+                        previewQuery.data.lines,
+                        (l) => l.categoryName ?? variants.map.get(l.componentVariantId)?.categoryName,
+                      ).map((section) => (
+                        <React.Fragment key={section.category}>
+                          <tr className="border-b border-border bg-success/10">
+                            <td colSpan={5} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-foreground">
+                              {section.category}
                             </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(l.qtyRequired)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(l.scrapPercent)}%</td>
-                            <td className="px-3 py-2 text-xs text-muted-foreground">{l.notes ?? '-'}</td>
                           </tr>
-                        );
-                      })}
+                          {section.items.map((l) => {
+                            const v = variants.map.get(l.componentVariantId);
+                            const unitCode = l.unitCode ?? v?.unitCode ?? '-';
+                            const unitCost = l.estimatedUnitCost ?? l.unitCost ?? v?.costPrice ?? '0';
+                            const lineTotal =
+                              l.estimatedLineCost ??
+                              String((Number(l.qtyRequired) || 0) * (1 + (Number(l.scrapPercent) || 0) / 100) * (Number(unitCost) || 0));
+                            return (
+                              <tr key={l.id} className="border-b border-border last:border-0">
+                                <td className="px-3 py-2">
+                                  <span className="font-medium">{l.productName ?? l.componentVariantName ?? v?.productName ?? l.componentVariantId}</span>
+                                  {l.sku ?? l.componentVariantSku ?? v?.sku ? (
+                                    <span className="ml-1.5 font-mono text-xs text-muted-foreground">{l.sku ?? l.componentVariantSku ?? v?.sku}</span>
+                                  ) : null}
+                                  {l.notes ? <p className="text-xs text-muted-foreground">{l.notes}</p> : null}
+                                </td>
+                                <td className="px-3 py-2 text-center text-xs uppercase text-muted-foreground">{unitCode}</td>
+                                <td className="px-3 py-2 text-right tabular-nums">
+                                  {formatDecimal(l.qtyRequired)}
+                                  {Number(l.scrapPercent) > 0 ? (
+                                    <span className="ml-1 text-xs text-muted-foreground">(+{formatDecimal(l.scrapPercent)}%)</span>
+                                  ) : null}
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums">{formatMoney(unitCost)}</td>
+                                <td className="px-3 py-2 text-right font-medium tabular-nums">{formatMoney(lineTotal)}</td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -544,10 +764,18 @@ export function BomsTab() {
                 <Button variant="secondary" onClick={() => setPreviewId(null)}>
                   Close
                 </Button>
+                <Button variant="secondary" onClick={() => printBomCostSheet(previewQuery.data, variants.map)}>
+                  <Printer className="h-4 w-4" aria-hidden="true" /> Print Cost Sheet
+                </Button>
                 {canManageBom ? (
-                  <Button onClick={() => openEditFromDetail(previewQuery.data)}>
-                    <Pencil className="h-4 w-4" aria-hidden="true" /> Edit BOM
-                  </Button>
+                  <>
+                    <Button variant="secondary" onClick={() => openCloneFromDetail(previewQuery.data)}>
+                      <Copy className="h-4 w-4" aria-hidden="true" /> Clone as Template
+                    </Button>
+                    <Button onClick={() => openEditFromDetail(previewQuery.data)}>
+                      <Pencil className="h-4 w-4" aria-hidden="true" /> Edit BOM
+                    </Button>
+                  </>
                 ) : null}
               </DialogFooter>
             </div>
@@ -620,16 +848,21 @@ export function BomsTab() {
 
             {/* Raw Material Lines */}
             <div className="space-y-2 rounded-md border border-border p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold">Raw Material Components</h3>
                   <p className="text-xs text-muted-foreground">
-                    Only Raw Material products can be added here (complete products cannot be added as raw materials).
+                    Only Raw Material products can be added here. Leave Qty blank or 0 to skip unused checklist items on save.
                   </p>
                 </div>
-                <Button variant="secondary" size="sm" onClick={() => setLines((c) => [...c, emptyLine()])}>
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Material
-                </Button>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button variant="secondary" size="sm" onClick={loadAllRawMaterials}>
+                    <ListPlus className="h-3.5 w-3.5" aria-hidden="true" /> Load All Raw Materials
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setLines((c) => [...c, emptyLine()])}>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Material
+                  </Button>
+                </div>
               </div>
               {rawMaterialVariants.length === 0 ? (
                 <p className="rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-muted-foreground">
@@ -637,64 +870,64 @@ export function BomsTab() {
                 </p>
               ) : null}
               <div className="space-y-2">
-                {lines.map((l, idx) => (
-                  <div key={idx} className="grid gap-2 sm:grid-cols-12">
-                    <div className="sm:col-span-5">
-                      <Select
-                        aria-label={`Component ${idx + 1}`}
-                        required
-                        value={l.componentVariantId}
-                        onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))}
-                      >
-                        <option value="">Select raw material...</option>
-                        {rawMaterialVariants.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.sku} — {v.productName} (Cost: {formatMoney(v.costPrice)})
-                          </option>
-                        ))}
-                      </Select>
+                {lines.map((l, idx) => {
+                  const selectedVariant = l.componentVariantId ? variants.map.get(l.componentVariantId) : undefined;
+                  const qtyNum = Number(l.qtyRequired) || 0;
+                  const scrapNum = Number(l.scrapPercent) || 0;
+                  const lineTotal = selectedVariant && qtyNum > 0 ? qtyNum * (1 + scrapNum / 100) * Number(selectedVariant.costPrice || 0) : 0;
+                  return (
+                    <div key={idx} className="grid items-center gap-2 sm:grid-cols-12">
+                      <div className="sm:col-span-5">
+                        <Select
+                          aria-label={`Component ${idx + 1}`}
+                          value={l.componentVariantId}
+                          onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))}
+                        >
+                          <option value="">Select raw material...</option>
+                          {rawMaterialVariants.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.categoryName ? `[${v.categoryName}] ` : ''}
+                              {v.sku} — {v.productName} ({v.unitCode}, {formatMoney(v.costPrice)})
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Input
+                          aria-label={`Component ${idx + 1} quantity`}
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder={selectedVariant ? `Qty (${selectedVariant.unitCode})` : 'Qty'}
+                          value={l.qtyRequired}
+                          onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, qtyRequired: e.target.value } : x)))}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Input
+                          aria-label={`Component ${idx + 1} scrap percent`}
+                          type="number"
+                          step="any"
+                          min="0"
+                          max="100"
+                          placeholder="Scrap %"
+                          value={l.scrapPercent}
+                          onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, scrapPercent: e.target.value } : x)))}
+                        />
+                      </div>
+                      <div className="text-right text-xs tabular-nums text-muted-foreground sm:col-span-2">
+                        {lineTotal > 0 ? <span className="font-medium text-foreground">{formatMoney(lineTotal.toFixed(2))}</span> : <span>Skipped</span>}
+                      </div>
+                      <div className="flex items-center justify-end sm:col-span-1">
+                        {lines.length > 1 ? (
+                          <Button variant="ghost" size="sm" aria-label="Remove material" onClick={() => setLines((c) => c.filter((_, i) => i !== idx))}>
+                            <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <Input
-                        aria-label={`Component ${idx + 1} quantity`}
-                        type="number"
-                        step="any"
-                        min="0.0001"
-                        required
-                        placeholder="Qty"
-                        value={l.qtyRequired}
-                        onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, qtyRequired: e.target.value } : x)))}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Input
-                        aria-label={`Component ${idx + 1} scrap percent`}
-                        type="number"
-                        step="any"
-                        min="0"
-                        max="100"
-                        placeholder="Scrap %"
-                        value={l.scrapPercent}
-                        onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, scrapPercent: e.target.value } : x)))}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Input
-                        aria-label={`Component ${idx + 1} notes`}
-                        placeholder="Notes"
-                        value={l.notes}
-                        onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, notes: e.target.value } : x)))}
-                      />
-                    </div>
-                    <div className="flex items-center justify-end sm:col-span-1">
-                      {lines.length > 1 ? (
-                        <Button variant="ghost" size="sm" aria-label="Remove material" onClick={() => setLines((c) => c.filter((_, i) => i !== idx))}>
-                          <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

@@ -17,6 +17,7 @@ import {
   CreateWorkOrderDto,
   ListWorkOrdersDto,
   UpdateWorkOrderMarginDto,
+  UpdateWorkOrderMaterialsDto,
   VersionActionDto,
 } from './dto/manufacturing.dto';
 import {
@@ -32,6 +33,7 @@ import {
 } from './manufacturing.logic';
 import {
   addDaysUtc,
+  assertActiveVariants,
   assertBranch,
   BranchMeta,
   branchScope,
@@ -160,6 +162,7 @@ export class WorkOrdersService {
           sku: comp?.sku ?? null,
           name: comp?.name ?? null,
           productName: comp?.productName ?? null,
+          categoryName: comp?.categoryName ?? null,
           unitCode: comp?.unitCode ?? null,
           plannedQty: fmtQty(m.plannedQty),
           issuedQty: fmtQty(m.issuedQty),
@@ -786,6 +789,88 @@ export class WorkOrdersService {
             unitMargin: fmtCost(updated.unitMargin),
             unitSellingPrice: fmtCost(updated.unitSellingPrice),
           },
+        }),
+      );
+
+      const [enriched] = await this.enrichWorkOrders(tx, ctx.companyId, [updated]);
+      return enriched!;
+    });
+  }
+
+  async updateMaterials(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateWorkOrderMaterialsDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const wo = await this.lockAndLoadWorkOrder(tx, ctx, id);
+      if (wo.version !== dto.version) throw versionMismatch();
+      if (wo.materialsIssued) {
+        throw new BusinessRuleException(
+          'MATERIALS_ALREADY_ISSUED',
+          'Cannot edit planned materials after raw materials have been issued',
+          409,
+        );
+      }
+      if (wo.status !== 'draft' && wo.status !== 'released') {
+        throw new BusinessRuleException(
+          'INVALID_STATE',
+          `Materials can only be edited for draft or released work orders (current: ${wo.status})`,
+          409,
+        );
+      }
+
+      const seen = new Set<string>();
+      for (const [i, m] of dto.materials.entries()) {
+        if (m.componentVariantId === wo.finishedVariantId) {
+          throw new BusinessRuleException(
+            'SELF_COMPONENT',
+            'Finished product variant cannot be a raw material on its own work order',
+            422,
+          );
+        }
+        if (seen.has(m.componentVariantId)) {
+          throw invalid(`materials.${i}.componentVariantId`, 'duplicate component variant in work order');
+        }
+        seen.add(m.componentVariantId);
+        if (D(m.plannedQty).lte(0)) {
+          throw invalid(`materials.${i}.plannedQty`, 'plannedQty must be positive');
+        }
+      }
+
+      const variants = await assertActiveVariants(tx, ctx.companyId, [...seen]);
+      for (const componentId of seen) {
+        const comp = variants.get(componentId);
+        if (comp && comp.productType !== 'raw_material') {
+          throw new BusinessRuleException(
+            'INVALID_BOM_COMPONENT',
+            `Component "${comp.sku}" is a complete product; only raw material products can be added to a work order`,
+            422,
+          );
+        }
+      }
+
+      await tx.workOrderMaterial.deleteMany({ where: { workOrderId: id, companyId: ctx.companyId } });
+      await tx.workOrderMaterial.createMany({
+        data: dto.materials.map((m) => ({
+          companyId: ctx.companyId,
+          workOrderId: id,
+          componentVariantId: m.componentVariantId,
+          plannedQty: D(m.plannedQty),
+        })),
+      });
+
+      const updated = await tx.workOrder.update({
+        where: { id },
+        data: { version: { increment: 1 } },
+        include: workOrderDetailInclude,
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'manufacturing',
+          action: 'update_work_order_materials',
+          entityType: 'work_order',
+          entityId: id,
+          before: { materialCount: wo.materials.length },
+          after: { workOrderNo: wo.workOrderNo, materialCount: updated.materials.length },
         }),
       );
 

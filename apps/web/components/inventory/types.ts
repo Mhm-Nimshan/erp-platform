@@ -285,6 +285,7 @@ export interface VariantOption {
   productCode: string;
   productName: string;
   productType: ProductType;
+  categoryName: string | null;
   unitCode: string;
   costPrice: string;
   isStockTracked: boolean;
@@ -335,6 +336,7 @@ export function useInventoryVariants(enabled = true, stockTrackedOnly = true) {
             productCode: p.code,
             productName: p.name,
             productType: p.productType ?? 'finished_good',
+            categoryName: p.category?.name ?? null,
             unitCode: p.unit.code,
             costPrice: v.effectiveCostPrice ?? v.costPrice ?? p.costPrice ?? '0',
             isStockTracked: p.isStockTracked,

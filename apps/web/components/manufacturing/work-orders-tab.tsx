@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Factory,
   Package,
+  Pencil,
   Play,
   Plus,
   Send,
@@ -61,6 +62,10 @@ export function WorkOrdersTab() {
   const bomsLookup = useManufacturingBomsLookup();
   const warehouses = useWarehouseLookupMap();
   const variants = useVariantLookupMap();
+  const rawMaterialVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => v.productType === 'raw_material'),
+    [variants.data],
+  );
   const kpiReport = useManufacturingCostingReport();
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
@@ -87,6 +92,11 @@ export function WorkOrdersTab() {
   // Inline margin edit inside Detail modal
   const [editMarginType, setEditMarginType] = React.useState<MarginType>('percent');
   const [editMarginValue, setEditMarginValue] = React.useState('0');
+
+  // Inline planned materials edit inside Detail modal (before materials are issued)
+  const [editingMaterials, setEditingMaterials] = React.useState(false);
+  const [materialDrafts, setMaterialDrafts] = React.useState<{ componentVariantId: string; plannedQty: string }[]>([]);
+  const [materialEditError, setMaterialEditError] = React.useState<string | null>(null);
 
   // Add cost line inside Detail modal
   const [newCostType, setNewCostType] = React.useState<ManufacturingCostType>('labour');
@@ -139,6 +149,8 @@ export function WorkOrdersTab() {
     setSelectedId(wo.id);
     setEditMarginType(wo.marginType);
     setEditMarginValue(formatDecimal(wo.marginValue));
+    setEditingMaterials(false);
+    setMaterialEditError(null);
   };
 
   const invalidateAll = () => {
@@ -289,6 +301,42 @@ export function WorkOrdersTab() {
     },
     onError: (err) => toast.error(err),
   });
+
+  const updateMaterialsMutation = useMutation({
+    mutationFn: (wo: WorkOrderDetail) => {
+      const cleaned = materialDrafts
+        .filter((m) => m.componentVariantId && Number(m.plannedQty) > 0)
+        .map((m) => ({
+          componentVariantId: m.componentVariantId,
+          plannedQty: m.plannedQty.trim(),
+        }));
+      if (cleaned.length === 0) {
+        throw new Error('Keep at least one raw material with quantity greater than 0.');
+      }
+      return api.patch<WorkOrderDetail>(`/manufacturing/work-orders/${wo.id}/materials`, {
+        version: wo.version,
+        materials: cleaned,
+      });
+    },
+    onSuccess: (res) => {
+      toast.success(res.message || 'Planned materials updated');
+      setEditingMaterials(false);
+      setMaterialEditError(null);
+      invalidateAll();
+    },
+    onError: (err) => setMaterialEditError(errorMessage(err)),
+  });
+
+  const startEditingMaterials = (wo: WorkOrderDetail) => {
+    setMaterialDrafts(
+      wo.materials.map((m) => ({
+        componentVariantId: m.componentVariantId,
+        plannedQty: formatDecimal(m.plannedQty),
+      })),
+    );
+    setMaterialEditError(null);
+    setEditingMaterials(true);
+  };
 
   const createTransferMutation = useMutation({
     mutationFn: (wo: WorkOrder) =>
@@ -871,44 +919,144 @@ export function WorkOrdersTab() {
 
               {/* Materials Table */}
               <div>
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold">Raw Materials ({detail.materials.length})</h3>
-                  <Badge tone={detail.materialsIssued ? 'success' : 'warning'}>
-                    {detail.materialsIssued ? 'Materials Issued' : 'Pending Issue'}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    {canManageOrders && !detail.materialsIssued && (detail.status === 'draft' || detail.status === 'released') && !editingMaterials ? (
+                      <Button variant="secondary" size="sm" onClick={() => startEditingMaterials(detail)}>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit Quantities
+                      </Button>
+                    ) : null}
+                    <Badge tone={detail.materialsIssued ? 'success' : 'warning'}>
+                      {detail.materialsIssued ? 'Materials Issued' : 'Pending Issue'}
+                    </Badge>
+                  </div>
                 </div>
-                <div className="overflow-x-auto rounded-md border border-border">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border bg-muted/40 text-left text-xs uppercase text-muted-foreground">
-                        <th className="px-3 py-2 font-medium">Component</th>
-                        <th className="px-3 py-2 text-right font-medium">Planned Qty</th>
-                        <th className="px-3 py-2 text-right font-medium">Issued Qty</th>
-                        <th className="px-3 py-2 text-right font-medium">Unit Cost</th>
-                        <th className="px-3 py-2 text-right font-medium">Total Cost</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.materials.map((m) => {
-                        const v = variants.map.get(m.componentVariantId);
+
+                {editingMaterials ? (
+                  <form
+                    className="space-y-2.5 rounded-md border border-border bg-muted/20 p-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      updateMaterialsMutation.mutate(detail);
+                    }}
+                  >
+                    <FormError message={materialEditError} />
+                    <p className="text-xs text-muted-foreground">
+                      Adjust raw material quantities for this specific job before issuing stock from the warehouse.
+                    </p>
+                    <div className="space-y-2">
+                      {materialDrafts.map((m, idx) => {
+                        const v = m.componentVariantId ? variants.map.get(m.componentVariantId) : undefined;
                         return (
-                          <tr key={m.id} className="border-b border-border last:border-0">
-                            <td className="px-3 py-2">
-                              <span className="font-medium">{m.componentVariantName ?? v?.productName ?? m.componentVariantId}</span>
-                              {m.componentVariantSku ?? v?.sku ? (
-                                <span className="ml-1.5 font-mono text-xs text-muted-foreground">{m.componentVariantSku ?? v?.sku}</span>
+                          <div key={idx} className="grid items-center gap-2 sm:grid-cols-12">
+                            <div className="sm:col-span-7">
+                              <Select
+                                aria-label={`Work order material ${idx + 1}`}
+                                value={m.componentVariantId}
+                                onChange={(e) =>
+                                  setMaterialDrafts((list) => list.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))
+                                }
+                              >
+                                <option value="">Select raw material...</option>
+                                {rawMaterialVariants.map((rv) => (
+                                  <option key={rv.id} value={rv.id}>
+                                    {rv.categoryName ? `[${rv.categoryName}] ` : ''}
+                                    {rv.sku} — {rv.productName} ({rv.unitCode})
+                                  </option>
+                                ))}
+                              </Select>
+                            </div>
+                            <div className="sm:col-span-4">
+                              <Input
+                                aria-label={`Work order material ${idx + 1} quantity`}
+                                type="number"
+                                step="any"
+                                min="0.0001"
+                                required
+                                placeholder={v ? `Qty (${v.unitCode})` : 'Planned Qty'}
+                                value={m.plannedQty}
+                                onChange={(e) =>
+                                  setMaterialDrafts((list) => list.map((x, i) => (i === idx ? { ...x, plannedQty: e.target.value } : x)))
+                                }
+                              />
+                            </div>
+                            <div className="flex justify-end sm:col-span-1">
+                              {materialDrafts.length > 1 ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label="Remove material"
+                                  onClick={() => setMaterialDrafts((list) => list.filter((_, i) => i !== idx))}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                                </Button>
                               ) : null}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(m.plannedQty)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(m.issuedQty)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatMoney(m.actualUnitCost)}</td>
-                            <td className="px-3 py-2 text-right font-medium tabular-nums">{formatMoney(m.totalCost)}</td>
-                          </tr>
+                            </div>
+                          </div>
                         );
                       })}
-                    </tbody>
-                  </table>
-                </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setMaterialDrafts((list) => [...list, { componentVariantId: '', plannedQty: '1' }])}
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Material
+                      </Button>
+                      <div className="flex gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => setEditingMaterials(false)}>
+                          Cancel
+                        </Button>
+                        <Button type="submit" size="sm" loading={updateMaterialsMutation.isPending}>
+                          Save Materials
+                        </Button>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="overflow-x-auto rounded-md border border-border">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-left text-xs uppercase text-muted-foreground">
+                          <th className="px-3 py-2 font-medium">Component</th>
+                          <th className="px-3 py-2 text-center font-medium">Units</th>
+                          <th className="px-3 py-2 text-right font-medium">Planned Qty</th>
+                          <th className="px-3 py-2 text-right font-medium">Issued Qty</th>
+                          <th className="px-3 py-2 text-right font-medium">Unit Cost</th>
+                          <th className="px-3 py-2 text-right font-medium">Total Cost</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.materials.map((m) => {
+                          const v = variants.map.get(m.componentVariantId);
+                          const displayName = m.productName ?? m.componentVariantName ?? v?.productName ?? m.componentVariantId;
+                          const displaySku = m.sku ?? m.componentVariantSku ?? v?.sku;
+                          const displayUnit = m.unitCode ?? v?.unitCode ?? '-';
+                          return (
+                            <tr key={m.id} className="border-b border-border last:border-0">
+                              <td className="px-3 py-2">
+                                <span className="font-medium">{displayName}</span>
+                                {displaySku ? (
+                                  <span className="ml-1.5 font-mono text-xs text-muted-foreground">{displaySku}</span>
+                                ) : null}
+                                {m.categoryName ?? v?.categoryName ? (
+                                  <span className="ml-1.5 text-xs text-muted-foreground">({m.categoryName ?? v?.categoryName})</span>
+                                ) : null}
+                              </td>
+                              <td className="px-3 py-2 text-center text-xs uppercase text-muted-foreground">{displayUnit}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(m.plannedQty)}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{formatDecimal(m.issuedQty)}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{formatMoney(m.actualUnitCost)}</td>
+                              <td className="px-3 py-2 text-right font-medium tabular-nums">{formatMoney(m.totalCost)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* Additional Manufacturing Costs Section */}
