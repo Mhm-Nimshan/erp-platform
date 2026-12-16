@@ -23,6 +23,7 @@ import {
   RecalculatePayrollRunDto,
   SubmitPayrollRunDto,
   UpdateEmployeeSalaryDto,
+  UpdatePayrollItemSheetDto,
   UpdateSalaryComponentDto,
   UpdateSalaryStructureDto,
   UpdateStatutoryRuleDto,
@@ -212,6 +213,18 @@ export class PayrollController {
     @Body() dto: RecalculatePayrollRunDto,
   ) {
     return new Result(await this.runs.recalculateRun(ctx, m, id, dto), 'Payroll run recalculated');
+  }
+
+  @Patch('runs/:id/items/:itemId')
+  @RequirePermissions('payroll.process')
+  async updateRunItemSheet(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdatePayrollItemSheetDto,
+  ) {
+    return new Result(await this.runs.updateRunItemSheet(ctx, m, id, itemId, dto), 'Payslip sheet updated');
   }
 
   @Post('runs/:id/submit')

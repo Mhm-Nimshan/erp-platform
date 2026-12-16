@@ -3,6 +3,40 @@ export type ComponentCalcType = 'fixed' | 'percent_of_basic';
 export type StatutoryRuleType = 'percentage_employee' | 'percentage_employer' | 'progressive_tax';
 export type StatutoryBaseType = 'gross' | 'basic' | 'statutory_base' | 'taxable';
 export type PayrollRunStatus = 'draft' | 'pending_approval' | 'approved' | 'paid' | 'cancelled';
+export type PayType = 'monthly' | 'daily';
+
+export interface PayrollSheetData {
+  payType: PayType;
+  epfNo: string | null;
+  epfEnabled: boolean;
+  daySalary: string;
+  leaveSalaryRate: string;
+  daysWorked: string;
+  earnedSalary: string;
+  targetBonus: string;
+  salaryAdvance1: string;
+  salaryAdvance2: string;
+  salaryAdvance3: string;
+  totalAdvances: string;
+  recovery: string;
+  overpaid: string;
+  approvedLeaveDays: string;
+  payableLeaveAmount: string;
+  otRate: string;
+  otHours: string;
+  otAmount: string;
+  attendanceBonus: string;
+  epfDailyRate: string;
+  epfBasicSalary: string;
+  epfAllowance: string;
+  epfGrossSalary: string;
+  employeeEpf: string;
+  employerEpf: string;
+  totalEpf: string;
+  loanOpenBalance: string;
+  loanDeduct: string;
+  loanCloseBalance: string;
+}
 
 export interface SalaryComponent {
   id: string;
@@ -62,6 +96,12 @@ export interface EmployeeSalary {
   effectiveFrom: string;
   effectiveTo: string | null;
   overrides: { componentId: string; amount: string }[];
+  payType?: PayType;
+  leaveSalaryRate?: string | null;
+  epfNo?: string | null;
+  epfEnabled?: boolean;
+  epfDailyRate?: string | null;
+  epfAllowance?: string;
   reason: string | null;
   version: number;
   createdAt: string;
@@ -135,6 +175,7 @@ export interface Payslip {
   netPay: string;
   employerContrib: string;
   lines: PayslipLine[];
+  sheet?: PayrollSheetData | null;
   createdAt: string;
 }
 

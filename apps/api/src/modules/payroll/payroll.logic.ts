@@ -14,6 +14,117 @@ export type ComponentKind = 'earning' | 'deduction' | 'employer_contribution';
 export type ComponentCalcType = 'fixed' | 'percent_of_basic';
 export type StatutoryRuleType = 'percentage_employee' | 'percentage_employer' | 'progressive_tax';
 export type StatutoryBaseType = 'gross' | 'basic' | 'statutory_base' | 'taxable';
+export type PayType = 'monthly' | 'daily';
+
+export interface SalaryProfile {
+  payType: PayType;
+  leaveSalaryRate: string | null;
+  epfNo: string | null;
+  epfEnabled: boolean;
+  epfDailyRate: string | null;
+  epfAllowance: string;
+}
+
+export const DEFAULT_SALARY_PROFILE: SalaryProfile = {
+  payType: 'monthly',
+  leaveSalaryRate: null,
+  epfNo: null,
+  epfEnabled: true,
+  epfDailyRate: null,
+  epfAllowance: '0.00',
+};
+
+export interface PayrollSheetData {
+  payType: PayType;
+  epfNo: string | null;
+  epfEnabled: boolean;
+  daySalary: string;
+  leaveSalaryRate: string;
+  daysWorked: string;
+  earnedSalary: string;
+  targetBonus: string;
+  salaryAdvance1: string;
+  salaryAdvance2: string;
+  salaryAdvance3: string;
+  totalAdvances: string;
+  recovery: string;
+  overpaid: string;
+  approvedLeaveDays: string;
+  payableLeaveAmount: string;
+  otRate: string;
+  otHours: string;
+  otAmount: string;
+  attendanceBonus: string;
+  epfDailyRate: string;
+  epfBasicSalary: string;
+  epfAllowance: string;
+  epfGrossSalary: string;
+  employeeEpf: string;
+  employerEpf: string;
+  totalEpf: string;
+  loanOpenBalance: string;
+  loanDeduct: string;
+  loanCloseBalance: string;
+}
+
+export function parseSalaryProfile(raw: Prisma.JsonValue): SalaryProfile {
+  if (!Array.isArray(raw)) return { ...DEFAULT_SALARY_PROFILE };
+  for (const entry of raw) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const rec = entry as Record<string, unknown>;
+      if (rec.__type === 'salary_profile') {
+        return {
+          payType: rec.payType === 'daily' ? 'daily' : 'monthly',
+          leaveSalaryRate: typeof rec.leaveSalaryRate === 'string' && rec.leaveSalaryRate ? rec.leaveSalaryRate : null,
+          epfNo: typeof rec.epfNo === 'string' && rec.epfNo.trim() ? rec.epfNo.trim() : null,
+          epfEnabled: typeof rec.epfEnabled === 'boolean' ? rec.epfEnabled : true,
+          epfDailyRate: typeof rec.epfDailyRate === 'string' && rec.epfDailyRate ? rec.epfDailyRate : null,
+          epfAllowance: typeof rec.epfAllowance === 'string' && rec.epfAllowance ? rec.epfAllowance : '0.00',
+        };
+      }
+    }
+  }
+  return { ...DEFAULT_SALARY_PROFILE };
+}
+
+export function serializeOverridesWithProfile(
+  overrides: readonly { componentId: string; amount: string }[],
+  profile: SalaryProfile,
+): Prisma.InputJsonValue {
+  return [
+    ...overrides.map((o) => ({ componentId: o.componentId, amount: o.amount })),
+    {
+      __type: 'salary_profile',
+      payType: profile.payType,
+      leaveSalaryRate: profile.leaveSalaryRate,
+      epfNo: profile.epfNo,
+      epfEnabled: profile.epfEnabled,
+      epfDailyRate: profile.epfDailyRate,
+      epfAllowance: profile.epfAllowance,
+    },
+  ] as unknown as Prisma.InputJsonValue;
+}
+
+export function parsePayslipLinesAndSheet(raw: Prisma.JsonValue): { lines: PayslipLine[]; sheet: PayrollSheetData | null } {
+  if (!Array.isArray(raw)) return { lines: [], sheet: null };
+  const lines: PayslipLine[] = [];
+  let sheet: PayrollSheetData | null = null;
+  for (const entry of raw) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const rec = entry as Record<string, unknown>;
+      if (rec.__type === 'payroll_sheet' && rec.sheet && typeof rec.sheet === 'object') {
+        sheet = rec.sheet as PayrollSheetData;
+      } else {
+        lines.push(entry as unknown as PayslipLine);
+      }
+    }
+  }
+  return { lines, sheet };
+}
+
+export function serializePayslipLinesWithSheet(lines: readonly PayslipLine[], sheet: PayrollSheetData): Prisma.InputJsonValue {
+  return [...lines, { __type: 'payroll_sheet', sheet }] as unknown as Prisma.InputJsonValue;
+}
 
 export interface StructureComponentInput {
   componentId: string;
@@ -69,6 +180,24 @@ export interface PayslipInput {
   unpaidLeaveDays: Prisma.Decimal;
   bonusPay?: Prisma.Decimal;
   statutoryRules: readonly StatutoryRuleInput[];
+  // Extended factory / daily payroll sheet inputs (all optional, backward-compatible)
+  payType?: PayType;
+  daysWorked?: Prisma.Decimal;
+  approvedPaidLeaveDays?: Prisma.Decimal;
+  leaveSalaryRate?: Prisma.Decimal | null;
+  targetBonus?: Prisma.Decimal;
+  attendanceBonus?: Prisma.Decimal;
+  salaryAdvance1?: Prisma.Decimal;
+  salaryAdvance2?: Prisma.Decimal;
+  salaryAdvance3?: Prisma.Decimal;
+  recovery?: Prisma.Decimal;
+  overpaid?: Prisma.Decimal;
+  loanOpenBalance?: Prisma.Decimal;
+  loanDeduct?: Prisma.Decimal;
+  epfNo?: string | null;
+  epfEnabled?: boolean;
+  epfDailyRate?: Prisma.Decimal | null;
+  epfAllowance?: Prisma.Decimal;
 }
 
 export interface PayslipCalculation {
@@ -81,6 +210,7 @@ export interface PayslipCalculation {
   netPay: Prisma.Decimal;
   employerContrib: Prisma.Decimal;
   lines: PayslipLine[];
+  sheet: PayrollSheetData;
 }
 
 // ------------------------------------------------------------------ decimal helpers
@@ -287,21 +417,74 @@ export function evaluateStatutoryRule(
  * Preserves the accounting identity: grossPay = totalDeductions + netPay.
  */
 export function computePayslip(input: PayslipInput): PayslipCalculation {
-  const basic = round2(input.basicSalary);
-  const bonus = round2(input.bonusPay ?? ZERO);
+  const payType: PayType = input.payType ?? 'monthly';
   const hoursPerDay = input.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
-  const overtimePay = calculateOvertimePay(
-    basic,
-    input.overtimeMinutes,
-    input.workingDaysPerMonth,
-    input.overtimeRateMultiplier,
-    hoursPerDay,
-  );
-  const unpaidLeaveDeduction = calculateUnpaidLeaveDeduction(
-    basic,
-    input.unpaidLeaveDays,
-    input.workingDaysPerMonth,
-  );
+  const daysWorked = input.daysWorked ?? new Prisma.Decimal(input.workingDaysPerMonth);
+  const approvedPaidLeaveDays = input.approvedPaidLeaveDays ?? ZERO;
+
+  const baseRate = round2(input.basicSalary);
+  const basic = payType === 'daily' ? round2(baseRate.mul(daysWorked)) : baseRate;
+
+  const effectiveLeaveRate =
+    payType === 'daily'
+      ? input.leaveSalaryRate && input.leaveSalaryRate.gt(ZERO)
+        ? round2(input.leaveSalaryRate)
+        : baseRate
+      : input.workingDaysPerMonth > 0
+        ? round2(baseRate.div(new Prisma.Decimal(input.workingDaysPerMonth)))
+        : ZERO;
+
+  const payableLeaveAmount =
+    payType === 'daily' && approvedPaidLeaveDays.gt(ZERO)
+      ? round2(effectiveLeaveRate.mul(approvedPaidLeaveDays))
+      : ZERO;
+
+  const otRate =
+    payType === 'daily'
+      ? hoursPerDay > 0
+        ? baseRate.div(new Prisma.Decimal(hoursPerDay)).mul(input.overtimeRateMultiplier).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP)
+        : ZERO
+      : input.workingDaysPerMonth > 0 && hoursPerDay > 0
+        ? baseRate
+            .div(new Prisma.Decimal(input.workingDaysPerMonth))
+            .div(new Prisma.Decimal(hoursPerDay))
+            .mul(input.overtimeRateMultiplier)
+            .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP)
+        : ZERO;
+
+  const otHoursDec = new Prisma.Decimal(input.overtimeMinutes).div(60);
+  const overtimePay =
+    payType === 'daily'
+      ? input.overtimeMinutes > 0 && otRate.gt(ZERO)
+        ? round2(otHoursDec.mul(otRate))
+        : ZERO
+      : calculateOvertimePay(
+          baseRate,
+          input.overtimeMinutes,
+          input.workingDaysPerMonth,
+          input.overtimeRateMultiplier,
+          hoursPerDay,
+        );
+
+  const targetBonus = round2(input.targetBonus ?? ZERO);
+  const attendanceBonus = round2(input.attendanceBonus ?? ZERO);
+  const directBonus = round2(input.bonusPay ?? ZERO);
+  const bonus = round2(directBonus.plus(targetBonus).plus(attendanceBonus));
+
+  const unpaidLeaveDeduction =
+    payType === 'daily'
+      ? ZERO
+      : calculateUnpaidLeaveDeduction(baseRate, input.unpaidLeaveDays, input.workingDaysPerMonth);
+
+  const salaryAdvance1 = round2(input.salaryAdvance1 ?? ZERO);
+  const salaryAdvance2 = round2(input.salaryAdvance2 ?? ZERO);
+  const salaryAdvance3 = round2(input.salaryAdvance3 ?? ZERO);
+  const totalAdvances = round2(salaryAdvance1.plus(salaryAdvance2).plus(salaryAdvance3));
+  const recovery = round2(input.recovery ?? ZERO);
+  const overpaid = round2(input.overpaid ?? ZERO);
+  const loanOpenBalance = round2(input.loanOpenBalance ?? ZERO);
+  const loanDeduct = round2(input.loanDeduct ?? ZERO);
+  const loanCloseBalance = round2(Prisma.Decimal.max(ZERO, loanOpenBalance.minus(loanDeduct)));
 
   const overrideMap = new Map<string, Prisma.Decimal>();
   for (const ov of input.overrides ?? []) {
@@ -311,7 +494,7 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
   const lines: PayslipLine[] = [
     {
       code: 'BASIC',
-      name: 'Basic Salary',
+      name: payType === 'daily' ? `Earned Basic (${daysWorked.toFixed(2)} days × ${baseRate.toFixed(2)})` : 'Basic Salary',
       kind: 'earning',
       category: 'basic',
       amount: basic.toFixed(2),
@@ -319,6 +502,18 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
       isStatutoryBase: true,
     },
   ];
+
+  if (payableLeaveAmount.gt(ZERO)) {
+    lines.push({
+      code: 'PAID_LEAVE',
+      name: `Approved Leave Pay (${approvedPaidLeaveDays.toFixed(2)} days × ${effectiveLeaveRate.toFixed(2)})`,
+      kind: 'earning',
+      category: 'attendance',
+      amount: payableLeaveAmount.toFixed(2),
+      isTaxable: true,
+      isStatutoryBase: false,
+    });
+  }
 
   let earningComponents = ZERO;
   let taxableComponentEarnings = ZERO;
@@ -365,19 +560,43 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
     });
   }
 
-  if (bonus.gt(ZERO)) {
+  if (targetBonus.gt(ZERO)) {
     lines.push({
-      code: 'BONUS',
-      name: 'Bonus',
+      code: 'TARGET_BONUS',
+      name: 'Target Bonus',
       kind: 'earning',
       category: 'bonus',
-      amount: bonus.toFixed(2),
+      amount: targetBonus.toFixed(2),
       isTaxable: true,
       isStatutoryBase: false,
     });
   }
 
-  const grossPay = round2(basic.plus(earningComponents).plus(overtimePay).plus(bonus));
+  if (attendanceBonus.gt(ZERO)) {
+    lines.push({
+      code: 'ATTENDANCE_BONUS',
+      name: 'Attendance Bonus',
+      kind: 'earning',
+      category: 'bonus',
+      amount: attendanceBonus.toFixed(2),
+      isTaxable: true,
+      isStatutoryBase: false,
+    });
+  }
+
+  if (directBonus.gt(ZERO)) {
+    lines.push({
+      code: 'BONUS',
+      name: 'Bonus',
+      kind: 'earning',
+      category: 'bonus',
+      amount: directBonus.toFixed(2),
+      isTaxable: true,
+      isStatutoryBase: false,
+    });
+  }
+
+  const grossPay = round2(basic.plus(payableLeaveAmount).plus(earningComponents).plus(overtimePay).plus(bonus));
 
   if (unpaidLeaveDeduction.gt(ZERO)) {
     lines.push({
@@ -389,25 +608,77 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
     });
   }
 
+  if (totalAdvances.gt(ZERO)) {
+    lines.push({
+      code: 'SALARY_ADVANCE',
+      name: 'Salary Advances',
+      kind: 'deduction',
+      category: 'component',
+      amount: totalAdvances.toFixed(2),
+    });
+  }
+
+  if (recovery.gt(ZERO)) {
+    lines.push({
+      code: 'RECOVERY',
+      name: 'Recovery',
+      kind: 'deduction',
+      category: 'component',
+      amount: recovery.toFixed(2),
+    });
+  }
+
+  if (overpaid.gt(ZERO)) {
+    lines.push({
+      code: 'OVERPAID',
+      name: 'Overpaid Adjustment',
+      kind: 'deduction',
+      category: 'component',
+      amount: overpaid.toFixed(2),
+    });
+  }
+
+  if (loanDeduct.gt(ZERO)) {
+    lines.push({
+      code: 'LOAN_DEDUCT',
+      name: 'Loan Monthly Deduction',
+      kind: 'deduction',
+      category: 'component',
+      amount: loanDeduct.toFixed(2),
+    });
+  }
+
   // Pay bases after unpaid leave adjustment (floored at 0)
   const effectiveBasic = Prisma.Decimal.max(ZERO, basic.minus(unpaidLeaveDeduction));
+  const epfEnabled = input.epfEnabled ?? true;
+  const epfDailyRate = input.epfDailyRate && input.epfDailyRate.gt(ZERO) ? round2(input.epfDailyRate) : ZERO;
+  const epfAllowance = round2(input.epfAllowance ?? ZERO);
+  const epfBasicSalary = epfDailyRate.gt(ZERO) ? round2(daysWorked.mul(epfDailyRate)) : effectiveBasic;
+  const epfGrossSalary = round2(epfBasicSalary.plus(epfAllowance).plus(epfDailyRate.gt(ZERO) ? ZERO : statutoryBaseComponentEarnings));
+
   const bases: Record<StatutoryBaseType, Prisma.Decimal> = {
     basic: effectiveBasic,
-    statutory_base: Prisma.Decimal.max(ZERO, effectiveBasic.plus(statutoryBaseComponentEarnings)),
+    statutory_base: Prisma.Decimal.max(ZERO, epfGrossSalary),
     gross: Prisma.Decimal.max(ZERO, grossPay.minus(unpaidLeaveDeduction)),
-    taxable: Prisma.Decimal.max(ZERO, effectiveBasic.plus(taxableComponentEarnings).plus(overtimePay).plus(bonus)),
+    taxable: Prisma.Decimal.max(ZERO, effectiveBasic.plus(payableLeaveAmount).plus(taxableComponentEarnings).plus(overtimePay).plus(bonus)),
   };
 
   let statutoryEmployeeDeductions = ZERO;
   let statutoryEmployerContribs = ZERO;
+  let employeeEpf = ZERO;
+  let employerEpf = ZERO;
 
   const sortedRules = [...input.statutoryRules].sort((a, b) => a.code.localeCompare(b.code));
   for (const rule of sortedRules) {
+    const isEpfRule = rule.code.toUpperCase().includes('EPF');
+    if (isEpfRule && !epfEnabled) continue;
+
     const amount = evaluateStatutoryRule(rule, bases);
     if (amount.lte(ZERO)) continue;
 
     if (rule.ruleType === 'percentage_employer') {
       statutoryEmployerContribs = statutoryEmployerContribs.plus(amount);
+      if (isEpfRule) employerEpf = employerEpf.plus(amount);
       lines.push({
         code: rule.code,
         name: rule.name,
@@ -419,6 +690,7 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
       });
     } else {
       statutoryEmployeeDeductions = statutoryEmployeeDeductions.plus(amount);
+      if (isEpfRule) employeeEpf = employeeEpf.plus(amount);
       lines.push({
         code: rule.code,
         name: rule.name,
@@ -431,9 +703,45 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
     }
   }
 
-  const totalDeductions = round2(unpaidLeaveDeduction.plus(deductionComponents).plus(statutoryEmployeeDeductions));
+  const sheetDeductions = round2(totalAdvances.plus(recovery).plus(overpaid).plus(loanDeduct));
+  const totalDeductions = round2(
+    unpaidLeaveDeduction.plus(deductionComponents).plus(sheetDeductions).plus(statutoryEmployeeDeductions),
+  );
   const netPay = round2(grossPay.minus(totalDeductions));
   const employerContrib = round2(employerComponents.plus(statutoryEmployerContribs));
+
+  const sheet: PayrollSheetData = {
+    payType,
+    epfNo: input.epfNo ?? null,
+    epfEnabled,
+    daySalary: baseRate.toFixed(2),
+    leaveSalaryRate: effectiveLeaveRate.toFixed(2),
+    daysWorked: daysWorked.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2),
+    earnedSalary: basic.toFixed(2),
+    targetBonus: targetBonus.toFixed(2),
+    salaryAdvance1: salaryAdvance1.toFixed(2),
+    salaryAdvance2: salaryAdvance2.toFixed(2),
+    salaryAdvance3: salaryAdvance3.toFixed(2),
+    totalAdvances: totalAdvances.toFixed(2),
+    recovery: recovery.toFixed(2),
+    overpaid: overpaid.toFixed(2),
+    approvedLeaveDays: approvedPaidLeaveDays.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2),
+    payableLeaveAmount: payableLeaveAmount.toFixed(2),
+    otRate: otRate.toFixed(2),
+    otHours: otHoursDec.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2),
+    otAmount: overtimePay.toFixed(2),
+    attendanceBonus: attendanceBonus.toFixed(2),
+    epfDailyRate: epfDailyRate.toFixed(2),
+    epfBasicSalary: epfEnabled ? epfBasicSalary.toFixed(2) : '0.00',
+    epfAllowance: epfEnabled ? epfAllowance.toFixed(2) : '0.00',
+    epfGrossSalary: epfEnabled ? epfGrossSalary.toFixed(2) : '0.00',
+    employeeEpf: round2(employeeEpf).toFixed(2),
+    employerEpf: round2(employerEpf).toFixed(2),
+    totalEpf: round2(employeeEpf.plus(employerEpf)).toFixed(2),
+    loanOpenBalance: loanOpenBalance.toFixed(2),
+    loanDeduct: loanDeduct.toFixed(2),
+    loanCloseBalance: loanCloseBalance.toFixed(2),
+  };
 
   return {
     basicSalary: basic,
@@ -445,5 +753,6 @@ export function computePayslip(input: PayslipInput): PayslipCalculation {
     netPay,
     employerContrib,
     lines,
+    sheet,
   };
 }

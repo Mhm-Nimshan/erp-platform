@@ -233,10 +233,18 @@ function StructureDialog({
   );
 }
 
+const OPT_MONEY_RE = /^(\d{1,15}(\.\d{1,4})?)?$/;
+
 const empSalarySchema = z.object({
   employeeId: z.string().uuid('Select an employee'),
   structureId: z.string().uuid('Select a salary structure'),
-  basicSalary: z.string().regex(MONEY_RE, 'Enter a valid basic salary'),
+  payType: z.enum(['monthly', 'daily']),
+  basicSalary: z.string().regex(MONEY_RE, 'Enter a valid salary or daily rate'),
+  leaveSalaryRate: z.string().regex(OPT_MONEY_RE, 'Enter a valid non-negative amount'),
+  epfEnabled: z.boolean(),
+  epfNo: z.string().max(40),
+  epfDailyRate: z.string().regex(OPT_MONEY_RE, 'Enter a valid non-negative amount'),
+  epfAllowance: z.string().regex(OPT_MONEY_RE, 'Enter a valid non-negative amount'),
   currency: z.string().trim().regex(/^[A-Za-z]{3}$/, 'Enter a 3-letter ISO currency code'),
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a valid effective date'),
   effectiveTo: z.string().refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Enter a valid end date'),
@@ -260,12 +268,18 @@ function AssignSalaryDialog({
   const [error, setError] = React.useState<string | null>(null);
   const activeStructures = structures.filter((s) => s.isActive);
 
-  const { register, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<EmpSalaryValues>({
+  const { register, watch, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<EmpSalaryValues>({
     resolver: zodResolver(empSalarySchema),
     defaultValues: {
       employeeId: employees[0]?.id ?? '',
       structureId: activeStructures[0]?.id ?? '',
+      payType: 'monthly',
       basicSalary: '',
+      leaveSalaryRate: '',
+      epfEnabled: true,
+      epfNo: '',
+      epfDailyRate: '',
+      epfAllowance: '0',
       currency: 'LKR',
       effectiveFrom: todayIso(),
       effectiveTo: '',
@@ -273,13 +287,22 @@ function AssignSalaryDialog({
     },
   });
 
+  const payType = watch('payType');
+  const epfEnabled = watch('epfEnabled');
+
   const submit = handleSubmit(async (v) => {
     setError(null);
     try {
       await api.post('/payroll/employee-salaries', {
         employeeId: v.employeeId,
         structureId: v.structureId,
+        payType: v.payType,
         basicSalary: v.basicSalary,
+        ...(v.leaveSalaryRate.trim() ? { leaveSalaryRate: v.leaveSalaryRate.trim() } : {}),
+        epfEnabled: v.epfEnabled,
+        ...(v.epfNo.trim() ? { epfNo: v.epfNo.trim() } : {}),
+        ...(v.epfDailyRate.trim() ? { epfDailyRate: v.epfDailyRate.trim() } : {}),
+        ...(v.epfAllowance.trim() ? { epfAllowance: v.epfAllowance.trim() } : {}),
         currency: v.currency.trim().toUpperCase(),
         effectiveFrom: v.effectiveFrom,
         ...(v.effectiveTo ? { effectiveTo: v.effectiveTo } : {}),
@@ -295,7 +318,7 @@ function AssignSalaryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Assign employee salary" description="Creates an effective-dated salary record and auto-closes any prior open salary.">
+      <DialogContent className="max-w-xl" title="Assign employee salary" description="Configure monthly or daily-rated salary, leave salary rate, and EPF profile.">
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
           <Field label="Employee" htmlFor="es-emp" error={errors.employeeId} required className="sm:col-span-2">
             {employees.length > 0 ? (
@@ -309,7 +332,7 @@ function AssignSalaryDialog({
               <Input placeholder="Employee UUID" {...fieldAria('es-emp', errors.employeeId)} {...register('employeeId')} />
             )}
           </Field>
-          <Field label="Salary structure" htmlFor="es-struct" error={errors.structureId} required className="sm:col-span-2">
+          <Field label="Salary structure" htmlFor="es-struct" error={errors.structureId} required>
             <Select {...fieldAria('es-struct', errors.structureId)} {...register('structureId')}>
               <option value="">Select structure...</option>
               {activeStructures.map((s) => (
@@ -317,9 +340,59 @@ function AssignSalaryDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Basic salary" htmlFor="es-basic" error={errors.basicSalary} required>
-            <Input inputMode="decimal" placeholder="150000.00" {...fieldAria('es-basic', errors.basicSalary)} {...register('basicSalary')} />
+          <Field label="Pay type" htmlFor="es-paytype" error={errors.payType} required>
+            <Select {...fieldAria('es-paytype', errors.payType)} {...register('payType')}>
+              <option value="monthly">Monthly Salary</option>
+              <option value="daily">Daily Rate (Factory / Production)</option>
+            </Select>
           </Field>
+          <Field
+            label={payType === 'daily' ? 'Day Salary (per day)' : 'Basic Monthly Salary'}
+            htmlFor="es-basic"
+            error={errors.basicSalary}
+            required
+          >
+            <Input
+              inputMode="decimal"
+              placeholder={payType === 'daily' ? '1000.00' : '71500.00'}
+              {...fieldAria('es-basic', errors.basicSalary)}
+              {...register('basicSalary')}
+            />
+          </Field>
+          <Field
+            label="Leave Salary Rate (per day)"
+            htmlFor="es-leave-rate"
+            error={errors.leaveSalaryRate}
+            hint={payType === 'daily' ? 'Paid per approved leave day (defaults to Day Salary)' : 'Optional daily leave rate'}
+          >
+            <Input
+              inputMode="decimal"
+              placeholder={payType === 'daily' ? 'e.g. 2400.00' : 'Optional'}
+              {...fieldAria('es-leave-rate', errors.leaveSalaryRate)}
+              {...register('leaveSalaryRate')}
+            />
+          </Field>
+          <div className="sm:col-span-2 rounded-md border border-border bg-muted/20 p-3">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Checkbox {...register('epfEnabled')} />
+              EPF Member (8% Employee / 12% Employer)
+            </label>
+            {epfEnabled ? (
+              <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+                <Field label="EPF No." htmlFor="es-epfno" error={errors.epfNo}>
+                  <Input placeholder="e.g. 30" {...fieldAria('es-epfno', errors.epfNo)} {...register('epfNo')} />
+                </Field>
+                <Field label="EPF Daily Rate" htmlFor="es-epfrate" error={errors.epfDailyRate} hint="Optional (e.g. 1200)">
+                  <Input inputMode="decimal" placeholder="e.g. 1200" {...fieldAria('es-epfrate', errors.epfDailyRate)} {...register('epfDailyRate')} />
+                </Field>
+                <Field label="EPF Allowance" htmlFor="es-epfallow" error={errors.epfAllowance}>
+                  <Input inputMode="decimal" placeholder="0.00" {...fieldAria('es-epfallow', errors.epfAllowance)} {...register('epfAllowance')} />
+                </Field>
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">EPF statutory rules will be skipped for this employee.</p>
+            )}
+          </div>
           <Field label="Currency" htmlFor="es-cur" error={errors.currency} required>
             <Input maxLength={3} placeholder="LKR" {...fieldAria('es-cur', errors.currency)} {...register('currency')} />
           </Field>
@@ -329,8 +402,8 @@ function AssignSalaryDialog({
           <Field label="Effective to" htmlFor="es-to" error={errors.effectiveTo} hint="Blank means ongoing">
             <Input type="date" {...fieldAria('es-to', errors.effectiveTo)} {...register('effectiveTo')} />
           </Field>
-          <Field label="Reason" htmlFor="es-reason" error={errors.reason} className="sm:col-span-2">
-            <Input placeholder="e.g. Initial appointment or annual increment" {...fieldAria('es-reason', errors.reason)} {...register('reason')} />
+          <Field label="Reason" htmlFor="es-reason" error={errors.reason}>
+            <Input placeholder="e.g. Initial appointment or increment" {...fieldAria('es-reason', errors.reason)} {...register('reason')} />
           </Field>
           <div className="sm:col-span-2"><FormError message={error} /></div>
           <DialogFooter className="sm:col-span-2">
@@ -436,7 +509,32 @@ export function SalariesTab() {
       ),
     },
     { key: 'structure', header: 'Structure', cell: (s) => `${s.structure.name} (${s.structure.code})` },
-    { key: 'basic', header: 'Basic Salary', cell: (s) => <span className="font-medium tabular-nums">{formatMoney(s.basicSalary, s.currency)}</span> },
+    {
+      key: 'basic',
+      header: 'Pay Rate',
+      cell: (s) => (
+        <div>
+          <span className="font-medium tabular-nums">{formatMoney(s.basicSalary, s.currency)}</span>
+          <span className="ml-1.5 text-xs text-muted-foreground">{s.payType === 'daily' ? '/ day' : '/ month'}</span>
+          {s.leaveSalaryRate ? (
+            <p className="text-xs text-muted-foreground">Leave: {formatMoney(s.leaveSalaryRate, s.currency)}/day</p>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'epf',
+      header: 'EPF',
+      cell: (s) =>
+        s.epfEnabled === false ? (
+          <Badge tone="neutral">No EPF</Badge>
+        ) : (
+          <div className="text-xs">
+            <span className="font-mono font-medium">{s.epfNo ? `#${s.epfNo}` : 'Enabled'}</span>
+            {s.epfDailyRate ? <p className="text-muted-foreground">Rate: {formatMoney(s.epfDailyRate)}/day</p> : null}
+          </div>
+        ),
+    },
     { key: 'effectiveFrom', header: 'Effective From', sortKey: 'effectiveFrom', cell: (s) => formatDate(s.effectiveFrom) },
     { key: 'effectiveTo', header: 'Effective To', sortKey: 'effectiveTo', cell: (s) => (s.effectiveTo ? formatDate(s.effectiveTo) : <Badge tone="success">Current</Badge>) },
     { key: 'reason', header: 'Reason', cell: (s) => <span className="text-muted-foreground">{s.reason ?? '-'}</span> },

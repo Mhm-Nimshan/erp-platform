@@ -30,6 +30,7 @@ export const CALC_TYPES = ['fixed', 'percent_of_basic'] as const;
 export const STATUTORY_RULE_TYPES = ['percentage_employee', 'percentage_employer', 'progressive_tax'] as const;
 export const STATUTORY_BASE_TYPES = ['gross', 'basic', 'statutory_base', 'taxable'] as const;
 export const RUN_STATUSES = ['draft', 'pending_approval', 'approved', 'paid', 'cancelled'] as const;
+export const PAY_TYPES = ['monthly', 'daily'] as const;
 
 // ---------------------------------------------------------------- salary components
 
@@ -133,6 +134,14 @@ export class CreateEmployeeSalaryDto {
   overrides?: SalaryOverrideDto[];
 
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
+
+  // Extended factory / daily payroll profile fields
+  @IsOptional() @IsIn(PAY_TYPES) payType?: (typeof PAY_TYPES)[number];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `leaveSalaryRate ${MONEY_MSG}` }) leaveSalaryRate?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(40) epfNo?: string | null;
+  @IsOptional() @IsBoolean() epfEnabled?: boolean;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfDailyRate ${MONEY_MSG}` }) epfDailyRate?: string | null;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfAllowance ${MONEY_MSG}` }) epfAllowance?: string;
 }
 
 export class UpdateEmployeeSalaryDto {
@@ -159,6 +168,14 @@ export class UpdateEmployeeSalaryDto {
   overrides?: SalaryOverrideDto[];
 
   @IsOptional() @IsString() @MaxLength(500) reason?: string | null;
+
+  // Extended factory / daily payroll profile fields
+  @IsOptional() @IsIn(PAY_TYPES) payType?: (typeof PAY_TYPES)[number];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `leaveSalaryRate ${MONEY_MSG}` }) leaveSalaryRate?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(40) epfNo?: string | null;
+  @IsOptional() @IsBoolean() epfEnabled?: boolean;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfDailyRate ${MONEY_MSG}` }) epfDailyRate?: string | null;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfAllowance ${MONEY_MSG}` }) epfAllowance?: string;
 }
 
 export class ListEmployeeSalariesDto extends PageQueryDto {
@@ -282,6 +299,23 @@ export class RecalculatePayrollRunDto {
   bonuses?: EmployeeBonusDto[];
 }
 
+export class UpdatePayrollItemSheetDto {
+  @IsInt() @Min(1) version!: number;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `daysWorked ${MONEY_MSG}` }) daysWorked?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `approvedLeaveDays ${MONEY_MSG}` }) approvedLeaveDays?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `targetBonus ${MONEY_MSG}` }) targetBonus?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `salaryAdvance1 ${MONEY_MSG}` }) salaryAdvance1?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `salaryAdvance2 ${MONEY_MSG}` }) salaryAdvance2?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `salaryAdvance3 ${MONEY_MSG}` }) salaryAdvance3?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `recovery ${MONEY_MSG}` }) recovery?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `overpaid ${MONEY_MSG}` }) overpaid?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `otHours ${MONEY_MSG}` }) otHours?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `attendanceBonus ${MONEY_MSG}` }) attendanceBonus?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `loanOpenBalance ${MONEY_MSG}` }) loanOpenBalance?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `loanDeduct ${MONEY_MSG}` }) loanDeduct?: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfAllowance ${MONEY_MSG}` }) epfAllowance?: string;
+}
+
 export class SubmitPayrollRunDto {
   @IsInt() @Min(1) version!: number;
   @IsOptional() @IsString() @MaxLength(500) comment?: string;
@@ -300,6 +334,14 @@ export class MarkPaidPayrollRunDto {
 export class CancelPayrollRunDto {
   @IsInt() @Min(1) version!: number;
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
+
+  // Extended factory / daily payroll profile fields
+  @IsOptional() @IsIn(PAY_TYPES) payType?: (typeof PAY_TYPES)[number];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `leaveSalaryRate ${MONEY_MSG}` }) leaveSalaryRate?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(40) epfNo?: string | null;
+  @IsOptional() @IsBoolean() epfEnabled?: boolean;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfDailyRate ${MONEY_MSG}` }) epfDailyRate?: string | null;
+  @IsOptional() @IsString() @Matches(DECIMAL_MONEY_RE, { message: `epfAllowance ${MONEY_MSG}` }) epfAllowance?: string;
 }
 
 export class ListPayrollRunsDto extends PageQueryDto {

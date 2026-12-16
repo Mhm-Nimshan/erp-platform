@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CreditCard, Eye, Plus, RefreshCw, Send, XCircle } from 'lucide-react';
+import { CheckCircle2, CreditCard, Eye, FileSpreadsheet, Pencil, Plus, Printer, RefreshCw, Send, XCircle } from 'lucide-react';
 import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -19,6 +19,7 @@ import { useBranchChoices } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { formatDate, humanize, todayIso } from '@/lib/utils';
 import { PayslipDialog } from './payslip-dialog';
+import { printSalaryAcknowledgement, printSalarySheet } from './payroll-print';
 import {
   MONTHS,
   formatMoney,
@@ -131,6 +132,24 @@ export function PayrollRunsTab() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null);
   const [selectedPayslip, setSelectedPayslip] = React.useState<Payslip | null>(null);
+  const [sheetView, setSheetView] = React.useState<'summary' | 'sheet'>('sheet');
+  const [editingItem, setEditingItem] = React.useState<Payslip | null>(null);
+  const [sheetForm, setSheetForm] = React.useState({
+    daysWorked: '0',
+    approvedLeaveDays: '0',
+    targetBonus: '0',
+    salaryAdvance1: '0',
+    salaryAdvance2: '0',
+    salaryAdvance3: '0',
+    recovery: '0',
+    overpaid: '0',
+    otHours: '0',
+    attendanceBonus: '0',
+    loanOpenBalance: '0',
+    loanDeduct: '0',
+    epfAllowance: '0',
+  });
+  const [sheetError, setSheetError] = React.useState<string | null>(null);
   const [markPaidOpen, setMarkPaidOpen] = React.useState(false);
   const [paymentRef, setPaymentRef] = React.useState('');
   const [cancelOpen, setCancelOpen] = React.useState(false);
@@ -173,6 +192,57 @@ export function PayrollRunsTab() {
       await qc.invalidateQueries({ queryKey: ['payroll', 'runs'] });
     },
     onError: (e) => toast.error(e),
+  });
+
+  const openEditSheet = (item: Payslip) => {
+    const s = item.sheet;
+    setEditingItem(item);
+    setSheetError(null);
+    setSheetForm({
+      daysWorked: s?.daysWorked ?? String(item.workingDays),
+      approvedLeaveDays: s?.approvedLeaveDays ?? '0',
+      targetBonus: s?.targetBonus ?? '0',
+      salaryAdvance1: s?.salaryAdvance1 ?? '0',
+      salaryAdvance2: s?.salaryAdvance2 ?? '0',
+      salaryAdvance3: s?.salaryAdvance3 ?? '0',
+      recovery: s?.recovery ?? '0',
+      overpaid: s?.overpaid ?? '0',
+      otHours: s?.otHours ?? (item.overtimeMinutes / 60).toFixed(2),
+      attendanceBonus: s?.attendanceBonus ?? '0',
+      loanOpenBalance: s?.loanOpenBalance ?? '0',
+      loanDeduct: s?.loanDeduct ?? '0',
+      epfAllowance: s?.epfAllowance ?? '0',
+    });
+  };
+
+  const updateItemSheet = useMutation({
+    mutationFn: async ({ runId, itemId, version }: { runId: string; itemId: string; version: number }) =>
+      (
+        await api.patch<PayrollRunDetail>(`/payroll/runs/${runId}/items/${itemId}`, {
+          version,
+          daysWorked: sheetForm.daysWorked.trim() || '0',
+          approvedLeaveDays: sheetForm.approvedLeaveDays.trim() || '0',
+          targetBonus: sheetForm.targetBonus.trim() || '0',
+          salaryAdvance1: sheetForm.salaryAdvance1.trim() || '0',
+          salaryAdvance2: sheetForm.salaryAdvance2.trim() || '0',
+          salaryAdvance3: sheetForm.salaryAdvance3.trim() || '0',
+          recovery: sheetForm.recovery.trim() || '0',
+          overpaid: sheetForm.overpaid.trim() || '0',
+          otHours: sheetForm.otHours.trim() || '0',
+          attendanceBonus: sheetForm.attendanceBonus.trim() || '0',
+          loanOpenBalance: sheetForm.loanOpenBalance.trim() || '0',
+          loanDeduct: sheetForm.loanDeduct.trim() || '0',
+          epfAllowance: sheetForm.epfAllowance.trim() || '0',
+        })
+      ).data,
+    onSuccess: async (updated) => {
+      toast.success('Salary sheet row updated');
+      setEditingItem(null);
+      setSheetError(null);
+      qc.setQueryData(['payroll', 'run', updated.id], updated);
+      await qc.invalidateQueries({ queryKey: ['payroll', 'runs'] });
+    },
+    onError: (e) => setSheetError(e instanceof Error ? e.message : 'Failed to update row'),
   });
 
   const runs = runsQuery.data?.items ?? [];
@@ -309,6 +379,22 @@ export function PayrollRunsTab() {
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setSheetView((v) => (v === 'sheet' ? 'summary' : 'sheet'))}
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                    {sheetView === 'sheet' ? 'Summary View' : 'Salary Sheet'}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => printSalarySheet(run)}>
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    Print Sheet
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => printSalaryAcknowledgement(run)}>
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    Acknowledgement
+                  </Button>
                   {run.status === 'draft' && canProcess ? (
                     <>
                       <Button
@@ -356,42 +442,118 @@ export function PayrollRunsTab() {
                 </div>
               </CardHeader>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[48rem] border-collapse text-sm">
-                  <caption className="sr-only">Payslips in run {run.runNo}</caption>
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
-                      <th scope="col" className="px-4 py-2 font-medium">Payslip No</th>
-                      <th scope="col" className="px-4 py-2 font-medium">Employee</th>
-                      <th scope="col" className="px-4 py-2 text-right font-medium">Basic</th>
-                      <th scope="col" className="px-4 py-2 text-right font-medium">Gross</th>
-                      <th scope="col" className="px-4 py-2 text-right font-medium">Deductions</th>
-                      <th scope="col" className="px-4 py-2 text-right font-medium">Net Pay</th>
-                      <th scope="col" className="px-4 py-2 text-right font-medium">Employer</th>
-                      <th scope="col" className="w-24 px-4 py-2" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {run.items.map((item) => (
-                      <tr key={item.id} className="border-b border-border last:border-0 hover:bg-muted/50">
-                        <td className="px-4 py-2.5 font-mono text-xs">{item.payslipNo}</td>
-                        <td className="px-4 py-2.5">
-                          <p className="font-medium">{item.employee?.fullName ?? item.employeeId}</p>
-                          {item.employee ? <p className="font-mono text-xs text-muted-foreground">{item.employee.employeeNo}</p> : null}
-                        </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(item.basicSalary, run.currency)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(item.grossPay, run.currency)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums text-destructive">{formatMoney(item.totalDeductions, run.currency)}</td>
-                        <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-success">{formatMoney(item.netPay, run.currency)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(item.employerContrib, run.currency)}</td>
-                        <td className="px-4 py-2.5 text-right">
-                          <Button size="sm" variant="ghost" onClick={() => setSelectedPayslip(item)}>
-                            Breakdown
-                          </Button>
-                        </td>
+                {sheetView === 'sheet' ? (
+                  <table className="w-full min-w-[78rem] border-collapse text-xs">
+                    <caption className="sr-only">Monthly salary sheet for run {run.runNo}</caption>
+                    <thead>
+                      <tr className="border-b border-border bg-muted/40 text-left text-[11px] uppercase text-muted-foreground">
+                        <th scope="col" className="px-2.5 py-2 font-medium">EPF</th>
+                        <th scope="col" className="px-2.5 py-2 font-medium">Employee</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Rate</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Days</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Earned</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Target</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Advances</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Recovery</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Appr. Lvs</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Leave Pay</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">OT</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Attnd</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">EPF 8%</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Loan</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Net Pay</th>
+                        <th scope="col" className="px-2.5 py-2 text-right font-medium">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {run.items.map((item) => {
+                        const s = item.sheet;
+                        const recov = s ? (Number(s.recovery) + Number(s.overpaid)).toFixed(2) : '0.00';
+                        return (
+                          <tr key={item.id} className="border-b border-border last:border-0 hover:bg-muted/50">
+                            <td className="px-2.5 py-2 font-mono text-muted-foreground">{s?.epfNo ?? '-'}</td>
+                            <td className="px-2.5 py-2">
+                              <p className="font-medium text-foreground">{item.employee?.fullName ?? item.employeeId}</p>
+                              <p className="font-mono text-[10px] text-muted-foreground">
+                                {item.employee?.employeeNo ?? item.payslipNo} · {s?.payType === 'daily' ? 'Daily' : 'Monthly'}
+                              </p>
+                            </td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{formatMoney(s?.daySalary ?? item.basicSalary)}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{s?.daysWorked ?? item.workingDays}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{formatMoney(s?.earnedSalary ?? item.basicSalary)}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{formatMoney(s?.targetBonus ?? '0')}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums text-destructive">{formatMoney(s?.totalAdvances ?? '0')}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums text-destructive">{formatMoney(recov)}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{s?.approvedLeaveDays ?? '0.00'}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums text-success">{formatMoney(s?.payableLeaveAmount ?? '0')}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{formatMoney(item.overtimePay)}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums">{formatMoney(s?.attendanceBonus ?? '0')}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums text-destructive">{formatMoney(s?.employeeEpf ?? '0')}</td>
+                            <td className="px-2.5 py-2 text-right tabular-nums text-destructive">
+                              {formatMoney(s?.loanDeduct ?? '0')}
+                              {s && Number(s.loanCloseBalance) > 0 ? (
+                                <p className="text-[10px] text-muted-foreground">Bal: {formatMoney(s.loanCloseBalance)}</p>
+                              ) : null}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-semibold tabular-nums text-success">
+                              {formatMoney(item.netPay, run.currency)}
+                            </td>
+                            <td className="px-2.5 py-2 text-right">
+                              <div className="flex justify-end gap-1">
+                                {run.status === 'draft' && canProcess ? (
+                                  <Button size="sm" variant="secondary" onClick={() => openEditSheet(item)}>
+                                    <Pencil className="h-3 w-3" aria-hidden="true" />
+                                    Edit
+                                  </Button>
+                                ) : null}
+                                <Button size="sm" variant="ghost" onClick={() => setSelectedPayslip(item)}>
+                                  Slip
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full min-w-[48rem] border-collapse text-sm">
+                    <caption className="sr-only">Payslips in run {run.runNo}</caption>
+                    <thead>
+                      <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                        <th scope="col" className="px-4 py-2 font-medium">Payslip No</th>
+                        <th scope="col" className="px-4 py-2 font-medium">Employee</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Basic</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Gross</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Deductions</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Net Pay</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Employer</th>
+                        <th scope="col" className="w-24 px-4 py-2" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {run.items.map((item) => (
+                        <tr key={item.id} className="border-b border-border last:border-0 hover:bg-muted/50">
+                          <td className="px-4 py-2.5 font-mono text-xs">{item.payslipNo}</td>
+                          <td className="px-4 py-2.5">
+                            <p className="font-medium">{item.employee?.fullName ?? item.employeeId}</p>
+                            {item.employee ? <p className="font-mono text-xs text-muted-foreground">{item.employee.employeeNo}</p> : null}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(item.basicSalary, run.currency)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(item.grossPay, run.currency)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-destructive">{formatMoney(item.totalDeductions, run.currency)}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-success">{formatMoney(item.netPay, run.currency)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(item.employerContrib, run.currency)}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            <Button size="sm" variant="ghost" onClick={() => setSelectedPayslip(item)}>
+                              Breakdown
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
             </>
           ) : null}
@@ -408,6 +570,69 @@ export function PayrollRunsTab() {
         open={!!selectedPayslip}
         onOpenChange={(o) => !o && setSelectedPayslip(null)}
       />
+
+      {/* Edit Monthly Salary Sheet Row Modal */}
+      <Dialog open={!!editingItem} onOpenChange={(o) => !o && setEditingItem(null)}>
+        <DialogContent
+          className="max-w-2xl"
+          title={editingItem ? `Edit Salary Sheet — ${editingItem.employee?.fullName ?? editingItem.payslipNo}` : 'Edit Salary Sheet'}
+          description="Update monthly days worked, approved leave days, target bonus, salary advances, OT hours, attendance bonus, and loan deduction."
+        >
+          {editingItem && run ? (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateItemSheet.mutate({ runId: run.id, itemId: editingItem.id, version: run.version });
+              }}
+            >
+              <FormError message={sheetError} />
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Days Worked" htmlFor="sh-days">
+                  <Input id="sh-days" type="number" step="any" min="0" value={sheetForm.daysWorked} onChange={(e) => setSheetForm((f) => ({ ...f, daysWorked: e.target.value }))} />
+                </Field>
+                <Field label="Approved Leaves (Days)" htmlFor="sh-leaves" hint="Auto-loaded from approved paid leaves">
+                  <Input id="sh-leaves" type="number" step="any" min="0" value={sheetForm.approvedLeaveDays} onChange={(e) => setSheetForm((f) => ({ ...f, approvedLeaveDays: e.target.value }))} />
+                </Field>
+                <Field label="Target Bonus" htmlFor="sh-target">
+                  <Input id="sh-target" type="number" step="any" min="0" value={sheetForm.targetBonus} onChange={(e) => setSheetForm((f) => ({ ...f, targetBonus: e.target.value }))} />
+                </Field>
+                <Field label="Salary Advance 1" htmlFor="sh-adv1">
+                  <Input id="sh-adv1" type="number" step="any" min="0" value={sheetForm.salaryAdvance1} onChange={(e) => setSheetForm((f) => ({ ...f, salaryAdvance1: e.target.value }))} />
+                </Field>
+                <Field label="Salary Advance 2" htmlFor="sh-adv2">
+                  <Input id="sh-adv2" type="number" step="any" min="0" value={sheetForm.salaryAdvance2} onChange={(e) => setSheetForm((f) => ({ ...f, salaryAdvance2: e.target.value }))} />
+                </Field>
+                <Field label="Salary Advance 3" htmlFor="sh-adv3">
+                  <Input id="sh-adv3" type="number" step="any" min="0" value={sheetForm.salaryAdvance3} onChange={(e) => setSheetForm((f) => ({ ...f, salaryAdvance3: e.target.value }))} />
+                </Field>
+                <Field label="Recovery" htmlFor="sh-rec">
+                  <Input id="sh-rec" type="number" step="any" min="0" value={sheetForm.recovery} onChange={(e) => setSheetForm((f) => ({ ...f, recovery: e.target.value }))} />
+                </Field>
+                <Field label="Overpaid Deduction" htmlFor="sh-over">
+                  <Input id="sh-over" type="number" step="any" min="0" value={sheetForm.overpaid} onChange={(e) => setSheetForm((f) => ({ ...f, overpaid: e.target.value }))} />
+                </Field>
+                <Field label="OT Hours" htmlFor="sh-ot">
+                  <Input id="sh-ot" type="number" step="any" min="0" value={sheetForm.otHours} onChange={(e) => setSheetForm((f) => ({ ...f, otHours: e.target.value }))} />
+                </Field>
+                <Field label="Attendance Bonus" htmlFor="sh-attnd">
+                  <Input id="sh-attnd" type="number" step="any" min="0" value={sheetForm.attendanceBonus} onChange={(e) => setSheetForm((f) => ({ ...f, attendanceBonus: e.target.value }))} />
+                </Field>
+                <Field label="Loan Open Balance" htmlFor="sh-loan-open">
+                  <Input id="sh-loan-open" type="number" step="any" min="0" value={sheetForm.loanOpenBalance} onChange={(e) => setSheetForm((f) => ({ ...f, loanOpenBalance: e.target.value }))} />
+                </Field>
+                <Field label="Loan Monthly Deduct" htmlFor="sh-loan-ded">
+                  <Input id="sh-loan-ded" type="number" step="any" min="0" value={sheetForm.loanDeduct} onChange={(e) => setSheetForm((f) => ({ ...f, loanDeduct: e.target.value }))} />
+                </Field>
+              </div>
+              <DialogFooter>
+                <Button variant="secondary" onClick={() => setEditingItem(null)}>Cancel</Button>
+                <Button type="submit" loading={updateItemSheet.isPending}>Save &amp; Recalculate</Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={markPaidOpen}
