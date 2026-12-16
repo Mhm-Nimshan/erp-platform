@@ -73,18 +73,24 @@ export function CatalogTab() {
   // Categories list & modal
   const [catQuery, setCatQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: 'name' });
   const [catOpen, setCatOpen] = React.useState(false);
+  const [editCat, setEditCat] = React.useState<Category | null>(null);
   const [catCode, setCatCode] = React.useState('');
   const [catName, setCatName] = React.useState('');
   const [catParentId, setCatParentId] = React.useState('');
+  const [catActive, setCatActive] = React.useState(true);
   const [catError, setCatError] = React.useState<string | null>(null);
+  const [deleteCat, setDeleteCat] = React.useState<Category | null>(null);
 
   // Units list & modal
   const [unitQuery, setUnitQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: 'name' });
   const [unitOpen, setUnitOpen] = React.useState(false);
+  const [editUnit, setEditUnit] = React.useState<Unit | null>(null);
   const [uCode, setUCode] = React.useState('');
   const [uName, setUName] = React.useState('');
   const [uDecimals, setUDecimals] = React.useState('2');
+  const [uActive, setUActive] = React.useState(true);
   const [uError, setUError] = React.useState<string | null>(null);
+  const [deleteUnit, setDeleteUnit] = React.useState<Unit | null>(null);
 
   const prodList = useQuery({
     queryKey: ['inventory', 'products', prodQuery, prodQ, catFilter, typeFilter],
@@ -106,7 +112,7 @@ export function CatalogTab() {
     queryKey: ['inventory', 'categories', catQuery],
     queryFn: () =>
       apiRequest<Category[], PageMeta>('/inventory/categories', {
-        query: { page: catQuery.page, pageSize: catQuery.pageSize, sort: catQuery.sort },
+        query: { page: catQuery.page, pageSize: catQuery.pageSize, sort: catQuery.sort, includeInactive: 'true' },
       }),
     placeholderData: (prev) => prev,
   });
@@ -115,7 +121,7 @@ export function CatalogTab() {
     queryKey: ['inventory', 'units', unitQuery],
     queryFn: () =>
       apiRequest<Unit[], PageMeta>('/inventory/units', {
-        query: { page: unitQuery.page, pageSize: unitQuery.pageSize, sort: unitQuery.sort },
+        query: { page: unitQuery.page, pageSize: unitQuery.pageSize, sort: unitQuery.sort, includeInactive: 'true' },
       }),
     placeholderData: (prev) => prev,
   });
@@ -233,43 +239,127 @@ export function CatalogTab() {
     onError: (err) => toast.error(err),
   });
 
-  const createCategory = useMutation({
-    mutationFn: () =>
-      api.post<Category>('/inventory/categories', {
+  const saveCategory = useMutation({
+    mutationFn: () => {
+      if (editCat) {
+        return api.patch<Category>(`/inventory/categories/${editCat.id}`, {
+          version: editCat.version,
+          code: catCode.trim(),
+          name: catName.trim(),
+          parentId: catParentId || null,
+          isActive: catActive,
+        });
+      }
+      return api.post<Category>('/inventory/categories', {
         code: catCode.trim(),
         name: catName.trim(),
         parentId: catParentId || undefined,
-      }),
+      });
+    },
     onSuccess: (res) => {
       toast.success(res.message);
       setCatOpen(false);
+      setEditCat(null);
       setCatCode('');
       setCatName('');
       setCatParentId('');
+      setCatActive(true);
       setCatError(null);
       invalidateCatalog();
     },
     onError: (err) => setCatError(errorMessage(err)),
   });
 
-  const createUnit = useMutation({
-    mutationFn: () =>
-      api.post<Unit>('/inventory/units', {
+  const deleteCatMut = useMutation({
+    mutationFn: (id: string) => api.delete(`/inventory/categories/${id}`),
+    onSuccess: (res) => {
+      toast.success(res.message);
+      setDeleteCat(null);
+      invalidateCatalog();
+    },
+    onError: (err) => toast.error(err),
+  });
+
+  const saveUnit = useMutation({
+    mutationFn: () => {
+      if (editUnit) {
+        return api.patch<Unit>(`/inventory/units/${editUnit.id}`, {
+          version: editUnit.version,
+          code: uCode.trim(),
+          name: uName.trim(),
+          decimals: Number(uDecimals),
+          isActive: uActive,
+        });
+      }
+      return api.post<Unit>('/inventory/units', {
         code: uCode.trim(),
         name: uName.trim(),
         decimals: Number(uDecimals),
-      }),
+      });
+    },
     onSuccess: (res) => {
       toast.success(res.message);
       setUnitOpen(false);
+      setEditUnit(null);
       setUCode('');
       setUName('');
       setUDecimals('2');
+      setUActive(true);
       setUError(null);
       invalidateCatalog();
     },
     onError: (err) => setUError(errorMessage(err)),
   });
+
+  const deleteUnitMut = useMutation({
+    mutationFn: (id: string) => api.delete(`/inventory/units/${id}`),
+    onSuccess: (res) => {
+      toast.success(res.message);
+      setDeleteUnit(null);
+      invalidateCatalog();
+    },
+    onError: (err) => toast.error(err),
+  });
+
+  const openCreateCategory = () => {
+    setEditCat(null);
+    setCatCode('');
+    setCatName('');
+    setCatParentId('');
+    setCatActive(true);
+    setCatError(null);
+    setCatOpen(true);
+  };
+
+  const openEditCategory = (c: Category) => {
+    setEditCat(c);
+    setCatCode(c.code);
+    setCatName(c.name);
+    setCatParentId(c.parentId ?? '');
+    setCatActive(c.isActive);
+    setCatError(null);
+    setCatOpen(true);
+  };
+
+  const openCreateUnit = () => {
+    setEditUnit(null);
+    setUCode('');
+    setUName('');
+    setUDecimals('2');
+    setUActive(true);
+    setUError(null);
+    setUnitOpen(true);
+  };
+
+  const openEditUnit = (u: Unit) => {
+    setEditUnit(u);
+    setUCode(u.code);
+    setUName(u.name);
+    setUDecimals(String(u.decimals));
+    setUActive(u.isActive);
+    setUError(null);
+    setUnitOpen(true);
+  };
 
   const openCreateProduct = () => {
     setEditProd(null);
@@ -362,6 +452,22 @@ export function CatalogTab() {
     { key: 'code', header: 'Code', sortKey: 'code', cell: (c) => <span className="font-mono text-xs">{c.code}</span> },
     { key: 'name', header: 'Name', sortKey: 'name', cell: (c) => <span className="font-medium">{c.name}</span> },
     { key: 'status', header: 'Status', cell: (c) => <StatusBadge status={c.isActive ? 'active' : 'inactive'} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      className: 'text-right',
+      cell: (c) =>
+        canManage ? (
+          <div className="flex justify-end gap-1">
+            <Button variant="ghost" size="sm" aria-label={`Edit category ${c.name}`} onClick={() => openEditCategory(c)}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="sm" aria-label={`Delete category ${c.name}`} onClick={() => setDeleteCat(c)}>
+              <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null,
+    },
   ];
 
   const unitColumns: Column<Unit>[] = [
@@ -369,6 +475,22 @@ export function CatalogTab() {
     { key: 'name', header: 'Name', sortKey: 'name', cell: (u) => <span className="font-medium">{u.name}</span> },
     { key: 'dec', header: 'Decimals', cell: (u) => u.decimals },
     { key: 'status', header: 'Status', cell: (u) => <StatusBadge status={u.isActive ? 'active' : 'inactive'} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      className: 'text-right',
+      cell: (u) =>
+        canManage ? (
+          <div className="flex justify-end gap-1">
+            <Button variant="ghost" size="sm" aria-label={`Edit unit ${u.name}`} onClick={() => openEditUnit(u)}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="sm" aria-label={`Delete unit ${u.name}`} onClick={() => setDeleteUnit(u)}>
+              <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null,
+    },
   ];
 
   return (
@@ -499,7 +621,7 @@ export function CatalogTab() {
               <CardDescription>Product hierarchy for grouping and valuation reports.</CardDescription>
             </div>
             {canManage ? (
-              <Button size="sm" onClick={() => { setCatError(null); setCatOpen(true); }}>
+              <Button size="sm" onClick={openCreateCategory}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add category
               </Button>
             ) : null}
@@ -526,7 +648,7 @@ export function CatalogTab() {
               <CardDescription>Measurement units and allowed decimal precision.</CardDescription>
             </div>
             {canManage ? (
-              <Button size="sm" onClick={() => { setUError(null); setUnitOpen(true); }}>
+              <Button size="sm" onClick={openCreateUnit}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add unit
               </Button>
             ) : null}
@@ -728,14 +850,17 @@ export function CatalogTab() {
         </DialogContent>
       </Dialog>
 
-      {/* New Category Dialog */}
-      <Dialog open={catOpen} onOpenChange={setCatOpen}>
-        <DialogContent title="New category" description="Create a product category or subcategory.">
+      {/* Category Form Dialog */}
+      <Dialog open={catOpen} onOpenChange={(o) => { setCatOpen(o); if (!o) setEditCat(null); }}>
+        <DialogContent
+          title={editCat ? `Edit category — ${editCat.code}` : 'New category'}
+          description={editCat ? 'Update category details, parent, or active status.' : 'Create a product category or subcategory.'}
+        >
           <form
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              createCategory.mutate();
+              saveCategory.mutate();
             }}
           >
             <FormError message={catError} />
@@ -748,33 +873,44 @@ export function CatalogTab() {
             <Field label="Parent category (optional)" htmlFor="cat-parent">
               <Select id="cat-parent" value={catParentId} onChange={(e) => setCatParentId(e.target.value)}>
                 <option value="">Root category</option>
-                {(categoriesLookup.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} — {c.name}
-                  </option>
-                ))}
+                {(categoriesLookup.data ?? [])
+                  .filter((c) => !editCat || c.id !== editCat.id)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
               </Select>
             </Field>
+            {editCat ? (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={catActive} onChange={(e) => setCatActive(e.target.checked)} />
+                Category is active
+              </label>
+            ) : null}
             <DialogFooter>
-              <Button variant="secondary" onClick={() => setCatOpen(false)}>
+              <Button variant="secondary" onClick={() => { setCatOpen(false); setEditCat(null); }}>
                 Cancel
               </Button>
-              <Button type="submit" loading={createCategory.isPending}>
-                Create category
+              <Button type="submit" loading={saveCategory.isPending}>
+                {editCat ? 'Save changes' : 'Create category'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* New Unit Dialog */}
-      <Dialog open={unitOpen} onOpenChange={setUnitOpen}>
-        <DialogContent title="New unit of measure" description="Define a unit code and allowed decimal precision (0 to 4).">
+      {/* Unit Form Dialog */}
+      <Dialog open={unitOpen} onOpenChange={(o) => { setUnitOpen(o); if (!o) setEditUnit(null); }}>
+        <DialogContent
+          title={editUnit ? `Edit unit — ${editUnit.code}` : 'New unit of measure'}
+          description="Define a unit code and allowed decimal precision (0 to 4)."
+        >
           <form
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              createUnit.mutate();
+              saveUnit.mutate();
             }}
           >
             <FormError message={uError} />
@@ -787,17 +923,49 @@ export function CatalogTab() {
             <Field label="Decimals (0-4)" htmlFor="u-dec">
               <Input id="u-dec" type="number" min={0} max={4} value={uDecimals} onChange={(e) => setUDecimals(e.target.value)} />
             </Field>
+            {editUnit ? (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={uActive} onChange={(e) => setUActive(e.target.checked)} />
+                Unit is active
+              </label>
+            ) : null}
             <DialogFooter>
-              <Button variant="secondary" onClick={() => setUnitOpen(false)}>
+              <Button variant="secondary" onClick={() => { setUnitOpen(false); setEditUnit(null); }}>
                 Cancel
               </Button>
-              <Button type="submit" loading={createUnit.isPending}>
-                Create unit
+              <Button type="submit" loading={saveUnit.isPending}>
+                {editUnit ? 'Save changes' : 'Create unit'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={!!deleteCat}
+        onOpenChange={(o) => !o && setDeleteCat(null)}
+        title="Delete category"
+        description={deleteCat ? `Delete category ${deleteCat.code} (${deleteCat.name})? Categories assigned to products or with subcategories cannot be deleted.` : undefined}
+        confirmLabel="Delete"
+        destructive
+        loading={deleteCatMut.isPending}
+        onConfirm={() => {
+          if (deleteCat) deleteCatMut.mutate(deleteCat.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!deleteUnit}
+        onOpenChange={(o) => !o && setDeleteUnit(null)}
+        title="Delete unit of measure"
+        description={deleteUnit ? `Delete unit ${deleteUnit.code} (${deleteUnit.name})? Units currently used by products or conversions cannot be deleted.` : undefined}
+        confirmLabel="Delete"
+        destructive
+        loading={deleteUnitMut.isPending}
+        onConfirm={() => {
+          if (deleteUnit) deleteUnitMut.mutate(deleteUnit.id);
+        }}
+      />
 
       <ConfirmDialog
         open={!!deleteProd}

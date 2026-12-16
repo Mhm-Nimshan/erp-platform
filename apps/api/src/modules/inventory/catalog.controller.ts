@@ -58,6 +58,15 @@ export class CatalogController {
     return new Result(await this.catalog.updateCategory(ctx, m, id, dto), 'Category updated');
   }
 
+  @Delete('categories/:id') @HttpCode(200) @RequirePermissions('inventory.products.manage')
+  async deleteCategory(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return new Result(await this.catalog.deleteCategory(ctx, m, id), 'Category deleted');
+  }
+
   // ---------------------------------------------------------------- Units & Conversions
 
   @Get('units') @RequirePermissions('inventory.view')
@@ -78,6 +87,15 @@ export class CatalogController {
     @Body() dto: UpdateUnitDto,
   ) {
     return new Result(await this.catalog.updateUnit(ctx, m, id, dto), 'Unit updated');
+  }
+
+  @Delete('units/:id') @HttpCode(200) @RequirePermissions('inventory.products.manage')
+  async deleteUnit(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return new Result(await this.catalog.deleteUnit(ctx, m, id), 'Unit deleted');
   }
 
   @Get('unit-conversions') @RequirePermissions('inventory.view')

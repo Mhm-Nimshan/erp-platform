@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import { DECIMAL_4, DECIMAL_6, PRODUCT_TYPES, ProductType } from '../inventory.shared';
@@ -43,11 +44,14 @@ export class UpdateCategoryDto {
   @IsInt() @Min(1)
   version!: number;
 
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(32)
+  code?: string;
+
   @IsOptional() @IsString() @MinLength(1) @MaxLength(120)
   name?: string;
 
   /** Pass null to move category to root level. */
-  @IsOptional() @IsUUID()
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID()
   parentId?: string | null;
 
   @IsOptional() @IsBoolean()
@@ -75,6 +79,9 @@ export class CreateUnitDto {
 export class UpdateUnitDto {
   @IsInt() @Min(1)
   version!: number;
+
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(20)
+  code?: string;
 
   @IsOptional() @IsString() @MinLength(1) @MaxLength(80)
   name?: string;
