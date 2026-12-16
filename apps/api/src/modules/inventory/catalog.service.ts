@@ -262,9 +262,22 @@ export class CatalogService {
         }
       }
 
+      let nextCode: string | undefined;
+      if (dto.code !== undefined) {
+        nextCode = dto.code.trim().toUpperCase();
+        if (nextCode !== before.code) {
+          const dup = await tx.productCategory.findFirst({
+            where: { companyId: ctx.companyId, code: nextCode, id: { not: id } },
+            select: { id: true },
+          });
+          if (dup) throw new BusinessRuleException('DUPLICATE_CODE', `Category code "${nextCode}" already exists`, 409);
+        }
+      }
+
       const res = await tx.productCategory.updateMany({
         where: { id, companyId: ctx.companyId, version: dto.version },
         data: {
+          ...(nextCode !== undefined ? { code: nextCode } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -285,6 +298,51 @@ export class CatalogService {
         }),
       );
       return catView(after);
+    });
+  }
+
+  async deleteCategory(ctx: RequestContext, meta: RequestMetadata, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const before = await tx.productCategory.findFirst({ where: { id, companyId: ctx.companyId } });
+      if (!before) throw notFound('Category');
+
+      const [productCount, childCount] = await Promise.all([
+        tx.product.count({ where: { companyId: ctx.companyId, categoryId: id, deletedAt: null } }),
+        tx.productCategory.count({ where: { companyId: ctx.companyId, parentId: id } }),
+      ]);
+      if (productCount > 0) {
+        throw new BusinessRuleException(
+          'CATEGORY_IN_USE',
+          `Cannot delete category "${before.name}" because it is assigned to ${productCount} product(s)`,
+          409,
+        );
+      }
+      if (childCount > 0) {
+        throw new BusinessRuleException(
+          'CATEGORY_HAS_CHILDREN',
+          `Cannot delete category "${before.name}" because it has ${childCount} child categor${childCount === 1 ? 'y' : 'ies'}`,
+          409,
+        );
+      }
+
+      // Clear categoryId on any soft-deleted products before hard-deleting the category
+      await tx.product.updateMany({
+        where: { companyId: ctx.companyId, categoryId: id, deletedAt: { not: null } },
+        data: { categoryId: null },
+      });
+      await tx.productCategory.delete({ where: { id } });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'inventory',
+          action: 'delete_category',
+          entityType: 'product_category',
+          entityId: id,
+          before: catView(before),
+        }),
+      );
+      return { id, deleted: true };
     });
   }
 
@@ -340,9 +398,23 @@ export class CatalogService {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const before = await tx.unit.findFirst({ where: { id, companyId: ctx.companyId } });
       if (!before) throw notFound('Unit');
+
+      let nextCode: string | undefined;
+      if (dto.code !== undefined) {
+        nextCode = dto.code.trim().toUpperCase();
+        if (nextCode !== before.code) {
+          const dup = await tx.unit.findFirst({
+            where: { companyId: ctx.companyId, code: nextCode, id: { not: id } },
+            select: { id: true },
+          });
+          if (dup) throw new BusinessRuleException('DUPLICATE_CODE', `Unit code "${nextCode}" already exists`, 409);
+        }
+      }
+
       const res = await tx.unit.updateMany({
         where: { id, companyId: ctx.companyId, version: dto.version },
         data: {
+          ...(nextCode !== undefined ? { code: nextCode } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.decimals !== undefined ? { decimals: dto.decimals } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -363,6 +435,47 @@ export class CatalogService {
         }),
       );
       return unitView(after);
+    });
+  }
+
+  async deleteUnit(ctx: RequestContext, meta: RequestMetadata, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const before = await tx.unit.findFirst({ where: { id, companyId: ctx.companyId } });
+      if (!before) throw notFound('Unit');
+
+      const [productCount, convCount] = await Promise.all([
+        tx.product.count({ where: { companyId: ctx.companyId, unitId: id } }),
+        tx.unitConversion.count({
+          where: { companyId: ctx.companyId, OR: [{ fromUnitId: id }, { toUnitId: id }] },
+        }),
+      ]);
+      if (productCount > 0) {
+        throw new BusinessRuleException(
+          'UNIT_IN_USE',
+          `Cannot delete unit "${before.code}" because it is used by ${productCount} product(s)`,
+          409,
+        );
+      }
+      if (convCount > 0) {
+        throw new BusinessRuleException(
+          'UNIT_HAS_CONVERSIONS',
+          `Cannot delete unit "${before.code}" because it is used in ${convCount} unit conversion(s)`,
+          409,
+        );
+      }
+
+      await tx.unit.delete({ where: { id } });
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'inventory',
+          action: 'delete_unit',
+          entityType: 'unit',
+          entityId: id,
+          before: unitView(before),
+        }),
+      );
+      return { id, deleted: true };
     });
   }
 
