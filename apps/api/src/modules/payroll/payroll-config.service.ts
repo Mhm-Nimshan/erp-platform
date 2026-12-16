@@ -30,8 +30,11 @@ import {
   HUNDRED,
   money,
   parseIsoDate,
+  parseSalaryProfile,
   rangesOverlap,
   rateStr,
+  SalaryProfile,
+  serializeOverridesWithProfile,
   TaxBracket,
   toIsoDate,
   validateTaxBrackets,
@@ -149,32 +152,41 @@ const parseStoredBrackets = (raw: Prisma.JsonValue): StoredTaxBracket[] => {
 const employeeSalaryView = (
   s: EmployeeSalaryRow,
   emp?: { id: string; employeeNo: string; firstName: string; lastName: string; branchId: string },
-) => ({
-  id: s.id,
-  employeeId: s.employeeId,
-  ...(emp
-    ? {
-        employee: {
-          id: emp.id,
-          employeeNo: emp.employeeNo,
-          fullName: `${emp.firstName} ${emp.lastName}`,
-          branchId: emp.branchId,
-        },
-      }
-    : {}),
-  structureId: s.structureId,
-  structure: s.structure,
-  basicSalary: money(s.basicSalary),
-  currency: s.currency,
-  effectiveFrom: toIsoDate(s.effectiveFrom),
-  effectiveTo: s.effectiveTo ? toIsoDate(s.effectiveTo) : null,
-  overrides: parseStoredOverrides(s.overrides),
-  reason: s.reason,
-  version: s.version,
-  createdBy: s.createdBy,
-  createdAt: s.createdAt.toISOString(),
-  updatedAt: s.updatedAt.toISOString(),
-});
+) => {
+  const profile = parseSalaryProfile(s.overrides);
+  return {
+    id: s.id,
+    employeeId: s.employeeId,
+    ...(emp
+      ? {
+          employee: {
+            id: emp.id,
+            employeeNo: emp.employeeNo,
+            fullName: `${emp.firstName} ${emp.lastName}`,
+            branchId: emp.branchId,
+          },
+        }
+      : {}),
+    structureId: s.structureId,
+    structure: s.structure,
+    basicSalary: money(s.basicSalary),
+    currency: s.currency,
+    effectiveFrom: toIsoDate(s.effectiveFrom),
+    effectiveTo: s.effectiveTo ? toIsoDate(s.effectiveTo) : null,
+    overrides: parseStoredOverrides(s.overrides),
+    payType: profile.payType,
+    leaveSalaryRate: profile.leaveSalaryRate,
+    epfNo: profile.epfNo,
+    epfEnabled: profile.epfEnabled,
+    epfDailyRate: profile.epfDailyRate,
+    epfAllowance: profile.epfAllowance,
+    reason: s.reason,
+    version: s.version,
+    createdBy: s.createdBy,
+    createdAt: s.createdAt.toISOString(),
+    updatedAt: s.updatedAt.toISOString(),
+  };
+};
 
 const statutoryRuleView = (r: Prisma.StatutoryRuleGetPayload<object>) => ({
   id: r.id,
@@ -671,6 +683,14 @@ export class PayrollConfigService {
       }
 
       const storedOverrides = this.normalizeOverrides(overrides);
+      const profile: SalaryProfile = {
+        payType: dto.payType ?? 'monthly',
+        leaveSalaryRate: dto.leaveSalaryRate ? money(dto.leaveSalaryRate) : null,
+        epfNo: dto.epfNo?.trim() || null,
+        epfEnabled: dto.epfEnabled ?? true,
+        epfDailyRate: dto.epfDailyRate ? money(dto.epfDailyRate) : null,
+        epfAllowance: dto.epfAllowance ? money(dto.epfAllowance) : '0.00',
+      };
       const created = await tx.employeeSalary.create({
         data: {
           companyId: ctx.companyId,
@@ -680,7 +700,7 @@ export class PayrollConfigService {
           currency: dto.currency.trim().toUpperCase(),
           effectiveFrom: fromDate,
           effectiveTo: toDate,
-          overrides: storedOverrides as unknown as Prisma.InputJsonValue,
+          overrides: serializeOverridesWithProfile(storedOverrides, profile),
           reason: dto.reason?.trim() || null,
           createdBy: ctx.userId,
         },
@@ -779,7 +799,43 @@ export class PayrollConfigService {
         }
       }
 
-      const storedOverrides = dto.overrides !== undefined ? this.normalizeOverrides(dto.overrides) : undefined;
+      const hasProfileChange =
+        dto.payType !== undefined ||
+        dto.leaveSalaryRate !== undefined ||
+        dto.epfNo !== undefined ||
+        dto.epfEnabled !== undefined ||
+        dto.epfDailyRate !== undefined ||
+        dto.epfAllowance !== undefined;
+      const existingProfile = parseSalaryProfile(existing.overrides);
+      const nextProfile: SalaryProfile = {
+        payType: dto.payType ?? existingProfile.payType,
+        leaveSalaryRate:
+          dto.leaveSalaryRate === undefined
+            ? existingProfile.leaveSalaryRate
+            : dto.leaveSalaryRate === null
+              ? null
+              : money(dto.leaveSalaryRate),
+        epfNo:
+          dto.epfNo === undefined
+            ? existingProfile.epfNo
+            : dto.epfNo === null
+              ? null
+              : dto.epfNo.trim() || null,
+        epfEnabled: dto.epfEnabled ?? existingProfile.epfEnabled,
+        epfDailyRate:
+          dto.epfDailyRate === undefined
+            ? existingProfile.epfDailyRate
+            : dto.epfDailyRate === null
+              ? null
+              : money(dto.epfDailyRate),
+        epfAllowance: dto.epfAllowance !== undefined ? money(dto.epfAllowance) : existingProfile.epfAllowance,
+      };
+      const nextOverridesList =
+        dto.overrides !== undefined ? this.normalizeOverrides(dto.overrides) : parseStoredOverrides(existing.overrides);
+      const nextOverridesJson =
+        dto.overrides !== undefined || hasProfileChange
+          ? serializeOverridesWithProfile(nextOverridesList, nextProfile)
+          : undefined;
       const updated = await tx.employeeSalary.updateMany({
         where: { id, companyId: ctx.companyId, version: dto.version },
         data: {
@@ -787,7 +843,7 @@ export class PayrollConfigService {
           ...(dto.basicSalary !== undefined ? { basicSalary: dec(dto.basicSalary) } : {}),
           ...(dto.currency !== undefined ? { currency: dto.currency.trim().toUpperCase() } : {}),
           ...(dto.effectiveTo !== undefined ? { effectiveTo: dto.effectiveTo === null ? null : newToDate } : {}),
-          ...(storedOverrides !== undefined ? { overrides: storedOverrides as unknown as Prisma.InputJsonValue } : {}),
+          ...(nextOverridesJson !== undefined ? { overrides: nextOverridesJson } : {}),
           ...(dto.reason !== undefined ? { reason: dto.reason?.trim() ?? null } : {}),
           version: { increment: 1 },
         },

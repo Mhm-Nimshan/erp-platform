@@ -259,5 +259,85 @@ describe('payroll.logic (pure Decimal calculation engine)', () => {
       expect(res.employerContrib.toFixed(2)).toBe('15000.00'); // 12% + 3% on 100,000
       expect(dec(res.totalDeductions).plus(res.netPay).toFixed(2)).toBe(res.grossPay.toFixed(2));
     });
+
+    it('computes daily-rated factory payroll sheet with approved paid leave, target bonus, advances, and EPF daily rate', () => {
+      // Matches 11-NOV-salary.xlsm Row 6 (V.M.DHAMITH SURANGA):
+      // Day salary = 1,000, Leave salary = 2,400, Days worked = 23.5 -> Earned basic = 23,500
+      // Approved paid leave = 0.5 days -> Leave pay = 1,200
+      // Target bonus = 38,900, Attendance bonus = 800 -> Gross = 64,400
+      // Advances = 10,000 + 10,000 = 20,000, Recovery = 1,500
+      // EPF daily rate = 1,200 -> EPF basic = 23.5 * 1,200 = 28,200 -> Employee EPF 8% = 2,256, Employer EPF 12% = 3,384
+      // Net salary = 64,400 - (20,000 + 1,500 + 2,256) = 40,644.00
+      const epfOnlyRules: StatutoryRuleInput[] = [
+        { code: 'EPF_EMP', name: 'EPF Employee 8%', ruleType: 'percentage_employee', ratePercent: D('8'), brackets: [], baseType: 'statutory_base' },
+        { code: 'EPF_ER', name: 'EPF Employer 12%', ruleType: 'percentage_employer', ratePercent: D('12'), brackets: [], baseType: 'statutory_base' },
+      ];
+      const res = computePayslip({
+        basicSalary: D('1000'),
+        components: [],
+        workingDaysPerMonth: 25,
+        overtimeMinutes: 0,
+        overtimeRateMultiplier: D('1.5'),
+        unpaidLeaveDays: D('0'),
+        statutoryRules: epfOnlyRules,
+        payType: 'daily',
+        daysWorked: D('23.5'),
+        approvedPaidLeaveDays: D('0.5'),
+        leaveSalaryRate: D('2400'),
+        targetBonus: D('38900'),
+        attendanceBonus: D('800'),
+        salaryAdvance1: D('10000'),
+        salaryAdvance2: D('10000'),
+        recovery: D('1500'),
+        epfNo: '30',
+        epfEnabled: true,
+        epfDailyRate: D('1200'),
+      });
+
+      expect(res.basicSalary.toFixed(2)).toBe('23500.00');
+      expect(res.grossPay.toFixed(2)).toBe('64400.00');
+      expect(res.totalDeductions.toFixed(2)).toBe('23756.00');
+      expect(res.netPay.toFixed(2)).toBe('40644.00');
+      expect(res.employerContrib.toFixed(2)).toBe('3384.00');
+      expect(res.sheet.payableLeaveAmount).toBe('1200.00');
+      expect(res.sheet.epfBasicSalary).toBe('28200.00');
+      expect(res.sheet.employeeEpf).toBe('2256.00');
+      expect(res.sheet.employerEpf).toBe('3384.00');
+      expect(res.sheet.totalEpf).toBe('5640.00');
+      expect(dec(res.totalDeductions).plus(res.netPay).toFixed(2)).toBe(res.grossPay.toFixed(2));
+    });
+
+    it('skips EPF rules when epfEnabled is false and tracks loan closing balance', () => {
+      // Matches 11-NOV-salary.xlsm Row 5 (RIZWAN):
+      // Monthly = 71,500, Target = 18,500, Advance = 20,000, Recovery = 1,000, Loan open = 125,000, deduct = 5,000 -> close = 120,000, EPF disabled
+      // Net = 71,500 + 18,500 - (20,000 + 1,000 + 5,000) = 64,000.00
+      const epfOnlyRules: StatutoryRuleInput[] = [
+        { code: 'EPF_EMP', name: 'EPF Employee 8%', ruleType: 'percentage_employee', ratePercent: D('8'), brackets: [], baseType: 'statutory_base' },
+        { code: 'EPF_ER', name: 'EPF Employer 12%', ruleType: 'percentage_employer', ratePercent: D('12'), brackets: [], baseType: 'statutory_base' },
+      ];
+      const res = computePayslip({
+        basicSalary: D('71500'),
+        components: [],
+        workingDaysPerMonth: 25,
+        overtimeMinutes: 0,
+        overtimeRateMultiplier: D('1.5'),
+        unpaidLeaveDays: D('0'),
+        statutoryRules: epfOnlyRules,
+        payType: 'monthly',
+        targetBonus: D('18500'),
+        salaryAdvance3: D('20000'),
+        recovery: D('1000'),
+        loanOpenBalance: D('125000'),
+        loanDeduct: D('5000'),
+        epfEnabled: false,
+      });
+
+      expect(res.grossPay.toFixed(2)).toBe('90000.00');
+      expect(res.totalDeductions.toFixed(2)).toBe('26000.00');
+      expect(res.netPay.toFixed(2)).toBe('64000.00');
+      expect(res.employerContrib.toFixed(2)).toBe('0.00');
+      expect(res.sheet.loanCloseBalance).toBe('120000.00');
+      expect(res.sheet.otRate).toBe('536.25');
+    });
   });
 });

@@ -25,6 +25,7 @@ import {
   MyPayslipsDto,
   RecalculatePayrollRunDto,
   SubmitPayrollRunDto,
+  UpdatePayrollItemSheetDto,
 } from './dto/payroll.dto';
 import {
   addDaysIso,
@@ -36,8 +37,12 @@ import {
   money,
   monthRangeIso,
   parseIsoDate,
+  parsePayslipLinesAndSheet,
+  parseSalaryProfile,
+  PayrollSheetData,
   PayslipLine,
   round2,
+  serializePayslipLinesWithSheet,
   StatutoryBaseType,
   StatutoryRuleInput,
   StatutoryRuleType,
@@ -97,54 +102,56 @@ const runSummaryView = (r: Prisma.PayrollRunGetPayload<object>, itemCount?: numb
   updatedAt: r.updatedAt.toISOString(),
 });
 
-const parseLines = (raw: Prisma.JsonValue): PayslipLine[] => (Array.isArray(raw) ? (raw as unknown as PayslipLine[]) : []);
-
 const payslipView = (
   item: Prisma.PayrollItemGetPayload<object>,
   emp?: EmployeeLite,
   run?: { id: string; runNo: string; year: number; month: number; payDate: Date; currency: string; status: string },
-) => ({
-  id: item.id,
-  runId: item.runId,
-  ...(run
-    ? {
-        run: {
-          id: run.id,
-          runNo: run.runNo,
-          year: run.year,
-          month: run.month,
-          payDate: toIsoDate(run.payDate),
-          currency: run.currency,
-          status: run.status,
-        },
-      }
-    : {}),
-  payslipNo: item.payslipNo,
-  employeeId: item.employeeId,
-  ...(emp
-    ? {
-        employee: {
-          id: emp.id,
-          employeeNo: emp.employeeNo,
-          fullName: `${emp.firstName} ${emp.lastName}`,
-          branchId: emp.branchId,
-        },
-      }
-    : {}),
-  workingDays: item.workingDays,
-  unpaidLeaveDays: item.unpaidLeaveDays.toFixed(2),
-  overtimeMinutes: item.overtimeMinutes,
-  basicSalary: money(item.basicSalary),
-  overtimePay: money(item.overtimePay),
-  bonusPay: money(item.bonusPay),
-  unpaidLeaveDeduction: money(item.unpaidLeaveDeduction),
-  grossPay: money(item.grossPay),
-  totalDeductions: money(item.totalDeductions),
-  netPay: money(item.netPay),
-  employerContrib: money(item.employerContrib),
-  lines: parseLines(item.lines),
-  createdAt: item.createdAt.toISOString(),
-});
+) => {
+  const { lines, sheet } = parsePayslipLinesAndSheet(item.lines);
+  return {
+    id: item.id,
+    runId: item.runId,
+    ...(run
+      ? {
+          run: {
+            id: run.id,
+            runNo: run.runNo,
+            year: run.year,
+            month: run.month,
+            payDate: toIsoDate(run.payDate),
+            currency: run.currency,
+            status: run.status,
+          },
+        }
+      : {}),
+    payslipNo: item.payslipNo,
+    employeeId: item.employeeId,
+    ...(emp
+      ? {
+          employee: {
+            id: emp.id,
+            employeeNo: emp.employeeNo,
+            fullName: `${emp.firstName} ${emp.lastName}`,
+            branchId: emp.branchId,
+          },
+        }
+      : {}),
+    workingDays: item.workingDays,
+    unpaidLeaveDays: item.unpaidLeaveDays.toFixed(2),
+    overtimeMinutes: item.overtimeMinutes,
+    basicSalary: money(item.basicSalary),
+    overtimePay: money(item.overtimePay),
+    bonusPay: money(item.bonusPay),
+    unpaidLeaveDeduction: money(item.unpaidLeaveDeduction),
+    grossPay: money(item.grossPay),
+    totalDeductions: money(item.totalDeductions),
+    netPay: money(item.netPay),
+    employerContrib: money(item.employerContrib),
+    lines,
+    sheet,
+    createdAt: item.createdAt.toISOString(),
+  };
+};
 
 const parseOverrides = (raw: Prisma.JsonValue): ComponentOverrideInput[] => {
   if (!Array.isArray(raw)) return [];
@@ -223,10 +230,11 @@ export class PayrollRunService {
    * Requests wholly inside the month use their recorded `days` (preserving half-day leave);
    * requests crossing a month boundary count working days inside the clamped overlap.
    */
-  private async countUnpaidLeaveDays(
+  private async countApprovedLeaveDays(
     tx: Tx,
     companyId: string,
     employeeId: string,
+    isPaid: boolean,
     monthFrom: string,
     monthTo: string,
     weekendDays: ReadonlySet<number>,
@@ -239,7 +247,7 @@ export class PayrollRunService {
         companyId,
         employeeId,
         status: 'approved',
-        leaveType: { isPaid: false },
+        leaveType: { isPaid },
         startDate: { lte: endDt },
         endDate: { gte: startDt },
       },
@@ -266,6 +274,30 @@ export class PayrollRunService {
       total = total.plus(new Prisma.Decimal(working));
     }
     return total.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+  }
+
+  private async countUnpaidLeaveDays(
+    tx: Tx,
+    companyId: string,
+    employeeId: string,
+    monthFrom: string,
+    monthTo: string,
+    weekendDays: ReadonlySet<number>,
+    holidays: ReadonlySet<string>,
+  ): Promise<Prisma.Decimal> {
+    return this.countApprovedLeaveDays(tx, companyId, employeeId, false, monthFrom, monthTo, weekendDays, holidays);
+  }
+
+  private async countPaidLeaveDays(
+    tx: Tx,
+    companyId: string,
+    employeeId: string,
+    monthFrom: string,
+    monthTo: string,
+    weekendDays: ReadonlySet<number>,
+    holidays: ReadonlySet<string>,
+  ): Promise<Prisma.Decimal> {
+    return this.countApprovedLeaveDays(tx, companyId, employeeId, true, monthFrom, monthTo, weekendDays, holidays);
   }
 
   private async loadEffectiveStatutoryRules(tx: Tx, companyId: string, payDate: Date): Promise<StatutoryRuleInput[]> {
@@ -298,6 +330,7 @@ export class PayrollRunService {
     branchFilter: string[] | null,
     bonuses: Map<string, Prisma.Decimal>,
     existingPayslipNos: Map<string, string>,
+    existingSheets?: Map<string, PayrollSheetData>,
   ) {
     const { from: monthFrom, to: monthTo } = monthRangeIso(year, month);
     const monthEndDt = parseIsoDate(monthTo)!;
@@ -402,21 +435,20 @@ export class PayrollRunService {
       netPay: Prisma.Decimal;
       employerContrib: Prisma.Decimal;
       lines: PayslipLine[];
+      sheet: PayrollSheetData;
     }[] = [];
 
     for (const emp of eligible) {
       const sal = salaryByEmp.get(emp.id)!;
+      const profile = parseSalaryProfile(sal.overrides);
+      const prevSheet = existingSheets?.get(emp.id);
+
       // Integration I3: read attendance monthly summary (overtime minutes, working days) in the same tx
       const attSummary = await this.attendance.monthlySummary(tx, emp.id, year, month);
-      const unpaidLeaveDays = await this.countUnpaidLeaveDays(
-        tx,
-        companyId,
-        emp.id,
-        monthFrom,
-        monthTo,
-        weekendDays,
-        holidays,
-      );
+      const [unpaidLeaveDays, approvedPaidLeaveDays] = await Promise.all([
+        this.countUnpaidLeaveDays(tx, companyId, emp.id, monthFrom, monthTo, weekendDays, holidays),
+        this.countPaidLeaveDays(tx, companyId, emp.id, monthFrom, monthTo, weekendDays, holidays),
+      ]);
 
       const components: StructureComponentInput[] = sal.structure.lines
         .filter((l) => l.component.isActive)
@@ -431,16 +463,50 @@ export class PayrollRunService {
           isStatutoryBase: l.component.isStatutoryBase,
         }));
 
+      const defaultDaysWorked =
+        attSummary.presentDays > 0
+          ? new Prisma.Decimal(attSummary.presentDays)
+          : new Prisma.Decimal(workingDaysPerMonth);
+      const daysWorked = prevSheet ? dec(prevSheet.daysWorked) : defaultDaysWorked;
+      const effectiveApprovedLeave = approvedPaidLeaveDays.gt(ZERO)
+        ? approvedPaidLeaveDays
+        : prevSheet
+          ? dec(prevSheet.approvedLeaveDays)
+          : ZERO;
+      const effectiveOtMinutes =
+        attSummary.overtimeMinutes > 0
+          ? attSummary.overtimeMinutes
+          : prevSheet
+            ? Math.round(Number(prevSheet.otHours) * 60)
+            : 0;
+
       const calc = computePayslip({
         basicSalary: sal.basicSalary,
         components,
         overrides: parseOverrides(sal.overrides),
         workingDaysPerMonth,
-        overtimeMinutes: attSummary.overtimeMinutes,
+        overtimeMinutes: effectiveOtMinutes,
         overtimeRateMultiplier,
         unpaidLeaveDays,
         bonusPay: bonuses.get(emp.id) ?? ZERO,
         statutoryRules,
+        payType: profile.payType,
+        daysWorked,
+        approvedPaidLeaveDays: effectiveApprovedLeave,
+        leaveSalaryRate: profile.leaveSalaryRate ? dec(profile.leaveSalaryRate) : null,
+        targetBonus: prevSheet ? dec(prevSheet.targetBonus) : ZERO,
+        attendanceBonus: prevSheet ? dec(prevSheet.attendanceBonus) : ZERO,
+        salaryAdvance1: prevSheet ? dec(prevSheet.salaryAdvance1) : ZERO,
+        salaryAdvance2: prevSheet ? dec(prevSheet.salaryAdvance2) : ZERO,
+        salaryAdvance3: prevSheet ? dec(prevSheet.salaryAdvance3) : ZERO,
+        recovery: prevSheet ? dec(prevSheet.recovery) : ZERO,
+        overpaid: prevSheet ? dec(prevSheet.overpaid) : ZERO,
+        loanOpenBalance: prevSheet ? dec(prevSheet.loanOpenBalance) : ZERO,
+        loanDeduct: prevSheet ? dec(prevSheet.loanDeduct) : ZERO,
+        epfNo: profile.epfNo,
+        epfEnabled: profile.epfEnabled,
+        epfDailyRate: profile.epfDailyRate ? dec(profile.epfDailyRate) : null,
+        epfAllowance: prevSheet ? dec(prevSheet.epfAllowance) : dec(profile.epfAllowance),
       });
 
       const payslipNo =
@@ -456,7 +522,7 @@ export class PayrollRunService {
         payslipNo,
         workingDays: attSummary.workingDays > 0 ? attSummary.workingDays : workingDaysPerMonth,
         unpaidLeaveDays,
-        overtimeMinutes: attSummary.overtimeMinutes,
+        overtimeMinutes: effectiveOtMinutes,
         basicSalary: calc.basicSalary,
         overtimePay: calc.overtimePay,
         bonusPay: calc.bonusPay,
@@ -466,6 +532,7 @@ export class PayrollRunService {
         netPay: calc.netPay,
         employerContrib: calc.employerContrib,
         lines: calc.lines,
+        sheet: calc.sheet,
       });
     }
 
@@ -600,7 +667,7 @@ export class PayrollRunService {
               totalDeductions: it.totalDeductions,
               netPay: it.netPay,
               employerContrib: it.employerContrib,
-              lines: it.lines as unknown as Prisma.InputJsonValue,
+              lines: serializePayslipLinesWithSheet(it.lines, it.sheet),
             })),
           },
         },
@@ -654,9 +721,23 @@ export class PayrollRunService {
       }
 
       const existingPayslipNos = new Map(run.items.map((it) => [it.employeeId, it.payslipNo]));
+      const existingSheets = new Map<string, PayrollSheetData>();
+      for (const it of run.items) {
+        const parsed = parsePayslipLinesAndSheet(it.lines);
+        if (parsed.sheet) existingSheets.set(it.employeeId, parsed.sheet);
+      }
       const bonusMap =
         incomingBonuses ??
-        new Map(run.items.filter((it) => it.bonusPay.gt(ZERO)).map((it) => [it.employeeId, it.bonusPay]));
+        new Map(
+          run.items
+            .map((it) => {
+              const s = existingSheets.get(it.employeeId);
+              const sheetBonus = s ? dec(s.targetBonus).plus(dec(s.attendanceBonus)) : ZERO;
+              const direct = Prisma.Decimal.max(ZERO, it.bonusPay.minus(sheetBonus));
+              return [it.employeeId, direct] as const;
+            })
+            .filter(([, amt]) => amt.gt(ZERO)),
+        );
 
       const branchFilter: string[] | null = run.branchId
         ? [run.branchId]
@@ -674,6 +755,7 @@ export class PayrollRunService {
         branchFilter,
         bonusMap,
         existingPayslipNos,
+        existingSheets,
       );
 
       await tx.payrollItem.deleteMany({ where: { runId: run.id, companyId: ctx.companyId } });
@@ -694,7 +776,7 @@ export class PayrollRunService {
           totalDeductions: it.totalDeductions,
           netPay: it.netPay,
           employerContrib: it.employerContrib,
-          lines: it.lines as unknown as Prisma.InputJsonValue,
+          lines: serializePayslipLinesWithSheet(it.lines, it.sheet),
         })),
       });
 
@@ -727,6 +809,185 @@ export class PayrollRunService {
             totalDeductions: money(built.totalDeductions),
             totalNet: money(built.totalNet),
             totalEmployerContrib: money(built.totalEmployerContrib),
+          },
+        }),
+      );
+
+      return this.loadDetailedRun(tx, ctx.companyId, run.id);
+    });
+  }
+
+  // ---------------------------------------------------------------- update draft item sheet inputs
+
+  async updateRunItemSheet(
+    ctx: RequestContext,
+    meta: RequestMetadata,
+    runId: string,
+    itemId: string,
+    dto: UpdatePayrollItemSheetDto,
+  ) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM payroll_runs WHERE id = ${runId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+      if (locked.length === 0) throw notFound('Payroll run');
+
+      const run = await tx.payrollRun.findUniqueOrThrow({
+        where: { id: runId },
+        include: { items: true },
+      });
+      this.assertRunInBranchScope(ctx, run);
+      if (run.version !== dto.version) throw versionMismatch();
+      if (run.status !== 'draft') {
+        throw new BusinessRuleException('RUN_NOT_DRAFT', 'Only draft payroll runs can be edited', 409);
+      }
+
+      const item = run.items.find((it) => it.id === itemId);
+      if (!item) throw notFound('Payslip');
+
+      const sal = await tx.employeeSalary.findFirst({
+        where: {
+          companyId: ctx.companyId,
+          employeeId: item.employeeId,
+          currency: run.currency,
+          effectiveFrom: { lte: run.payDate },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gte: run.payDate } }],
+        },
+        include: { structure: { include: { lines: { include: { component: true } } } } },
+        orderBy: { effectiveFrom: 'desc' },
+      });
+      if (!sal) {
+        throw new BusinessRuleException('SALARY_NOT_FOUND', 'No effective employee salary found for this pay date', 422);
+      }
+
+      const [workingDaysPerMonth, overtimeMultiplierNum, statutoryRules] = await Promise.all([
+        this.settings.getInTx<number>(tx, ctx.companyId, 'payroll.workingDaysPerMonth'),
+        this.settings.getInTx<number>(tx, ctx.companyId, 'payroll.overtimeRateMultiplier'),
+        this.loadEffectiveStatutoryRules(tx, ctx.companyId, run.payDate),
+      ]);
+
+      const profile = parseSalaryProfile(sal.overrides);
+      const { sheet: prev } = parsePayslipLinesAndSheet(item.lines);
+
+      const components: StructureComponentInput[] = sal.structure.lines
+        .filter((l) => l.component.isActive)
+        .map((l) => ({
+          componentId: l.componentId,
+          code: l.component.code,
+          name: l.component.name,
+          kind: l.component.kind as ComponentKind,
+          calcType: l.component.calcType as ComponentCalcType,
+          amount: l.amount,
+          isTaxable: l.component.isTaxable,
+          isStatutoryBase: l.component.isStatutoryBase,
+        }));
+
+      const daysWorked = dto.daysWorked !== undefined
+        ? dec(dto.daysWorked)
+        : prev
+          ? dec(prev.daysWorked)
+          : new Prisma.Decimal(item.workingDays || workingDaysPerMonth);
+      const approvedLeaveDays = dto.approvedLeaveDays !== undefined
+        ? dec(dto.approvedLeaveDays)
+        : prev
+          ? dec(prev.approvedLeaveDays)
+          : ZERO;
+      const otHours = dto.otHours !== undefined
+        ? dec(dto.otHours)
+        : prev
+          ? dec(prev.otHours)
+          : new Prisma.Decimal(item.overtimeMinutes).div(60);
+      const overtimeMinutes = Math.round(otHours.mul(60).toNumber());
+
+      const prevSheetBonus = prev ? dec(prev.targetBonus).plus(dec(prev.attendanceBonus)) : ZERO;
+      const directBonus = Prisma.Decimal.max(ZERO, item.bonusPay.minus(prevSheetBonus));
+
+      const calc = computePayslip({
+        basicSalary: sal.basicSalary,
+        components,
+        overrides: parseOverrides(sal.overrides),
+        workingDaysPerMonth,
+        overtimeMinutes,
+        overtimeRateMultiplier: dec(overtimeMultiplierNum),
+        unpaidLeaveDays: item.unpaidLeaveDays,
+        bonusPay: directBonus,
+        statutoryRules,
+        payType: profile.payType,
+        daysWorked,
+        approvedPaidLeaveDays: approvedLeaveDays,
+        leaveSalaryRate: profile.leaveSalaryRate ? dec(profile.leaveSalaryRate) : null,
+        targetBonus: dto.targetBonus !== undefined ? dec(dto.targetBonus) : prev ? dec(prev.targetBonus) : ZERO,
+        attendanceBonus: dto.attendanceBonus !== undefined ? dec(dto.attendanceBonus) : prev ? dec(prev.attendanceBonus) : ZERO,
+        salaryAdvance1: dto.salaryAdvance1 !== undefined ? dec(dto.salaryAdvance1) : prev ? dec(prev.salaryAdvance1) : ZERO,
+        salaryAdvance2: dto.salaryAdvance2 !== undefined ? dec(dto.salaryAdvance2) : prev ? dec(prev.salaryAdvance2) : ZERO,
+        salaryAdvance3: dto.salaryAdvance3 !== undefined ? dec(dto.salaryAdvance3) : prev ? dec(prev.salaryAdvance3) : ZERO,
+        recovery: dto.recovery !== undefined ? dec(dto.recovery) : prev ? dec(prev.recovery) : ZERO,
+        overpaid: dto.overpaid !== undefined ? dec(dto.overpaid) : prev ? dec(prev.overpaid) : ZERO,
+        loanOpenBalance: dto.loanOpenBalance !== undefined ? dec(dto.loanOpenBalance) : prev ? dec(prev.loanOpenBalance) : ZERO,
+        loanDeduct: dto.loanDeduct !== undefined ? dec(dto.loanDeduct) : prev ? dec(prev.loanDeduct) : ZERO,
+        epfNo: profile.epfNo,
+        epfEnabled: profile.epfEnabled,
+        epfDailyRate: profile.epfDailyRate ? dec(profile.epfDailyRate) : null,
+        epfAllowance: dto.epfAllowance !== undefined ? dec(dto.epfAllowance) : prev ? dec(prev.epfAllowance) : dec(profile.epfAllowance),
+      });
+
+      await tx.payrollItem.update({
+        where: { id: item.id },
+        data: {
+          overtimeMinutes,
+          basicSalary: calc.basicSalary,
+          overtimePay: calc.overtimePay,
+          bonusPay: calc.bonusPay,
+          unpaidLeaveDeduction: calc.unpaidLeaveDeduction,
+          grossPay: calc.grossPay,
+          totalDeductions: calc.totalDeductions,
+          netPay: calc.netPay,
+          employerContrib: calc.employerContrib,
+          lines: serializePayslipLinesWithSheet(calc.lines, calc.sheet),
+        },
+      });
+
+      let totalGross = ZERO;
+      let totalDeductions = ZERO;
+      let totalNet = ZERO;
+      let totalEmployerContrib = ZERO;
+      for (const it of run.items) {
+        if (it.id === item.id) {
+          totalGross = totalGross.plus(calc.grossPay);
+          totalDeductions = totalDeductions.plus(calc.totalDeductions);
+          totalNet = totalNet.plus(calc.netPay);
+          totalEmployerContrib = totalEmployerContrib.plus(calc.employerContrib);
+        } else {
+          totalGross = totalGross.plus(it.grossPay);
+          totalDeductions = totalDeductions.plus(it.totalDeductions);
+          totalNet = totalNet.plus(it.netPay);
+          totalEmployerContrib = totalEmployerContrib.plus(it.employerContrib);
+        }
+      }
+
+      await tx.payrollRun.update({
+        where: { id: run.id },
+        data: {
+          totalGross: round2(totalGross),
+          totalDeductions: round2(totalDeductions),
+          totalNet: round2(totalNet),
+          totalEmployerContrib: round2(totalEmployerContrib),
+          version: { increment: 1 },
+        },
+      });
+
+      await this.audit.recordInTx(
+        tx,
+        auditEntry(ctx, meta, {
+          module: 'payroll',
+          action: 'update_run_item_sheet',
+          entityType: 'payroll_item',
+          entityId: item.id,
+          after: {
+            runId: run.id,
+            payslipNo: item.payslipNo,
+            daysWorked: calc.sheet.daysWorked,
+            approvedLeaveDays: calc.sheet.approvedLeaveDays,
+            netPay: money(calc.netPay),
           },
         }),
       );
