@@ -112,6 +112,8 @@ export interface VariantMeta {
   productId: string;
   productName: string;
   productType: string;
+  categoryId: string | null;
+  categoryName: string | null;
   unitCode: string;
   costPrice: Prisma.Decimal;
   sellingPrice: Prisma.Decimal;
@@ -140,6 +142,7 @@ export async function loadVariantMetaMap(
           productType: true,
           costPrice: true,
           sellingPrice: true,
+          category: { select: { id: true, name: true } },
           unit: { select: { code: true } },
         },
       },
@@ -155,6 +158,8 @@ export async function loadVariantMetaMap(
         productId: v.product.id,
         productName: v.product.name,
         productType: v.product.productType,
+        categoryId: v.product.category?.id ?? null,
+        categoryName: v.product.category?.name ?? null,
         unitCode: v.product.unit.code,
         costPrice: v.costPrice ?? v.product.costPrice,
         sellingPrice: v.sellingPrice ?? v.product.sellingPrice,

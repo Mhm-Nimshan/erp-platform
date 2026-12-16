@@ -17,6 +17,7 @@ import {
   ListWorkOrdersDto,
   UpdateBomDto,
   UpdateWorkOrderMarginDto,
+  UpdateWorkOrderMaterialsDto,
   VersionActionDto,
 } from './dto/manufacturing.dto';
 import { ManufacturingTransfersService } from './manufacturing-transfers.service';
@@ -142,6 +143,17 @@ export class ManufacturingController {
     @Body() dto: UpdateWorkOrderMarginDto,
   ) {
     return new Result(await this.workOrders.updateMargin(ctx, m, id, dto), 'Work order profit margin updated');
+  }
+
+  @Patch('work-orders/:id/materials')
+  @RequirePermissions('manufacturing.orders.manage')
+  async updateWorkOrderMaterials(
+    @CurrentContext() ctx: RequestContext,
+    @RequestMeta() m: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateWorkOrderMaterialsDto,
+  ) {
+    return new Result(await this.workOrders.updateMaterials(ctx, m, id, dto), 'Work order planned materials updated');
   }
 
   @Post('work-orders/:id/complete')

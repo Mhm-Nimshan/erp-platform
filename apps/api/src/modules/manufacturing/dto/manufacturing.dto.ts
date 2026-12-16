@@ -321,6 +321,28 @@ export class UpdateWorkOrderMarginDto {
   marginValue!: string;
 }
 
+export class WorkOrderMaterialInputDto {
+  @IsUUID()
+  componentVariantId!: string;
+
+  @IsString()
+  @Matches(DECIMAL_4, { message: 'plannedQty must be a positive decimal (up to 4 decimals)' })
+  plannedQty!: string;
+}
+
+export class UpdateWorkOrderMaterialsDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => WorkOrderMaterialInputDto)
+  materials!: WorkOrderMaterialInputDto[];
+}
+
 export class CompleteWorkOrderDto {
   @IsInt()
   @Min(1)

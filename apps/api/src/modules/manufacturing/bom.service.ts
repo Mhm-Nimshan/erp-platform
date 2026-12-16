@@ -103,6 +103,7 @@ export class BomService {
         sku: comp?.sku ?? null,
         name: comp?.name ?? null,
         productName: comp?.productName ?? null,
+        categoryName: comp?.categoryName ?? null,
         unitCode: comp?.unitCode ?? null,
         qtyRequired: fmtQty(l.qtyRequired),
         scrapPercent: fmtPercent(l.scrapPercent, 6),
