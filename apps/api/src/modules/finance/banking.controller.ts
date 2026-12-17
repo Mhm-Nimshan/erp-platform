@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { CurrentContext, RequirePermissions } from '../../common/auth/decorators';
+import { Authenticated, CurrentContext, RequirePermissions } from '../../common/auth/decorators';
 import { RequestContext } from '../../common/auth/request-context';
 import { RequestMeta, RequestMetadata } from '../../common/auth/request-meta';
 import { Result } from '../../common/http/api-response';
@@ -27,6 +27,7 @@ export class BankingController {
 
   // ---- Sri Lanka Bank Directory (CBSL / LankaPay SLIPS & CEFTS)
   @Get('bank-directory/sri-lanka')
+  @Authenticated()
   listSriLankaBanks(@Query() q: ListSriLankaBanksDto) {
     return this.banking.listSriLankaBanks(q);
   }

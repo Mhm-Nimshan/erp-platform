@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src test",
     "test": "jest --runInBand",
+    "test:unit": "jest --testPathIgnorePatterns=e2e-spec --runInBand",
+    "test:e2e": "jest --testPathPatterns=e2e-spec --runInBand",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:dev": "prisma migrate dev",
