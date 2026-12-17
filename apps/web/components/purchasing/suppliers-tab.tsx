@@ -13,7 +13,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { humanize } from '@/lib/utils';
+import { formatDate, formatDecimal, humanize } from '@/lib/utils';
 import { SUPPLIER_STATUSES, type Supplier, type SupplierContact, type SupplierStatus } from './types';
 
 interface SupplierFormState {
@@ -26,6 +26,8 @@ interface SupplierFormState {
   address: string;
   paymentTermDays: string;
   currency: string;
+  openingBalance: string;
+  openingBalanceDate: string;
   status: SupplierStatus;
 }
 
@@ -39,8 +41,21 @@ const EMPTY_SUPPLIER: SupplierFormState = {
   address: '',
   paymentTermDays: '30',
   currency: 'USD',
+  openingBalance: '0.00',
+  openingBalanceDate: '',
   status: 'active',
 };
+
+const SIGNED_DECIMAL_RE = /^-?\d{1,15}(\.\d{1,4})?$/;
+
+function toMoneyInput(v: string | null | undefined): string {
+  const trimmed = formatDecimal(v);
+  if (trimmed === '-' || trimmed === '') return '0.00';
+  const [whole, frac] = trimmed.split('.');
+  if (frac === undefined) return `${whole}.00`;
+  if (frac.length === 1) return `${whole}.${frac}0`;
+  return trimmed;
+}
 
 interface ContactFormState {
   name: string;
@@ -114,6 +129,11 @@ export function SuppliersTab() {
       if (!/^[A-Z]{3}$/.test(currency)) {
         throw new Error('Currency must be a 3-letter uppercase ISO code (e.g. USD)');
       }
+      const openingBalance = form.openingBalance.trim() || '0';
+      if (!SIGNED_DECIMAL_RE.test(openingBalance)) {
+        throw new Error('Opening balance must be a valid number with up to 4 decimal places');
+      }
+      const openingBalanceDate = form.openingBalanceDate.trim() || null;
       if (editing) {
         return api.patch<Supplier>(`/procurement/suppliers/${editing.id}`, {
           version: editing.version,
@@ -126,6 +146,8 @@ export function SuppliersTab() {
           address: form.address.trim() || null,
           paymentTermDays: Math.trunc(termDays),
           currency,
+          openingBalance,
+          openingBalanceDate,
           status: form.status,
         });
       }
@@ -139,6 +161,8 @@ export function SuppliersTab() {
         address: form.address.trim() || undefined,
         paymentTermDays: Math.trunc(termDays),
         currency,
+        openingBalance,
+        openingBalanceDate: openingBalanceDate ?? undefined,
       });
     },
     onSuccess: (res) => {
@@ -220,6 +244,8 @@ export function SuppliersTab() {
       address: s.address ?? '',
       paymentTermDays: String(s.paymentTermDays),
       currency: s.currency,
+      openingBalance: toMoneyInput(s.openingBalance),
+      openingBalanceDate: s.openingBalanceDate ?? '',
       status: s.status,
     });
     setFormError(null);
@@ -242,6 +268,20 @@ export function SuppliersTab() {
     { key: 'category', header: 'Category', sortKey: 'category', cell: (s) => s.category ?? '-' },
     { key: 'currency', header: 'Currency', cell: (s) => <span className="font-mono text-xs">{s.currency}</span> },
     { key: 'terms', header: 'Payment terms', cell: (s) => `${s.paymentTermDays} days` },
+    {
+      key: 'openingBalance',
+      header: 'Opening balance',
+      sortKey: 'openingBalance',
+      className: 'text-right',
+      cell: (s) => (
+        <div className="text-right font-mono text-xs tabular-nums">
+          <p>
+            {s.currency} {formatDecimal(s.openingBalance)}
+          </p>
+          {s.openingBalanceDate ? <p className="text-[11px] text-muted-foreground">{formatDate(s.openingBalanceDate)}</p> : null}
+        </div>
+      ),
+    },
     {
       key: 'contacts',
       header: 'Contacts',
@@ -358,6 +398,24 @@ export function SuppliersTab() {
               </Field>
               <Field label="Payment terms (days)" htmlFor="sup-terms">
                 <Input id="sup-terms" type="number" min={0} max={365} value={form.paymentTermDays} onChange={(e) => setForm({ ...form, paymentTermDays: e.target.value })} />
+              </Field>
+              <Field label="Opening balance" htmlFor="sup-opening" hint="Positive for payable owed to supplier, negative for advance/credit.">
+                <Input
+                  id="sup-opening"
+                  inputMode="decimal"
+                  className="font-mono"
+                  placeholder="0.00"
+                  value={form.openingBalance}
+                  onChange={(e) => setForm({ ...form, openingBalance: e.target.value })}
+                />
+              </Field>
+              <Field label="Opening balance date" htmlFor="sup-opening-date">
+                <Input
+                  id="sup-opening-date"
+                  type="date"
+                  value={form.openingBalanceDate}
+                  onChange={(e) => setForm({ ...form, openingBalanceDate: e.target.value })}
+                />
               </Field>
               <Field label="Email" htmlFor="sup-email">
                 <Input id="sup-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />

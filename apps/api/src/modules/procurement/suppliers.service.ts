@@ -15,7 +15,8 @@ import {
   UpdateSupplierContactDto,
   UpdateSupplierDto,
 } from './dto/supplier.dto';
-import { Tx } from './procurement.shared';
+import { D, fmtMoney, ZERO } from './procurement.logic';
+import { isoDate, parseDate, Tx } from './procurement.shared';
 
 const supplierInclude = {
   contacts: { orderBy: [{ isPrimary: 'desc' as const }, { name: 'asc' as const }] },
@@ -49,6 +50,8 @@ function supplierView(s: SupplierRow) {
     address: s.address,
     paymentTermDays: s.paymentTermDays,
     currency: s.currency,
+    openingBalance: fmtMoney(s.openingBalance),
+    openingBalanceDate: isoDate(s.openingBalanceDate),
     status: s.status,
     version: s.version,
     createdBy: s.createdBy,
@@ -92,7 +95,7 @@ export class SuppliersService {
           }
         : {}),
     };
-    const orderBy = buildOrderBy(q.sort, ['supplierNo', 'name', 'category', 'status', 'createdAt'], 'name');
+    const orderBy = buildOrderBy(q.sort, ['supplierNo', 'name', 'category', 'openingBalance', 'status', 'createdAt'], 'name');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const [rows, total] = await Promise.all([
         tx.supplier.findMany({ where, include: supplierInclude, orderBy, ...pageArgs(q) }),
@@ -114,6 +117,10 @@ export class SuppliersService {
   }
 
   async create(ctx: RequestContext, meta: RequestMetadata, dto: CreateSupplierDto) {
+    const openingBalance =
+      dto.openingBalance !== undefined ? D(dto.openingBalance).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP) : ZERO;
+    const openingBalanceDate = dto.openingBalanceDate ? parseDate(dto.openingBalanceDate, 'openingBalanceDate') : null;
+
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const { formatted } = await this.sequences.next(tx, ctx.companyId, 'supplier');
 
@@ -146,6 +153,8 @@ export class SuppliersService {
           address: dto.address?.trim() || null,
           paymentTermDays: dto.paymentTermDays ?? 30,
           currency: dto.currency,
+          openingBalance,
+          openingBalanceDate,
           status: 'active',
           createdBy: ctx.userId,
           ...(normalizedContacts.length > 0 ? { contacts: { create: normalizedContacts } } : {}),
@@ -165,6 +174,8 @@ export class SuppliersService {
             name: created.name,
             currency: created.currency,
             paymentTermDays: created.paymentTermDays,
+            openingBalance: fmtMoney(created.openingBalance),
+            openingBalanceDate: isoDate(created.openingBalanceDate),
           },
         }),
       );
@@ -173,6 +184,15 @@ export class SuppliersService {
   }
 
   async update(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateSupplierDto) {
+    const openingBalance =
+      dto.openingBalance !== undefined ? D(dto.openingBalance).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP) : undefined;
+    const openingBalanceDate =
+      dto.openingBalanceDate !== undefined
+        ? dto.openingBalanceDate
+          ? parseDate(dto.openingBalanceDate, 'openingBalanceDate')
+          : null
+        : undefined;
+
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`;
       const existing = await tx.supplier.findFirst({
@@ -194,6 +214,8 @@ export class SuppliersService {
           ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
           ...(dto.paymentTermDays !== undefined ? { paymentTermDays: dto.paymentTermDays } : {}),
           ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
+          ...(openingBalance !== undefined ? { openingBalance } : {}),
+          ...(openingBalanceDate !== undefined ? { openingBalanceDate } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           version: { increment: 1 },
         },
@@ -207,8 +229,20 @@ export class SuppliersService {
           action: 'update_supplier',
           entityType: 'supplier',
           entityId: id,
-          before: { name: existing.name, status: existing.status, paymentTermDays: existing.paymentTermDays },
-          after: { name: updated.name, status: updated.status, paymentTermDays: updated.paymentTermDays },
+          before: {
+            name: existing.name,
+            status: existing.status,
+            paymentTermDays: existing.paymentTermDays,
+            openingBalance: fmtMoney(existing.openingBalance),
+            openingBalanceDate: isoDate(existing.openingBalanceDate),
+          },
+          after: {
+            name: updated.name,
+            status: updated.status,
+            paymentTermDays: updated.paymentTermDays,
+            openingBalance: fmtMoney(updated.openingBalance),
+            openingBalanceDate: isoDate(updated.openingBalanceDate),
+          },
         }),
       );
       return supplierView(updated);
