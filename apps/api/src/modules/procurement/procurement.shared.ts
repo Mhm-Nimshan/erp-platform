@@ -8,6 +8,7 @@ export type Tx = Prisma.TransactionClient;
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DECIMAL_4 = /^\d{1,15}(\.\d{1,4})?$/;
+export const SIGNED_DECIMAL_4 = /^-?\d{1,15}(\.\d{1,4})?$/;
 export const DECIMAL_6 = /^\d{1,3}(\.\d{1,6})?$/;
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const CURRENCY_RE = /^[A-Z]{3}$/;

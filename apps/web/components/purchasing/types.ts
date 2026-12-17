@@ -73,6 +73,8 @@ export interface Supplier {
   address: string | null;
   paymentTermDays: number;
   currency: string;
+  openingBalance: string;
+  openingBalanceDate: string | null;
   status: SupplierStatus;
   version: number;
   createdBy: string | null;

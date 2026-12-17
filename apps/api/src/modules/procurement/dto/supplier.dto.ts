@@ -16,7 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
-import { CURRENCY_RE, SUPPLIER_STATUSES, SupplierStatus } from '../procurement.shared';
+import { CURRENCY_RE, DATE_RE, SIGNED_DECIMAL_4, SUPPLIER_STATUSES, SupplierStatus } from '../procurement.shared';
 
 export class CreateSupplierContactDto {
   @IsString() @IsNotEmpty() @MaxLength(150)
@@ -80,6 +80,12 @@ export class CreateSupplierDto {
   @IsString() @Matches(CURRENCY_RE, { message: 'currency must be a 3-letter uppercase ISO code' })
   currency!: string;
 
+  @IsOptional() @Matches(SIGNED_DECIMAL_4, { message: 'openingBalance must be a valid decimal with up to 4 decimal places' })
+  openingBalance?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'openingBalanceDate must be in YYYY-MM-DD format' })
+  openingBalanceDate?: string | null;
+
   @IsOptional() @IsArray() @ArrayMaxSize(20)
   @ValidateNested({ each: true })
   @Type(() => CreateSupplierContactDto)
@@ -116,6 +122,12 @@ export class UpdateSupplierDto {
 
   @IsOptional() @IsString() @Matches(CURRENCY_RE, { message: 'currency must be a 3-letter uppercase ISO code' })
   currency?: string;
+
+  @IsOptional() @Matches(SIGNED_DECIMAL_4, { message: 'openingBalance must be a valid decimal with up to 4 decimal places' })
+  openingBalance?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'openingBalanceDate must be in YYYY-MM-DD format' })
+  openingBalanceDate?: string | null;
 
   @IsOptional() @IsIn(SUPPLIER_STATUSES)
   status?: SupplierStatus;

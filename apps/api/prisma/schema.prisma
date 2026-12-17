@@ -3333,9 +3333,11 @@ model Supplier {
   email           String?             @db.VarChar(255)
   phone           String?             @db.VarChar(255)
   address         String?             @db.Text
-  paymentTermDays Int                 @default(30) @map("payment_term_days")
-  currency        String              @db.Char(3)
-  status          String              @default("active") @db.VarChar(255) // active | inactive
+  paymentTermDays    Int                 @default(30) @map("payment_term_days")
+  currency           String              @db.Char(3)
+  openingBalance     Decimal             @default(0) @map("opening_balance") @db.Decimal(19, 4)
+  openingBalanceDate DateTime?           @map("opening_balance_date") @db.Date
+  status             String              @default("active") @db.VarChar(255) // active | inactive
   deletedAt       DateTime?           @map("deleted_at")
   version         Int                 @default(1)
   createdBy       String              @map("created_by") @db.Char(36)
