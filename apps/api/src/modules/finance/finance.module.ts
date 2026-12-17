@@ -3,6 +3,8 @@ import { DocumentPolicyRegistry } from '../documents/document-policy.registry';
 import { OutboxRegistry } from '../outbox/outbox.service';
 import { AccountsFiscalController } from './accounts-fiscal.controller';
 import { AccountsService } from './accounts.service';
+import { BankingController } from './banking.controller';
+import { BankingService } from './banking.service';
 import { UUID_RE } from './finance.shared';
 import { FiscalService } from './fiscal.service';
 import { JournalsPostingController } from './journals-posting.controller';
@@ -19,6 +21,7 @@ import { TaxBankService } from './tax-bank.service';
     AccountsFiscalController,
     JournalsPostingController,
     TaxBankController,
+    BankingController,
     SubledgerReportsController,
   ],
   providers: [
@@ -27,6 +30,7 @@ import { TaxBankService } from './tax-bank.service';
     JournalsService,
     PostingService,
     TaxBankService,
+    BankingService,
     SubledgerService,
     ReportsService,
   ],
@@ -36,6 +40,7 @@ import { TaxBankService } from './tax-bank.service';
     AccountsService,
     SubledgerService,
     TaxBankService,
+    BankingService,
   ],
 })
 export class FinanceModule implements OnModuleInit {

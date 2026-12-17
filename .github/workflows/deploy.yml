@@ -95,7 +95,12 @@ jobs:
             IdentityFile ~/.ssh/deploy_key
             IdentitiesOnly yes
             StrictHostKeyChecking yes
-            ServerAliveInterval 30
+            ConnectTimeout 30
+            ServerAliveInterval 15
+            ServerAliveCountMax 6
+            ControlMaster auto
+            ControlPath ~/.ssh/cm-%r@%h:%p
+            ControlPersist 10m
           CFG
           ssh cpanel 'echo "SSH OK on $(hostname)"'
         env:
@@ -109,7 +114,8 @@ jobs:
         if: env.MIGRATION_MODE == 'tunnel' && env.TARGET != 'web'
         run: |
           # The secret URL must point at 127.0.0.1:3307, e.g. mysql://cpuser_erp:PASSWORD@127.0.0.1:3307/cpuser_erp
-          ssh -f -N -o ExitOnForwardFailure=yes -L 3307:127.0.0.1:3306 cpanel
+          ssh -S /tmp/db-tunnel.sock -o ControlMaster=yes -o ControlPersist=no -f -N -o ExitOnForwardFailure=yes -L 3307:127.0.0.1:3306 cpanel
+          trap 'ssh -S /tmp/db-tunnel.sock -O exit cpanel 2>/dev/null || true' EXIT
           pnpm --filter @erp/api exec prisma migrate deploy
           # keep the permission catalogue and system roles in step with the release (idempotent; creates no demo data)
           pnpm --filter @erp/api bootstrap
@@ -142,10 +148,26 @@ jobs:
       - name: Activate
         run: |
           swap() { # $1 = application root
-            ssh cpanel "set -e; cd '$1'; rm -rf app-prev; [ -d app ] && mv app app-prev || true; mv app-next app; mkdir -p tmp; touch tmp/restart.txt"
+            local dir="$1" attempt=1 rc=0
+            while [ "$attempt" -le 3 ]; do
+              echo "Activating $dir (attempt $attempt/3)..."
+              rc=0
+              ssh cpanel "set -e; cd '$dir'; if [ -d app-next ]; then rm -rf app-prev; [ -d app ] && mv app app-prev || true; mv app-next app; fi; mkdir -p tmp; touch tmp/restart.txt" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                echo "Activated $dir"
+                return 0
+              fi
+              echo "::warning::SSH swap for $dir failed with exit code $rc (attempt $attempt/3); retrying in 5s..."
+              ssh -O exit cpanel 2>/dev/null || true
+              rm -f ~/.ssh/cm-*
+              sleep 5
+              attempt=$((attempt + 1))
+            done
+            return "$rc"
           }
           if [ "$TARGET" != "web" ]; then swap "$API_DIR"; fi
           if [ "$TARGET" != "api" ]; then swap "$WEB_DIR"; fi
+          ssh -O exit cpanel 2>/dev/null || true
 
       # ---- 4. verify ---------------------------------------------------------------------------------------------
       - name: Health check

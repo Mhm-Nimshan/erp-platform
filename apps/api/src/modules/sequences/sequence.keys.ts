@@ -57,6 +57,11 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   bom: { prefix: 'BOM-', padding: 5, resetPeriod: 'never', description: 'Bill of materials' },
   work_order: { prefix: 'WO-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing work order' },
   manufacturing_transfer: { prefix: 'MTR-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing branch/warehouse transfer' },
+  // --- banking ---
+  bank_deposit: { prefix: 'DEP-', padding: 5, resetPeriod: 'yearly', description: 'Bank deposit' },
+  bank_transaction: { prefix: 'BTX-', padding: 5, resetPeriod: 'yearly', description: 'Bank transaction' },
+  cheque: { prefix: 'CHQ-', padding: 5, resetPeriod: 'yearly', description: 'Cheque register reference' },
+  cheque_book: { prefix: 'CHB-', padding: 4, resetPeriod: 'never', description: 'Company cheque book' },
 };
 
 export const SEQUENCE_KEYS = Object.keys(SEQUENCE_DEFAULTS);

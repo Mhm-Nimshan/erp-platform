@@ -12,7 +12,7 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   'CrmCustomerContact', 'CrmLead', 'CrmLeadHistory', 'CrmLeadSource', 'CrmOpportunity', 'CrmOpportunityHistory',
   'CrmPipeline', 'CrmPipelineStage', 'CrmScoringRule', 'CrmTicket', 'CrmTicketComment', 'CrmTicketHistory',
   'Department', 'Designation', 'Document', 'EmergencyContact', 'Employee', 'EmployeeAddress', 'EmployeeSalary',
-  'EmploymentHistory', 'FinAllocation', 'FinBankAccount', 'FinPayment', 'FinReconciliation', 'FinStatementLine',
+  'EmploymentHistory', 'FinAllocation', 'FinBankAccount', 'FinBankTransaction', 'FinCheque', 'FinChequeBook', 'FinPayment', 'FinReconciliation', 'FinStatementLine',
   'FinSubledgerDoc', 'FinTaxCode', 'FiscalPeriod', 'FiscalYear', 'GlAccount', 'GlAccountCategory',
   'GoodsReceivedNote', 'GoodsReceivedNoteLine', 'Holiday', 'Interview', 'InterviewFeedback', 'InterviewPanelMember',
   'JobGrade', 'JobOffer', 'JournalEntry', 'JournalLine', 'LeaveLedger', 'LeaveRequest', 'LeaveType', 'LoyaltyLedger',

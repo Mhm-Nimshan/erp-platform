@@ -3,6 +3,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
+import { BANK_ACCOUNT_TYPES, BankAccountType } from '../sri-lanka-banks';
 import { CURRENCY_RE, DATE_RE, DECIMAL_MONEY_RE, DECIMAL_RATE_RE, SIGNED_MONEY_RE } from '../finance.shared';
 
 const toBool = ({ value }: { value: unknown }) => (value === true || value === 'true' ? true : value === false || value === 'false' ? false : value);
@@ -98,8 +99,12 @@ export class GetBankAccountQueryDto {
 }
 
 export class CreateBankAccountDto {
-  @IsUUID()
-  glAccountId!: string;
+  /** Existing postable cash GL account. Omit and set autoCreateGlAccount=true to create one automatically. */
+  @IsOptional() @IsUUID()
+  glAccountId?: string | null;
+
+  @IsOptional() @IsBoolean()
+  autoCreateGlAccount?: boolean;
 
   @IsString() @MinLength(1) @MaxLength(120)
   name!: string;
@@ -107,14 +112,65 @@ export class CreateBankAccountDto {
   @IsString() @MinLength(1) @MaxLength(120)
   bankName!: string;
 
+  /** 4-digit Sri Lanka LankaPay/SLIPS bank code (e.g. 7056). */
+  @IsOptional() @IsString() @MaxLength(16)
+  bankCode?: string | null;
+
   @IsOptional() @IsString() @MaxLength(120)
   branchName?: string | null;
+
+  /** 3-digit Sri Lanka SLIPS branch code (e.g. 001). */
+  @IsOptional() @IsString() @MaxLength(16)
+  branchCode?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(16)
+  swiftCode?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  accountHolderName?: string | null;
+
+  @IsOptional() @IsIn(BANK_ACCOUNT_TYPES)
+  accountType?: BankAccountType;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  iban?: string | null;
 
   @IsString() @MinLength(4) @MaxLength(64)
   accountNumber!: string;
 
   @Matches(CURRENCY_RE)
   currency!: string;
+
+  @IsOptional() @Matches(SIGNED_MONEY_RE)
+  openingBalance?: string;
+
+  @IsOptional() @Matches(DATE_RE)
+  openingBalanceDate?: string | null;
+
+  /** Optional equity/offset GL account to automatically post the opening balance journal entry. */
+  @IsOptional() @IsUUID()
+  openingOffsetAccountId?: string | null;
+
+  @IsOptional() @Matches(DECIMAL_MONEY_RE)
+  overdraftLimit?: string;
+
+  @IsOptional() @IsBoolean()
+  isDefault?: boolean;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  address?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  contactPhone?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  contactEmail?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  relationshipManager?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string | null;
 }
 
 export class UpdateBankAccountDto {
@@ -127,8 +183,53 @@ export class UpdateBankAccountDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(120)
   bankName?: string;
 
+  @IsOptional() @IsString() @MaxLength(16)
+  bankCode?: string | null;
+
   @IsOptional() @IsString() @MaxLength(120)
   branchName?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(16)
+  branchCode?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(16)
+  swiftCode?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  accountHolderName?: string | null;
+
+  @IsOptional() @IsIn(BANK_ACCOUNT_TYPES)
+  accountType?: BankAccountType;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  iban?: string | null;
+
+  @IsOptional() @Matches(SIGNED_MONEY_RE)
+  openingBalance?: string;
+
+  @IsOptional() @Matches(DATE_RE)
+  openingBalanceDate?: string | null;
+
+  @IsOptional() @Matches(DECIMAL_MONEY_RE)
+  overdraftLimit?: string;
+
+  @IsOptional() @IsBoolean()
+  isDefault?: boolean;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  address?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  contactPhone?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  contactEmail?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  relationshipManager?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(1000)
+  notes?: string | null;
 
   @IsOptional() @IsBoolean()
   isActive?: boolean;

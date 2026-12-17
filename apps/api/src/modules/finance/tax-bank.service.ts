@@ -10,6 +10,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { notFound, versionMismatch } from '../rbac/guards';
 import { AccountsService } from './accounts.service';
+import { JournalsService } from './journals.service';
 import {
   CalculateTaxDto, CreateBankAccountDto, CreateReconciliationDto, CreateTaxCodeDto, ImportStatementLinesDto, ListBankAccountsDto,
   ListReconciliationsDto, ListStatementLinesDto, ListTaxCodesDto, MatchStatementLineDto, UpdateBankAccountDto, UpdateTaxCodeDto,
@@ -37,18 +38,44 @@ const taxCodeView = (t: Prisma.FinTaxCodeGetPayload<object>) => ({
 
 type BankAccountRow = Prisma.FinBankAccountGetPayload<{ include: { glAccount: true } }>;
 
-const bankAccountView = (b: BankAccountRow, clearNumber?: string) => ({
+interface BankBalanceMeta {
+  bookBalance: string;
+  availableBalance: string;
+  pendingInCheques: string;
+  pendingOutCheques: string;
+}
+
+const bankAccountView = (b: BankAccountRow, clearNumber?: string, bal?: BankBalanceMeta) => ({
   id: b.id,
   glAccountId: b.glAccountId,
   glAccountCode: b.glAccount.code,
   glAccountName: b.glAccount.name,
   name: b.name,
   bankName: b.bankName,
+  bankCode: b.bankCode,
   branchName: b.branchName,
+  branchCode: b.branchCode,
+  swiftCode: b.swiftCode,
+  accountHolderName: b.accountHolderName,
+  accountType: b.accountType,
+  iban: b.iban,
   accountNumberLast4: b.accountNumberLast4,
   accountNumberMasked: `****${b.accountNumberLast4}`,
   ...(clearNumber !== undefined ? { accountNumber: clearNumber } : {}),
   currency: b.currency,
+  openingBalance: money(b.openingBalance),
+  openingBalanceDate: isoDate(b.openingBalanceDate),
+  overdraftLimit: money(b.overdraftLimit),
+  isDefault: b.isDefault,
+  address: b.address,
+  contactPhone: b.contactPhone,
+  contactEmail: b.contactEmail,
+  relationshipManager: b.relationshipManager,
+  notes: b.notes,
+  bookBalance: bal?.bookBalance ?? money(b.openingBalance),
+  availableBalance: bal?.availableBalance ?? money(b.openingBalance.plus(b.overdraftLimit)),
+  pendingInCheques: bal?.pendingInCheques ?? money(ZERO),
+  pendingOutCheques: bal?.pendingOutCheques ?? money(ZERO),
   isActive: b.isActive,
   version: b.version,
   createdAt: b.createdAt.toISOString(),
@@ -93,6 +120,7 @@ export class TaxBankService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     private readonly accounts: AccountsService,
+    private readonly journals: JournalsService,
   ) {}
 
   // =========================================================================
@@ -283,18 +311,144 @@ export class TaxBankService {
   // BANK ACCOUNTS (encrypted account numbers + blind index)
   // =========================================================================
 
+  private async computeBankBalancesMapInTx(
+    tx: Tx,
+    companyId: string,
+    rows: BankAccountRow[],
+  ): Promise<Map<string, BankBalanceMeta>> {
+    const out = new Map<string, BankBalanceMeta>();
+    if (rows.length === 0) return out;
+    const glIds = rows.map((r) => r.glAccountId);
+    const bankIds = rows.map((r) => r.id);
+
+    const [glAgg, txnAgg, chqAgg] = await Promise.all([
+      tx.journalLine.groupBy({
+        by: ['accountId'],
+        where: {
+          companyId,
+          accountId: { in: glIds },
+          entry: { status: { in: ['posted', 'reversed'] } },
+        },
+        _sum: { debit: true, credit: true },
+        _count: { id: true },
+      }),
+      tx.finBankTransaction.groupBy({
+        by: ['bankAccountId', 'direction'],
+        where: {
+          companyId,
+          bankAccountId: { in: bankIds },
+          status: { in: ['posted', 'cleared'] },
+          journalEntryId: null,
+        },
+        _sum: { netAmount: true },
+      }),
+      tx.finCheque.groupBy({
+        by: ['bankAccountId', 'direction'],
+        where: {
+          companyId,
+          bankAccountId: { in: bankIds },
+          status: { in: ['pending', 'deposited'] },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const glNet = new Map<string, { net: Prisma.Decimal; count: number }>();
+    for (const g of glAgg) {
+      const d = g._sum.debit ?? ZERO;
+      const c = g._sum.credit ?? ZERO;
+      glNet.set(g.accountId, { net: d.minus(c), count: g._count.id });
+    }
+
+    const unpostedNet = new Map<string, Prisma.Decimal>();
+    for (const t of txnAgg) {
+      const cur = unpostedNet.get(t.bankAccountId) ?? ZERO;
+      const amt = t._sum.netAmount ?? ZERO;
+      unpostedNet.set(t.bankAccountId, t.direction === 'inflow' ? cur.plus(amt) : cur.minus(amt));
+    }
+
+    const pendingIn = new Map<string, Prisma.Decimal>();
+    const pendingOut = new Map<string, Prisma.Decimal>();
+    for (const c of chqAgg) {
+      if (!c.bankAccountId) continue;
+      const amt = c._sum.amount ?? ZERO;
+      if (c.direction === 'incoming') pendingIn.set(c.bankAccountId, (pendingIn.get(c.bankAccountId) ?? ZERO).plus(amt));
+      else pendingOut.set(c.bankAccountId, (pendingOut.get(c.bankAccountId) ?? ZERO).plus(amt));
+    }
+
+    for (const r of rows) {
+      const gl = glNet.get(r.glAccountId);
+      const glBalance = gl ? gl.net : ZERO;
+      const opsBalance = unpostedNet.get(r.id) ?? ZERO;
+      const book = gl && gl.count > 0 ? glBalance.plus(opsBalance) : r.openingBalance.plus(opsBalance);
+      const pIn = pendingIn.get(r.id) ?? ZERO;
+      const pOut = pendingOut.get(r.id) ?? ZERO;
+      const available = book.plus(r.overdraftLimit).minus(pOut);
+      out.set(r.id, {
+        bookBalance: money(book),
+        availableBalance: money(available),
+        pendingInCheques: money(pIn),
+        pendingOutCheques: money(pOut),
+      });
+    }
+    return out;
+  }
+
+  private async allocateCashGlAccountInTx(tx: Tx, companyId: string, displayName: string, bankName: string): Promise<string> {
+    const existing = await tx.glAccount.findMany({
+      where: { companyId, code: { startsWith: '112' } },
+      select: { code: true },
+    });
+    const used = new Set(existing.map((e) => e.code.toUpperCase()));
+    let code = '';
+    for (let i = 1; i <= 999; i += 1) {
+      const candidate = `1120-${String(i).padStart(2, '0')}`;
+      if (!used.has(candidate)) {
+        code = candidate;
+        break;
+      }
+    }
+    if (!code) code = `1120-${Date.now().toString().slice(-5)}`;
+    const acctName = `${bankName} - ${displayName}`.slice(0, 200);
+    const created = await tx.glAccount.create({
+      data: {
+        companyId,
+        code,
+        name: acctName,
+        type: 'asset',
+        isPostable: true,
+        normalBalance: 'debit',
+        isCash: true,
+        description: `Auto-created cash/bank GL account for ${acctName}`,
+      },
+      select: { id: true },
+    });
+    return created.id;
+  }
+
   async listBankAccounts(ctx: RequestContext, q: ListBankAccountsDto) {
     const where: Prisma.FinBankAccountWhereInput = {
       ...(q.includeInactive ? {} : { isActive: true }),
-      ...(q.q ? { OR: [{ name: { contains: q.q } }, { bankName: { contains: q.q } }] } : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { name: { contains: q.q } },
+              { bankName: { contains: q.q } },
+              { branchName: { contains: q.q } },
+              { bankCode: { contains: q.q } },
+              { accountNumberLast4: { contains: q.q } },
+            ],
+          }
+        : {}),
     };
-    const orderBy = buildOrderBy(q.sort, ['name', 'bankName', 'currency', 'createdAt'], 'name');
+    const orderBy = buildOrderBy(q.sort, ['name', 'bankName', 'currency', 'createdAt', 'accountType'], 'name');
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const [items, total] = await Promise.all([
         tx.finBankAccount.findMany({ where, orderBy, include: { glAccount: true }, ...pageArgs(q) }),
         tx.finBankAccount.count({ where }),
       ]);
-      return toPage(items.map((b) => bankAccountView(b)), total, q);
+      const balances = await this.computeBankBalancesMapInTx(tx, ctx.companyId, items);
+      return toPage(items.map((b) => bankAccountView(b, undefined, balances.get(b.id))), total, q);
     });
   }
 
@@ -303,7 +457,8 @@ export class TaxBankService {
       const row = await tx.finBankAccount.findFirst({ where: { id, companyId: ctx.companyId }, include: { glAccount: true } });
       if (!row) throw notFound('Bank account');
       const clear = reveal ? this.crypto.decrypt(row.accountNumberEnc) : undefined;
-      return bankAccountView(row, clear);
+      const balances = await this.computeBankBalancesMapInTx(tx, ctx.companyId, [row]);
+      return bankAccountView(row, clear, balances.get(row.id));
     });
   }
 
@@ -313,32 +468,87 @@ export class TaxBankService {
     const last4 = cleaned.slice(-4);
     const hash = this.crypto.blindIndex(`${ctx.companyId}:${cleaned.toUpperCase()}`);
     const enc = this.crypto.encrypt(cleaned);
+    const openingBalance = dto.openingBalance !== undefined ? dec(dto.openingBalance) : ZERO;
+    const openingBalanceDate = dto.openingBalanceDate ? parseDate(dto.openingBalanceDate, 'openingBalanceDate') : null;
+    const overdraftLimit = dto.overdraftLimit !== undefined ? dec(dto.overdraftLimit) : ZERO;
+
+    if (!dto.glAccountId && !dto.autoCreateGlAccount) {
+      throw invalid('glAccountId', 'Select a cash GL account or enable auto-create GL account');
+    }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      await this.accounts.assertPostableAccountInTx(tx, ctx.companyId, dto.glAccountId, { requireCash: true });
-
-      const glUsed = await tx.finBankAccount.findFirst({ where: { glAccountId: dto.glAccountId }, select: { id: true } });
-      if (glUsed) throw new BusinessRuleException('BANK_GL_ALREADY_LINKED', 'That GL cash account is already linked to a bank account', 409);
-
       const dup = await tx.finBankAccount.findFirst({ where: { companyId: ctx.companyId, accountNumberHash: hash }, select: { id: true } });
       if (dup) throw new BusinessRuleException('DUPLICATE_BANK_ACCOUNT', 'A bank account with this account number already exists', 409);
+
+      let glAccountId = dto.glAccountId ?? null;
+      if (glAccountId) {
+        await this.accounts.assertPostableAccountInTx(tx, ctx.companyId, glAccountId, { requireCash: true });
+        const glUsed = await tx.finBankAccount.findFirst({ where: { glAccountId }, select: { id: true } });
+        if (glUsed) throw new BusinessRuleException('BANK_GL_ALREADY_LINKED', 'That GL cash account is already linked to a bank account', 409);
+      } else {
+        glAccountId = await this.allocateCashGlAccountInTx(tx, ctx.companyId, dto.name.trim(), dto.bankName.trim());
+      }
+
+      if (dto.isDefault) {
+        await tx.finBankAccount.updateMany({ where: { companyId: ctx.companyId, isDefault: true }, data: { isDefault: false } });
+      }
 
       const row = await tx.finBankAccount.create({
         data: {
           companyId: ctx.companyId,
-          glAccountId: dto.glAccountId,
+          glAccountId,
           name: dto.name.trim(),
           bankName: dto.bankName.trim(),
-          branchName: dto.branchName?.trim() ?? null,
+          bankCode: dto.bankCode?.trim() || null,
+          branchName: dto.branchName?.trim() || null,
+          branchCode: dto.branchCode?.trim() || null,
+          swiftCode: dto.swiftCode?.trim().toUpperCase() || null,
+          accountHolderName: dto.accountHolderName?.trim() || null,
+          accountType: dto.accountType ?? 'current',
+          iban: dto.iban?.replace(/\s+/g, '').toUpperCase() || null,
           accountNumberEnc: enc,
           accountNumberHash: hash,
           accountNumberLast4: last4,
           currency: dto.currency.toUpperCase(),
+          openingBalance,
+          openingBalanceDate,
+          overdraftLimit,
+          isDefault: dto.isDefault ?? false,
+          address: dto.address?.trim() || null,
+          contactPhone: dto.contactPhone?.trim() || null,
+          contactEmail: dto.contactEmail?.trim() || null,
+          relationshipManager: dto.relationshipManager?.trim() || null,
+          notes: dto.notes?.trim() || null,
         },
         include: { glAccount: true },
       });
 
-      const view = bankAccountView(row);
+      if (dto.openingOffsetAccountId && !openingBalance.eq(ZERO)) {
+        const entryDate = openingBalanceDate ?? parseDate(await companyToday(tx, ctx.companyId), 'openingBalanceDate');
+        const abs = openingBalance.abs();
+        const isPos = openingBalance.gt(ZERO);
+        await this.journals.postDirect(tx, {
+          companyId: ctx.companyId,
+          entryDate,
+          description: `Opening balance — ${row.bankName} (${row.name})`,
+          sourceType: 'bank_opening_balance',
+          sourceId: row.id,
+          actorUserId: ctx.userId,
+          meta,
+          lines: isPos
+            ? [
+                { accountId: glAccountId, debit: abs, credit: ZERO, memo: 'Bank opening balance' },
+                { accountId: dto.openingOffsetAccountId, debit: ZERO, credit: abs, memo: 'Opening balance offset' },
+              ]
+            : [
+                { accountId: dto.openingOffsetAccountId, debit: abs, credit: ZERO, memo: 'Opening balance offset' },
+                { accountId: glAccountId, debit: ZERO, credit: abs, memo: 'Bank opening overdraft' },
+              ],
+        });
+      }
+
+      const balances = await this.computeBankBalancesMapInTx(tx, ctx.companyId, [row]);
+      const view = bankAccountView(row, undefined, balances.get(row.id));
       await this.audit.recordInTx(
         tx,
         auditEntry(ctx, meta, { module: 'finance', action: 'create_bank_account', entityType: 'fin_bank_account', entityId: row.id, after: view }),
@@ -348,16 +558,37 @@ export class TaxBankService {
   }
 
   async updateBankAccount(ctx: RequestContext, meta: RequestMetadata, id: string, dto: UpdateBankAccountDto) {
+    const openingBalanceDate =
+      dto.openingBalanceDate !== undefined ? (dto.openingBalanceDate ? parseDate(dto.openingBalanceDate, 'openingBalanceDate') : null) : undefined;
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const before = await tx.finBankAccount.findFirst({ where: { id, companyId: ctx.companyId }, include: { glAccount: true } });
       if (!before) throw notFound('Bank account');
+
+      if (dto.isDefault === true) {
+        await tx.finBankAccount.updateMany({ where: { companyId: ctx.companyId, isDefault: true, id: { not: id } }, data: { isDefault: false } });
+      }
 
       const res = await tx.finBankAccount.updateMany({
         where: { id, version: dto.version },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.bankName !== undefined ? { bankName: dto.bankName.trim() } : {}),
-          ...(dto.branchName !== undefined ? { branchName: dto.branchName?.trim() ?? null } : {}),
+          ...(dto.bankCode !== undefined ? { bankCode: dto.bankCode?.trim() || null } : {}),
+          ...(dto.branchName !== undefined ? { branchName: dto.branchName?.trim() || null } : {}),
+          ...(dto.branchCode !== undefined ? { branchCode: dto.branchCode?.trim() || null } : {}),
+          ...(dto.swiftCode !== undefined ? { swiftCode: dto.swiftCode?.trim().toUpperCase() || null } : {}),
+          ...(dto.accountHolderName !== undefined ? { accountHolderName: dto.accountHolderName?.trim() || null } : {}),
+          ...(dto.accountType !== undefined ? { accountType: dto.accountType } : {}),
+          ...(dto.iban !== undefined ? { iban: dto.iban?.replace(/\s+/g, '').toUpperCase() || null } : {}),
+          ...(dto.openingBalance !== undefined ? { openingBalance: dec(dto.openingBalance) } : {}),
+          ...(openingBalanceDate !== undefined ? { openingBalanceDate } : {}),
+          ...(dto.overdraftLimit !== undefined ? { overdraftLimit: dec(dto.overdraftLimit) } : {}),
+          ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+          ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
+          ...(dto.contactPhone !== undefined ? { contactPhone: dto.contactPhone?.trim() || null } : {}),
+          ...(dto.contactEmail !== undefined ? { contactEmail: dto.contactEmail?.trim() || null } : {}),
+          ...(dto.relationshipManager !== undefined ? { relationshipManager: dto.relationshipManager?.trim() || null } : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
           version: { increment: 1 },
         },
@@ -365,6 +596,7 @@ export class TaxBankService {
       if (res.count === 0) throw versionMismatch();
 
       const after = await tx.finBankAccount.findUniqueOrThrow({ where: { id }, include: { glAccount: true } });
+      const balances = await this.computeBankBalancesMapInTx(tx, ctx.companyId, [after]);
       await this.audit.recordInTx(
         tx,
         auditEntry(ctx, meta, {
@@ -373,10 +605,10 @@ export class TaxBankService {
           entityType: 'fin_bank_account',
           entityId: id,
           before: bankAccountView(before),
-          after: bankAccountView(after),
+          after: bankAccountView(after, undefined, balances.get(after.id)),
         }),
       );
-      return bankAccountView(after);
+      return bankAccountView(after, undefined, balances.get(after.id));
     });
   }
 

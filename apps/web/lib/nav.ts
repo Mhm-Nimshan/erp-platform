@@ -71,6 +71,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: 'Finance & analytics',
     items: [
       { href: '/finance', label: 'Finance', icon: Landmark, anyOf: ['accounting.accounts.manage', 'accounting.journals.create', 'accounting.journals.post', 'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.bank.manage', 'accounting.config.manage', 'accounting.reports.view'] },
+      { href: '/banking', label: 'Banking', icon: Building2, anyOf: ['accounting.bank.manage'] },
       { href: '/reports', label: 'Reports', icon: BarChart3, anyOf: ['reports.view', 'reports.export', 'reports.schedules.manage'] },
     ],
   },
@@ -107,5 +108,5 @@ export const SEGMENT_LABELS: Record<string, string> = {
   notifications: 'Notifications', profile: 'My profile',
   attendance: 'Attendance', payroll: 'Payroll', recruitment: 'Recruitment', performance: 'Performance',
   crm: 'CRM', 'sales-pos': 'Sales & POS', purchasing: 'Purchasing', inventory: 'Inventory', manufacturing: 'Manufacturing',
-  finance: 'Finance', projects: 'Projects', reports: 'Reports',
+  finance: 'Finance', banking: 'Banking', projects: 'Projects', reports: 'Reports',
 };
