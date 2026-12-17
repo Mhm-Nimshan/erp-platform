@@ -98,6 +98,9 @@ model Company {
   finAllocations        FinAllocation[]
   finStatementLines     FinStatementLine[]
   finReconciliations    FinReconciliation[]
+  finChequeBooks        FinChequeBook[]
+  finCheques            FinCheque[]
+  finBankTransactions   FinBankTransaction[]
   // --- projects ---
   projects              Project[]
   projectMembers        ProjectMember[]
@@ -2500,28 +2503,51 @@ model PostingFailure {
 }
 
 model FinBankAccount {
-  id                 String              @id @default(uuid(7)) @db.Char(36)
-  companyId          String              @map("company_id") @db.Char(36)
-  glAccountId        String              @unique @map("gl_account_id") @db.Char(36)
-  name               String              @db.VarChar(255)
-  bankName           String              @map("bank_name") @db.VarChar(255)
-  branchName         String?             @map("branch_name") @db.VarChar(255)
+  id                  String               @id @default(uuid(7)) @db.Char(36)
+  companyId           String               @map("company_id") @db.Char(36)
+  glAccountId         String               @unique @map("gl_account_id") @db.Char(36)
+  name                String               @db.VarChar(255)
+  bankName            String               @map("bank_name") @db.VarChar(255)
+  /// 4-digit Sri Lanka LankaPay/SLIPS & CBSL bank code (e.g. 7010 BOC, 7056 Commercial Bank).
+  bankCode            String?              @map("bank_code") @db.VarChar(16)
+  branchName          String?              @map("branch_name") @db.VarChar(255)
+  /// 3-digit Sri Lanka SLIPS branch code (e.g. 001).
+  branchCode          String?              @map("branch_code") @db.VarChar(16)
+  swiftCode           String?              @map("swift_code") @db.VarChar(16)
+  accountHolderName   String?              @map("account_holder_name") @db.VarChar(255)
+  /// current | savings | fixed_deposit | call_deposit | pfc | bfc | money_market | other
+  accountType         String               @default("current") @map("account_type") @db.VarChar(32)
+  iban                String?              @db.VarChar(64)
   /// AES-256-GCM ciphertext; the clear number is only returned to holders of accounting.bank.manage on explicit request.
-  accountNumberEnc   String              @map("account_number_enc") @db.VarChar(512)
+  accountNumberEnc    String               @map("account_number_enc") @db.VarChar(512)
   /// HMAC blind index: uniqueness per company without storing the number in clear.
-  accountNumberHash  String              @map("account_number_hash") @db.VarChar(255)
-  accountNumberLast4 String              @map("account_number_last4") @db.VarChar(255)
-  currency           String              @db.Char(3)
-  isActive           Boolean             @default(true) @map("is_active")
-  version            Int                 @default(1)
-  createdAt          DateTime            @default(now()) @map("created_at")
-  updatedAt          DateTime            @updatedAt @map("updated_at")
-  company            Company             @relation(fields: [companyId], references: [id], onUpdate: NoAction)
-  glAccount          GlAccount           @relation(fields: [glAccountId], references: [id], onUpdate: NoAction)
-  statementLines     FinStatementLine[]
-  reconciliations    FinReconciliation[]
+  accountNumberHash   String               @map("account_number_hash") @db.VarChar(255)
+  accountNumberLast4  String               @map("account_number_last4") @db.VarChar(255)
+  currency            String               @db.Char(3)
+  openingBalance      Decimal              @default(0) @map("opening_balance") @db.Decimal(19, 4)
+  openingBalanceDate  DateTime?            @map("opening_balance_date") @db.Date
+  overdraftLimit      Decimal              @default(0) @map("overdraft_limit") @db.Decimal(19, 4)
+  isDefault           Boolean              @default(false) @map("is_default")
+  address             String?              @db.Text
+  contactPhone        String?              @map("contact_phone") @db.VarChar(64)
+  contactEmail        String?              @map("contact_email") @db.VarChar(120)
+  relationshipManager String?              @map("relationship_manager") @db.VarChar(120)
+  notes               String?              @db.Text
+  isActive            Boolean              @default(true) @map("is_active")
+  version             Int                  @default(1)
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  company             Company              @relation(fields: [companyId], references: [id], onUpdate: NoAction)
+  glAccount           GlAccount            @relation(fields: [glAccountId], references: [id], onUpdate: NoAction)
+  statementLines      FinStatementLine[]
+  reconciliations     FinReconciliation[]
+  chequeBooks         FinChequeBook[]
+  cheques             FinCheque[]
+  bankTransactions    FinBankTransaction[] @relation("BankTxnAccount")
+  incomingTransfers   FinBankTransaction[] @relation("BankTxnTransferTo")
 
   @@unique([companyId, accountNumberHash])
+  @@index([companyId, isActive])
   @@map("fin_bank_accounts")
 }
 
@@ -2687,6 +2713,161 @@ model FinStatementLine {
   @@unique([bankAccountId, lineHash])
   @@index([bankAccountId, lineDate])
   @@map("fin_statement_lines")
+}
+
+/// Company cheque books for tracking outgoing (issued) cheque leaf ranges on current accounts.
+model FinChequeBook {
+  id            String         @id @default(uuid(7)) @db.Char(36)
+  companyId     String         @map("company_id") @db.Char(36)
+  bankAccountId String         @map("bank_account_id") @db.Char(36)
+  bookNo        String         @map("book_no") @db.VarChar(64)
+  seriesPrefix  String?        @map("series_prefix") @db.VarChar(16)
+  startNumber   Int            @map("start_number")
+  endNumber     Int            @map("end_number")
+  leafCount     Int            @map("leaf_count")
+  nextNumber    Int            @map("next_number")
+  numberPadding Int            @default(6) @map("number_padding")
+  issuedDate    DateTime       @map("issued_date") @db.Date
+  /// active | exhausted | closed | cancelled
+  status        String         @default("active") @db.VarChar(32)
+  notes         String?        @db.Text
+  version       Int            @default(1)
+  createdBy     String?        @map("created_by") @db.Char(36)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  company       Company        @relation(fields: [companyId], references: [id], onUpdate: NoAction)
+  bankAccount   FinBankAccount @relation(fields: [bankAccountId], references: [id], onUpdate: NoAction)
+  cheques       FinCheque[]
+
+  @@unique([companyId, bankAccountId, bookNo])
+  @@index([companyId, bankAccountId, status])
+  @@map("fin_cheque_books")
+}
+
+/// Centralized cheque register for incoming (received/deposited) and outgoing (issued/payment) cheques, including PDCs.
+model FinCheque {
+  id                String               @id @default(uuid(7)) @db.Char(36)
+  companyId         String               @map("company_id") @db.Char(36)
+  chequeRef         String               @map("cheque_ref") @db.VarChar(64)
+  /// incoming (received) | outgoing (issued)
+  direction         String               @db.VarChar(16)
+  chequeNo          String               @map("cheque_no") @db.VarChar(64)
+  chequeDate        DateTime             @map("cheque_date") @db.Date
+  issueDate         DateTime             @map("issue_date") @db.Date
+  amount            Decimal              @db.Decimal(19, 4)
+  currency          String               @default("LKR") @db.Char(3)
+  /// Payee name (outgoing) or drawer/payer name (incoming).
+  payeeName         String               @map("payee_name") @db.VarChar(255)
+  /// customer | supplier | employee | other
+  partyType         String?              @map("party_type") @db.VarChar(32)
+  partyId           String?              @map("party_id") @db.Char(36)
+  /// account_payee | not_negotiable | general | open
+  crossingType      String               @default("account_payee") @map("crossing_type") @db.VarChar(32)
+  isPostDated       Boolean              @default(false) @map("is_post_dated")
+  bankAccountId     String?              @map("bank_account_id") @db.Char(36)
+  chequeBookId      String?              @map("cheque_book_id") @db.Char(36)
+  drawerBankName    String?              @map("drawer_bank_name") @db.VarChar(255)
+  drawerBankCode    String?              @map("drawer_bank_code") @db.VarChar(16)
+  drawerBranchName  String?              @map("drawer_branch_name") @db.VarChar(255)
+  drawerBranchCode  String?              @map("drawer_branch_code") @db.VarChar(16)
+  drawerAccountNo   String?              @map("drawer_account_no") @db.VarChar(64)
+  /// pending | deposited | cleared | bounced | cancelled | stopped
+  status            String               @default("pending") @db.VarChar(32)
+  depositDate       DateTime?            @map("deposit_date") @db.Date
+  depositSlipNo     String?              @map("deposit_slip_no") @db.VarChar(120)
+  clearedDate       DateTime?            @map("cleared_date") @db.Date
+  bouncedDate       DateTime?            @map("bounced_date") @db.Date
+  bounceReason      String?              @map("bounce_reason") @db.VarChar(255)
+  returnCharges     Decimal              @default(0) @map("return_charges") @db.Decimal(19, 4)
+  cancelledDate     DateTime?            @map("cancelled_date") @db.Date
+  cancelReason      String?              @map("cancel_reason") @db.VarChar(255)
+  counterAccountId  String?              @map("counter_account_id") @db.Char(36)
+  journalEntryId    String?              @map("journal_entry_id") @db.Char(36)
+  reversalJournalId String?              @map("reversal_journal_id") @db.Char(36)
+  /// manual | sales_payment | supplier_payment | fin_payment
+  sourceType        String?              @map("source_type") @db.VarChar(64)
+  sourceId          String?              @map("source_id") @db.Char(36)
+  memo              String?              @db.Text
+  version           Int                  @default(1)
+  createdBy         String?              @map("created_by") @db.Char(36)
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  company           Company              @relation(fields: [companyId], references: [id], onUpdate: NoAction)
+  bankAccount       FinBankAccount?      @relation(fields: [bankAccountId], references: [id], onUpdate: NoAction)
+  chequeBook        FinChequeBook?       @relation(fields: [chequeBookId], references: [id], onUpdate: NoAction)
+  bankTransactions  FinBankTransaction[]
+
+  @@unique([companyId, chequeRef])
+  @@index([companyId, direction, status])
+  @@index([companyId, chequeDate])
+  @@index([companyId, chequeNo])
+  @@index([bankAccountId])
+  @@index([companyId, sourceType, sourceId])
+  @@map("fin_cheques")
+}
+
+/// Bank transactions covering cash deposits, cheque deposits, card payments/receipts, transfers, withdrawals, charges and interest.
+model FinBankTransaction {
+  id                      String          @id @default(uuid(7)) @db.Char(36)
+  companyId               String          @map("company_id") @db.Char(36)
+  txnNo                   String          @map("txn_no") @db.VarChar(64)
+  bankAccountId           String          @map("bank_account_id") @db.Char(36)
+  /// cash_deposit | cheque_deposit | card_receipt | card_payment | bank_transfer_in | bank_transfer_out | cash_withdrawal | internal_transfer | cheque_payment | bank_charge | interest_income
+  txnType                 String          @map("txn_type") @db.VarChar(32)
+  /// inflow | outflow
+  direction               String          @db.VarChar(16)
+  txnDate                 DateTime        @map("txn_date") @db.Date
+  valueDate               DateTime?       @map("value_date") @db.Date
+  amount                  Decimal         @db.Decimal(19, 4)
+  feeAmount               Decimal         @default(0) @map("fee_amount") @db.Decimal(19, 4)
+  netAmount               Decimal         @map("net_amount") @db.Decimal(19, 4)
+  currency                String          @default("LKR") @db.Char(3)
+  reference               String?         @db.VarChar(120)
+  /// cash | cheque | slips | cefts | rtgs | swift | card_pos | card_online | atm | cdm | other
+  paymentChannel          String?         @map("payment_channel") @db.VarChar(32)
+  /// visa | mastercard | amex | lankapay_jcb | unionpay | other
+  cardBrand               String?         @map("card_brand") @db.VarChar(32)
+  /// debit | credit
+  cardType                String?         @map("card_type") @db.VarChar(16)
+  cardLast4               String?         @map("card_last4") @db.VarChar(4)
+  approvalCode            String?         @map("approval_code") @db.VarChar(64)
+  terminalId              String?         @map("terminal_id") @db.VarChar(64)
+  batchNo                 String?         @map("batch_no") @db.VarChar(64)
+  cardHolderName          String?         @map("card_holder_name") @db.VarChar(120)
+  depositSlipNo           String?         @map("deposit_slip_no") @db.VarChar(120)
+  depositedBy             String?         @map("deposited_by") @db.VarChar(120)
+  counterpartyName        String?         @map("counterparty_name") @db.VarChar(255)
+  counterpartyBank        String?         @map("counterparty_bank") @db.VarChar(255)
+  counterpartyAccount     String?         @map("counterparty_account") @db.VarChar(64)
+  transferToBankAccountId String?         @map("transfer_to_bank_account_id") @db.Char(36)
+  linkedTxnId             String?         @map("linked_txn_id") @db.Char(36)
+  /// Optional JSON map of LKR denominations (e.g. {"5000":10,"1000":5}) for cash deposits.
+  cashDenominationJson    String?         @map("cash_denomination_json") @db.Text
+  /// pending | cleared | posted | bounced | voided
+  status                  String          @default("posted") @db.VarChar(32)
+  counterAccountId        String?         @map("counter_account_id") @db.Char(36)
+  feeAccountId            String?         @map("fee_account_id") @db.Char(36)
+  journalEntryId          String?         @map("journal_entry_id") @db.Char(36)
+  reversalJournalId       String?         @map("reversal_journal_id") @db.Char(36)
+  branchId                String?         @map("branch_id") @db.Char(36)
+  chequeId                String?         @map("cheque_id") @db.Char(36)
+  notes                   String?         @db.Text
+  voidedAt                DateTime?       @map("voided_at")
+  voidReason              String?         @map("void_reason") @db.VarChar(255)
+  version                 Int             @default(1)
+  createdBy               String?         @map("created_by") @db.Char(36)
+  createdAt               DateTime        @default(now()) @map("created_at")
+  updatedAt               DateTime        @updatedAt @map("updated_at")
+  company                 Company         @relation(fields: [companyId], references: [id], onUpdate: NoAction)
+  bankAccount             FinBankAccount  @relation("BankTxnAccount", fields: [bankAccountId], references: [id], onUpdate: NoAction)
+  transferToBankAccount   FinBankAccount? @relation("BankTxnTransferTo", fields: [transferToBankAccountId], references: [id], onUpdate: NoAction)
+  cheque                  FinCheque?      @relation(fields: [chequeId], references: [id], onUpdate: NoAction)
+
+  @@unique([companyId, txnNo])
+  @@index([companyId, bankAccountId, txnDate])
+  @@index([companyId, txnType, status])
+  @@index([chequeId])
+  @@map("fin_bank_transactions")
 }
 
 // --- projects ---------------------------------------------------------------

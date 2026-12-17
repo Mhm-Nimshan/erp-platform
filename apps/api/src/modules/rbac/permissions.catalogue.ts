@@ -117,7 +117,7 @@ export const PERMISSIONS = {
   'accounting.periods.close': 'Close financial periods',
   'accounting.reports.view': 'View financial reports',
   // --- finance ---
-  'accounting.bank.manage': 'Manage bank accounts and reconciliations',
+  'accounting.bank.manage': 'Manage bank accounts, deposits, cheques, card payments and reconciliations',
   'accounting.config.manage': 'Manage fiscal years, tax codes and posting rules',
   // projects
   'projects.view': 'View all projects in scope (members always see their own)',

@@ -228,6 +228,8 @@ export interface TaxCalculationResult {
   outputAccountId: string | null;
 }
 
+export type BankAccountType = 'current' | 'savings' | 'fixed_deposit' | 'call_deposit' | 'pfc' | 'bfc' | 'money_market' | 'other';
+
 export interface BankAccount {
   id: string;
   glAccountId: string;
@@ -235,11 +237,30 @@ export interface BankAccount {
   glAccountName: string;
   name: string;
   bankName: string;
+  bankCode: string | null;
   branchName: string | null;
+  branchCode: string | null;
+  swiftCode: string | null;
+  accountHolderName: string | null;
+  accountType: BankAccountType;
+  iban: string | null;
   accountNumberLast4: string;
   accountNumberMasked: string;
   accountNumber?: string;
   currency: string;
+  openingBalance: string;
+  openingBalanceDate: string | null;
+  overdraftLimit: string;
+  isDefault: boolean;
+  address: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  relationshipManager: string | null;
+  notes: string | null;
+  bookBalance: string;
+  availableBalance: string;
+  pendingInCheques: string;
+  pendingOutCheques: string;
   isActive: boolean;
   version: number;
   createdAt: string;

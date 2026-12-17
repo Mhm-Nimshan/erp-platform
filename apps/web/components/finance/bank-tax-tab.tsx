@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calculator, CheckCircle2, Eye, Landmark, Link2, Plus, Unlink, Upload } from 'lucide-react';
+import { ArrowUpRight, Calculator, CheckCircle2, Eye, Landmark, Link2, Plus, Unlink, Upload } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { ConfirmDialog, Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
@@ -576,10 +577,16 @@ export function BankTaxTab() {
                 </CardTitle>
                 <CardDescription>Encrypted bank accounts linked 1:1 with cash GL accounts. Click an account to manage statements &amp; reconciliations.</CardDescription>
               </div>
-              <Button size="sm" onClick={() => { setBError(null); setBankOpen(true); }}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New bank account
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link href="/banking" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+                  Open Full Banking
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+                <Button size="sm" onClick={() => { setBError(null); setBankOpen(true); }}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  New bank account
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="p-0">
               <DataTable
