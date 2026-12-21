@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { cacheTtlMs, TtlCache } from '../../common/cache/ttl-cache';
 import { PrismaService } from '../../database/prisma.service';
 import type { Prisma } from '../../generated/prisma/client';
 
@@ -9,17 +10,41 @@ export interface CompanyAccess {
   assignmentCount: number;
 }
 
-/** Resolves what a user may do in a company from role assignments. The only reader of the identity tables. */
+/**
+ * Resolves what a user may do in a company from role assignments. The only reader of the identity tables.
+ *
+ * `loadAccess` runs on EVERY authenticated request, so its result is cached per user and company for a short time
+ * (RBAC_CACHE_TTL_SECONDS, default 30, 0 disables; off under NODE_ENV=test). Any committed write to roles, role
+ * permissions or assignments clears the cache in this process immediately (see PrismaService.onAccessChanged); other
+ * API instances pick the change up within the TTL. Session revocation and user status are NOT cached: the AuthGuard
+ * checks them on every request, so logout, "remove access" and deactivation still take effect at once.
+ */
 @Injectable()
 export class RbacService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly cache = new TtlCache<CompanyAccess>(cacheTtlMs('RBAC_CACHE_TTL_SECONDS', 30), 5000);
 
-  async loadAccess(userId: string, companyId: string): Promise<CompanyAccess> {
-    // roles are RLS-protected, so read inside the tenant transaction (system roles are visible to everyone).
-    const assignments = await this.prisma.withTenant({ companyId }, (tx) =>
-      tx.userRoleAssignment.findMany({
+  constructor(private readonly prisma: PrismaService) {
+    this.prisma.onAccessChanged(() => this.cache.clear());
+  }
+
+  loadAccess(userId: string, companyId: string): Promise<CompanyAccess> {
+    return this.cache.getOrLoad(`${userId}:${companyId}`, () => this.queryAccess(userId, companyId));
+  }
+
+  /** Drops every cached access entry (e.g. after an out-of-band change). */
+  invalidateAll(): void {
+    this.cache.clear();
+  }
+
+  private async queryAccess(userId: string, companyId: string): Promise<CompanyAccess> {
+    // roles are tenant scoped (system roles are visible to everyone); read-only, so no transaction is needed.
+    const assignments = await this.prisma.withTenantRead({ companyId }, (db) =>
+      db.userRoleAssignment.findMany({
         where: { userId, companyId },
-        include: { role: { include: { permissions: { include: { permission: true } } } } },
+        select: {
+          branchId: true,
+          role: { select: { permissions: { select: { permission: { select: { key: true } } } } } },
+        },
       }),
     );
     const permissions = new Set<string>();
@@ -30,7 +55,12 @@ export class RbacService {
       if (a.branchId === null) allBranches = true;
       else branches.add(a.branchId);
     }
-    return { permissions, branchIds: allBranches ? null : [...branches], assignmentCount: assignments.length };
+    // Shared between requests while cached: freeze so no caller can mutate another request's access.
+    return Object.freeze({
+      permissions,
+      branchIds: allBranches ? null : Object.freeze([...branches]),
+      assignmentCount: assignments.length,
+    });
   }
 
   /** Companies the user has at least one role in. */

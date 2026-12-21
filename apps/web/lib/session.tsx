@@ -10,7 +10,8 @@ export function makeQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: 15_000,
+        staleTime: 30_000,
+        gcTime: 10 * 60_000,
         refetchOnWindowFocus: false,
         retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2,
       },
@@ -60,7 +61,7 @@ export function SessionProvider({ children, fallback }: { children: React.ReactN
   const me = useQuery({
     queryKey: ME_KEY,
     queryFn: async () => (await api.get<Profile>('/auth/me')).data,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const value = React.useMemo<SessionValue | null>(() => {

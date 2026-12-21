@@ -80,16 +80,18 @@ export class NotificationsService {
     const where: Prisma.NotificationWhereInput = {
       userId: ctx.userId, companyId: ctx.companyId, inApp: true, ...(q.unread ? { readAt: null } : {}),
     };
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
-      const items = await tx.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageArgs(q) });
-      const total = await tx.notification.count({ where });
+    return this.prisma.withTenantRead(toTenant(ctx), async (db) => {
+      const [items, total] = await Promise.all([
+        db.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageArgs(q) }),
+        db.notification.count({ where }),
+      ]);
       return toPage(items.map((n) => this.view(n)), total, q);
     });
   }
 
   unreadCount(ctx: RequestContext): Promise<{ unread: number }> {
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => ({
-      unread: await tx.notification.count({ where: { userId: ctx.userId, companyId: ctx.companyId, inApp: true, readAt: null } }),
+    return this.prisma.withTenantRead(toTenant(ctx), async (db) => ({
+      unread: await db.notification.count({ where: { userId: ctx.userId, companyId: ctx.companyId, inApp: true, readAt: null } }),
     }));
   }
 

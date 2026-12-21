@@ -44,6 +44,10 @@ export class DashboardQueryDto {
 
   @IsOptional() @IsUUID()
   departmentId?: string;
+
+  /** Bypass the short server-side cache and recompute the figures now. */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  refresh?: boolean;
 }
 
 export class ReportQueryDto {
