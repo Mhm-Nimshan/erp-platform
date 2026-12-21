@@ -238,6 +238,7 @@ model UserRoleAssignment {
   branch    Branch?  @relation(fields: [branchId], references: [id], onUpdate: NoAction)
 
   @@index([userId])
+  @@index([userId, companyId])
   @@index([companyId])
   @@index([roleId])
   @@map("user_role_assignments")
@@ -314,6 +315,7 @@ model Notification {
   deliveries NotificationDelivery[]
 
   @@index([userId, readAt, createdAt])
+  @@index([companyId, userId, inApp, readAt])
   @@index([companyId])
   @@map("notifications")
 }
@@ -433,6 +435,7 @@ model WorkflowTask {
 
   @@unique([instanceId, stepOrder, round, userId])
   @@index([userId, status])
+  @@index([companyId, userId, status])
   @@map("workflow_tasks")
 }
 
@@ -718,6 +721,8 @@ model Employee {
   @@unique([companyId, nationalIdHash])
   @@unique([companyId, workEmail])
   @@index([companyId, status])
+  @@index([companyId, status, employmentType])
+  @@index([companyId, status, branchId])
   @@index([departmentId])
   @@index([managerId])
   @@index([branchId])
@@ -844,6 +849,7 @@ model LeaveRequest {
   @@unique([companyId, requestNo])
   @@index([employeeId, status])
   @@index([companyId, startDate])
+  @@index([companyId, status, startDate, endDate])
   @@map("leave_requests")
 }
 
@@ -2060,6 +2066,7 @@ model ProductVariant {
   adjustmentLines StockAdjustmentLine[]
 
   @@index([productId])
+  @@index([companyId, isActive, deletedAt])
   @@map("product_variants")
 }
 
@@ -2435,6 +2442,7 @@ model JournalEntry {
 
   @@unique([companyId, entryNo])
   @@index([companyId, entryDate])
+  @@index([companyId, status, entryDate])
   @@index([periodId])
   @@map("journal_entries")
 }
@@ -2607,6 +2615,7 @@ model FinSubledgerDoc {
   @@unique([companyId, ledger, partyId, docNo])
   @@index([companyId, ledger, partyId, status])
   @@index([companyId, ledger, dueDate])
+  @@index([companyId, status, ledger])
   @@map("fin_subledger_docs")
 }
 
@@ -3098,6 +3107,7 @@ model TimeEntry {
   @@index([timesheetId])
   @@index([projectId, workDate])
   @@index([employeeId, workDate])
+  @@index([companyId, workDate])
   @@map("time_entries")
 }
 
@@ -3838,6 +3848,7 @@ model SalesInvoice {
 
   @@unique([companyId, invoiceNo])
   @@index([companyId, status])
+  @@index([companyId, status, invoiceDate])
   @@map("sales_invoices")
 }
 
@@ -4028,6 +4039,7 @@ model PosSale {
   @@unique([companyId, receiptNo])
   @@index([companyId, shiftId])
   @@index([companyId, syncStatus])
+  @@index([companyId, status, soldAt])
   @@map("pos_sales")
 }
 

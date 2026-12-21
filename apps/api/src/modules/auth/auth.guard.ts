@@ -40,12 +40,19 @@ export class AuthGuard implements CanActivate {
 
     if (!isPublic && !bearer) this.cookies.assertCsrf(req);
 
-    const session = await this.prisma.userSession.findUnique({ where: { id: claims.sid }, include: { user: true } });
-    const now = new Date();
-    if (
-      !session || session.userId !== claims.sub || session.revokedAt ||
-      session.absoluteExpiresAt < now || session.user.status !== 'active'
-    ) {
+    // One indexed lookup (primary key + join on the user) instead of loading the full session and user rows.
+    // Never cached: revocation, logout and user deactivation must take effect on the very next request.
+    const session = await this.prisma.userSession.findFirst({
+      where: {
+        id: claims.sid,
+        userId: claims.sub,
+        revokedAt: null,
+        absoluteExpiresAt: { gt: new Date() },
+        user: { status: 'active' },
+      },
+      select: { id: true, userId: true, companyId: true },
+    });
+    if (!session) {
       return this.deny(isPublic, 'Session is no longer valid');
     }
     if (!session.companyId) {

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { RequestContext, toTenant } from '../../common/auth/request-context';
 import { auditEntry, RequestMetadata } from '../../common/auth/request-meta';
+import { cacheTtlMs, TtlCache } from '../../common/cache/ttl-cache';
 import { BusinessRuleException } from '../../common/errors/business.exception';
 import { buildOrderBy, pageArgs, toPage } from '../../common/http/pagination';
 import { PrismaService } from '../../database/prisma.service';
@@ -99,6 +100,16 @@ const executionView = (e: Prisma.ReportExecutionGetPayload<object>) => ({
 
 @Injectable()
 export class ReportingService {
+  /**
+   * Executive dashboard results, keyed by company + effective branch scope + filters (never by user: two people with the
+   * same scope are entitled to the same figures, and `reports.view` is enforced by the guard before we get here).
+   * REPORT_DASHBOARD_CACHE_SECONDS, default 60; `?refresh=true` recomputes.
+   */
+  private readonly dashboardCache = new TtlCache<Awaited<ReturnType<ReportingService['computeDashboard']>>>(
+    cacheTtlMs('REPORT_DASHBOARD_CACHE_SECONDS', 60),
+    500,
+  );
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -186,8 +197,20 @@ export class ReportingService {
   async getDashboard(ctx: RequestContext, q: DashboardQueryDto) {
     this.assertDateRange(q.from, q.to);
     const branchScope = this.resolveBranchScope(ctx.branchIds, q.branchId);
+    const key = [
+      ctx.companyId,
+      branchScope ? [...branchScope].sort().join(',') : '*',
+      q.departmentId ?? '',
+      q.from ?? '',
+      q.to ?? '',
+    ].join('|');
+    if (q.refresh) this.dashboardCache.delete(key);
+    return this.dashboardCache.getOrLoad(key, () => this.computeDashboard(ctx, q, branchScope));
+  }
 
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+  private async computeDashboard(ctx: RequestContext, q: DashboardQueryDto, branchScope: string[] | null) {
+    // Read-only: run without a transaction so the ~20 aggregate queries below execute in parallel on pooled connections.
+    return this.prisma.withTenantRead(toTenant(ctx), async (tx) => {
       const { timezone, baseCurrency, today } = await this.companyInfo(tx, ctx.companyId);
       const range = resolveDefaultRange(today, q.from, q.to);
       this.assertDateRange(range.from, range.to);

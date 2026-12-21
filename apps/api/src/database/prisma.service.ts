@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { Prisma, PrismaClient } from '../generated/prisma/client';
@@ -5,6 +6,14 @@ import { TenantContext } from './tenant-context';
 import { scopeArgs } from './tenant-scope';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Writes to these models change what someone may do, so cached access (RbacService) must be dropped after commit. */
+const ACCESS_MODELS = new Set(['Role', 'RolePermission', 'UserRoleAssignment', 'Permission']);
+const READ_OPERATIONS = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
+
+interface TxState {
+  accessChanged: boolean;
+}
 
 /**
  * Parses `mysql://user:password@host:3306/database?connection_limit=10` (the password may be URL-encoded, which
@@ -52,6 +61,9 @@ interface ScopedClient {
 export class PrismaService extends PrismaClient implements OnModuleDestroy {
   /** One scoped client per company: creating an extension is cheap, but there is no reason to rebuild it per request. */
   private readonly scoped = new Map<string, ScopedClient>();
+  /** Tracks, per tenant transaction, whether it wrote to an access-control table. */
+  private readonly txState = new AsyncLocalStorage<TxState>();
+  private readonly accessListeners = new Set<() => void>();
 
   constructor(connectionString: string = process.env.DATABASE_URL ?? '') {
     super({ adapter: new PrismaMariaDb(parseDatabaseUrl(connectionString), ADAPTER_OPTIONS) });
@@ -64,8 +76,11 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
         name: 'tenant-scope',
         query: {
           $allModels: {
-            $allOperations: ({ model, operation, args, query }) =>
-              query(scopeArgs(model, operation, args, companyId) as never),
+            $allOperations: async ({ model, operation, args, query }) => {
+              const result = await query(scopeArgs(model, operation, args, companyId) as never);
+              if (ACCESS_MODELS.has(model) && !READ_OPERATIONS.has(operation)) this.markAccessChanged();
+              return result;
+            },
           },
         },
       }) as unknown as ScopedClient;
@@ -87,7 +102,43 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
   ): Promise<T> {
     if (!UUID_RE.test(ctx.companyId)) throw new Error('Invalid tenant context');
     const client = this.scopedFor(ctx.companyId.toLowerCase());
-    return client.$transaction(fn);
+    const state: TxState = { accessChanged: false };
+    const result = await this.txState.run(state, () => client.$transaction(fn));
+    // Only after COMMIT: invalidating earlier would let a concurrent reader re-cache the pre-commit rows.
+    if (state.accessChanged) this.emitAccessChanged();
+    return result;
+  }
+
+  /**
+   * Tenant-scoped READ access without a transaction. Same isolation rewrite as `withTenant`, but each query takes its own
+   * pooled connection, so `Promise.all` inside `fn` really runs in parallel (inside an interactive transaction Prisma
+   * serialises every query on one connection) and no BEGIN/COMMIT round trips or transaction timeouts are involved.
+   * Under READ COMMITTED every statement already sees the latest committed data, so read-only code loses nothing.
+   * Use it only for code that does not write.
+   */
+  async withTenantRead<T>(
+    ctx: TenantContext,
+    fn: (db: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!UUID_RE.test(ctx.companyId)) throw new Error('Invalid tenant context');
+    const client = this.scopedFor(ctx.companyId.toLowerCase());
+    return fn(client as unknown as Prisma.TransactionClient);
+  }
+
+  /** Registers a callback fired after any committed change to roles, role permissions or role assignments. */
+  onAccessChanged(listener: () => void): () => void {
+    this.accessListeners.add(listener);
+    return () => this.accessListeners.delete(listener);
+  }
+
+  private markAccessChanged(): void {
+    const state = this.txState.getStore();
+    if (state) state.accessChanged = true;
+    else this.emitAccessChanged(); // outside a transaction the write is already committed
+  }
+
+  private emitAccessChanged(): void {
+    for (const listener of this.accessListeners) listener();
   }
 
   async onModuleDestroy(): Promise<void> {

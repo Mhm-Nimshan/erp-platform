@@ -6,18 +6,19 @@ import type { Branch, Department, Designation, EmployeeBrief, JobGrade, LeaveTyp
 
 /** Lookup lists for dropdowns (first 100 active rows; the API caps pageSize at 100). */
 const LOOKUP = { pageSize: 100, isActive: 'true' } as const;
+const LOOKUP_STALE_MS = 5 * 60_000;
 
 export const useDepartments = (enabled = true) =>
-  useQuery({ queryKey: ['lookup', 'departments'], enabled, queryFn: async () => (await listOf<Department>('/departments', { ...LOOKUP, sort: 'name' })).items });
+  useQuery({ queryKey: ['lookup', 'departments'], enabled, staleTime: LOOKUP_STALE_MS, queryFn: async () => (await listOf<Department>('/departments', { ...LOOKUP, sort: 'name' })).items });
 export const useTeams = (departmentId?: string) =>
-  useQuery({ queryKey: ['lookup', 'teams', departmentId ?? ''], queryFn: async () => (await listOf<Team>('/teams', { ...LOOKUP, departmentId, sort: 'name' })).items });
+  useQuery({ queryKey: ['lookup', 'teams', departmentId ?? ''], staleTime: LOOKUP_STALE_MS, queryFn: async () => (await listOf<Team>('/teams', { ...LOOKUP, departmentId, sort: 'name' })).items });
 export const useDesignations = () =>
-  useQuery({ queryKey: ['lookup', 'designations'], queryFn: async () => (await listOf<Designation>('/designations', { ...LOOKUP, sort: 'name' })).items });
+  useQuery({ queryKey: ['lookup', 'designations'], staleTime: LOOKUP_STALE_MS, queryFn: async () => (await listOf<Designation>('/designations', { ...LOOKUP, sort: 'name' })).items });
 export const useJobGrades = () =>
-  useQuery({ queryKey: ['lookup', 'job-grades'], queryFn: async () => (await listOf<JobGrade>('/job-grades', { ...LOOKUP, sort: 'level' })).items });
+  useQuery({ queryKey: ['lookup', 'job-grades'], staleTime: LOOKUP_STALE_MS, queryFn: async () => (await listOf<JobGrade>('/job-grades', { ...LOOKUP, sort: 'level' })).items });
 /** Branch listing needs branches.manage; users without it get an empty list and the forms degrade gracefully. */
 export const useBranches = (enabled = true) =>
-  useQuery({ queryKey: ['lookup', 'branches'], enabled, queryFn: async () => (await listOf<Branch>('/branches', { pageSize: 100, isActive: 'true' })).items });
+  useQuery({ queryKey: ['lookup', 'branches'], enabled, staleTime: LOOKUP_STALE_MS, queryFn: async () => (await listOf<Branch>('/branches', { pageSize: 100, isActive: 'true' })).items });
 
 /**
  * Branch choices for people without branch management access: the API has no lookup endpoint for them, so we offer
@@ -38,7 +39,7 @@ export const useBranchChoices = (canManage: boolean) => {
   return canManage ? { data: managed.data?.map((b) => ({ id: b.id, name: b.name })) } : { data: seen.data };
 };
 export const useLeaveTypes = () =>
-  useQuery({ queryKey: ['lookup', 'leave-types'], queryFn: async () => (await api.get<LeaveType[]>('/leave-types')).data });
+  useQuery({ queryKey: ['lookup', 'leave-types'], staleTime: LOOKUP_STALE_MS, queryFn: async () => (await api.get<LeaveType[]>('/leave-types')).data });
 export const useEmployeeSearch = (q: string, enabled = true) =>
   useQuery({
     queryKey: ['lookup', 'employees', q],

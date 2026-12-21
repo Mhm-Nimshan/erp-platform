@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BadgeDollarSign,
   Boxes,
@@ -44,6 +44,7 @@ function KpiMetric({ label, value, sub }: { label: string; value: string | numbe
 
 export function ExecutiveDashboardTab() {
   const { can } = useSession();
+  const qc = useQueryClient();
   const canView = can('reports.view');
 
   const [from, setFrom] = React.useState(firstOfMonth());
@@ -52,7 +53,15 @@ export function ExecutiveDashboardTab() {
   const dashQ = useQuery({
     queryKey: ['reports', 'dashboard', from, to],
     enabled: canView,
-    queryFn: async () => (await api.get<ExecutiveDashboard>('/reports/dashboard', { from, to })).data,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => (await api.get<ExecutiveDashboard>('/reports/dashboard', { from, to }, signal)).data,
+  });
+
+  const refreshM = useMutation({
+    mutationFn: async () => (await api.get<ExecutiveDashboard>('/reports/dashboard', { from, to, refresh: true })).data,
+    onSuccess: (data) => {
+      qc.setQueryData(['reports', 'dashboard', from, to], data);
+    },
   });
 
   if (!canView) {
@@ -94,8 +103,8 @@ export function ExecutiveDashboardTab() {
                 Updated {formatDateTime(d.generatedAt)} · {d.currency}
               </span>
             ) : null}
-            <Button size="sm" variant="secondary" onClick={() => void dashQ.refetch()}>
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <Button size="sm" variant="secondary" disabled={refreshM.isPending || dashQ.isPending} onClick={() => refreshM.mutate()}>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshM.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
               Refresh
             </Button>
           </div>

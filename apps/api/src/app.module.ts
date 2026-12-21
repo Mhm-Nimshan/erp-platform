@@ -30,6 +30,8 @@ import { FinanceModule } from './modules/finance/finance.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 // --- reporting ---
 import { ReportingModule } from './modules/reporting/reporting.module';
+// --- dashboard ---
+import { DashboardModule } from './modules/dashboard/dashboard.module';
 // --- payroll ---
 import { PayrollModule } from './modules/payroll/payroll.module';
 // --- procurement ---
@@ -97,6 +99,8 @@ import { HealthController } from './health/health.controller';
     InventoryModule,
     // --- reporting ---
     ReportingModule,
+    // --- dashboard ---
+    DashboardModule,
     // --- payroll ---
     PayrollModule,
     // --- procurement ---

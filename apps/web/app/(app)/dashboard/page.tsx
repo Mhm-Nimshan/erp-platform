@@ -1,6 +1,6 @@
 'use client';
 
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   BadgeDollarSign,
@@ -11,22 +11,38 @@ import {
   Factory,
   Handshake,
   Landmark,
+  RefreshCw,
   ShoppingCart,
   Store,
   type LucideIcon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import * as React from 'react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { PageHeader } from '@/components/layout/page';
 import { formatCurrency, type ExecutiveDashboard } from '@/components/reports/types';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton } from '@/components/ui/card';
-import { api, apiRequest, type PageMeta } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import type { CalendarEntry, InboxItem } from '@/lib/types';
-import { humanize, todayIso } from '@/lib/utils';
+import { humanize } from '@/lib/utils';
+
+const EmploymentTypeChart = dynamic(
+  () => import('@/components/dashboard/employment-type-chart').then((m) => m.EmploymentTypeChart),
+  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> },
+);
 
 const EMPLOYMENT_TYPES = ['permanent', 'contract', 'probation', 'intern', 'part_time'] as const;
+
+interface DashboardSummary {
+  today: string;
+  approvalsPending: number;
+  unreadNotifications: number;
+  myPendingLeave: number | null;
+  employees: { active: number; byType: Record<string, number> } | null;
+  leave: { pending: number; onLeaveToday: number } | null;
+  upcomingHolidays: { id: string; date: string; name: string }[];
+}
 
 interface QuickModuleLink {
   href: string;
@@ -109,11 +125,6 @@ const ERP_MODULES: QuickModuleLink[] = [
   },
 ];
 
-async function total(path: string, query: Record<string, string | number>): Promise<number> {
-  const r = await apiRequest<unknown[], PageMeta>(path, { query: { ...query, pageSize: 1 } });
-  return r.meta?.total ?? 0;
-}
-
 function Stat({ label, value, sub, href, loading, error }: { label: string; value?: string | number; sub?: string; href?: string; loading: boolean; error?: boolean }) {
   const body = (
     <Card className="h-full transition-colors hover:bg-muted/40">
@@ -129,77 +140,93 @@ function Stat({ label, value, sub, href, loading, error }: { label: string; valu
 
 export default function DashboardPage() {
   const { can, canAny, profile } = useSession();
-  const today = todayIso();
-  const year = new Date().getFullYear();
+  const qc = useQueryClient();
   const hr = can('employees.view');
   const leaveView = can('leave.view');
+  const canLeaveApply = can('leave.apply');
   const canReports = can('reports.view');
 
-  const inbox = useQuery({ queryKey: ['dash', 'inbox'], queryFn: async () => (await api.get<InboxItem[]>('/workflows/inbox')).data });
-  const unread = useQuery({ queryKey: ['notifications', 'unread'], queryFn: async () => (await api.get<{ unread: number }>('/notifications/unread-count')).data.unread });
-  const myPending = useQuery({
-    queryKey: ['dash', 'my-pending'],
-    enabled: can('leave.apply'),
-    queryFn: async () => {
-      // "Mine" is expressed through the caller's own employee id, which the balances endpoint reveals.
-      const own = (await api.get<{ employeeId: string }>('/leave/balances')).data.employeeId;
-      return total('/leave/requests', { status: 'pending', employeeId: own });
+  const summary = useQuery({
+    queryKey: ['dash', 'summary'],
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const data = (await api.get<DashboardSummary>('/dashboard/summary', undefined, signal)).data;
+      // Keep the header notification bell in sync without triggering a duplicate request.
+      qc.setQueryData(['notifications', 'unread'], data.unreadNotifications);
+      return data;
     },
   });
-  const activeEmployees = useQuery({ queryKey: ['dash', 'employees-active'], enabled: hr, queryFn: () => total('/employees', { status: 'active' }) });
-  const pendingLeave = useQuery({ queryKey: ['dash', 'leave-pending'], enabled: leaveView, queryFn: () => total('/leave/requests', { status: 'pending' }) });
-  const onLeave = useQuery({
-    queryKey: ['dash', 'on-leave', today],
-    enabled: leaveView,
-    queryFn: async () => (await api.get<CalendarEntry[]>('/leave/calendar', { from: today, to: today })).data.length,
-  });
-  const holidays = useQuery({
-    queryKey: ['dash', 'holidays', year],
-    queryFn: async () => (await api.get<{ id: string; date: string; name: string }[]>('/holidays', { year })).data.filter((h) => h.date >= today).slice(0, 3),
-  });
-  const byType = useQueries({
-    queries: EMPLOYMENT_TYPES.map((t) => ({
-      queryKey: ['dash', 'employees-type', t],
-      enabled: hr,
-      queryFn: () => total('/employees', { status: 'active', employmentType: t }),
-    })),
-  });
+
   const executive = useQuery({
     queryKey: ['dash', 'executive'],
     enabled: canReports,
-    queryFn: async () => (await api.get<ExecutiveDashboard>('/reports/dashboard')).data,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => (await api.get<ExecutiveDashboard>('/reports/dashboard', undefined, signal)).data,
   });
 
-  const chart = EMPLOYMENT_TYPES.map((t, i) => ({ name: humanize(t), count: byType[i]?.data ?? 0 }));
-  const visibleModules = ERP_MODULES.filter((m) => canAny(...m.anyOf));
+  const refreshExecutive = useMutation({
+    mutationFn: async () => (await api.get<ExecutiveDashboard>('/reports/dashboard', { refresh: true })).data,
+    onSuccess: (data) => {
+      qc.setQueryData(['dash', 'executive'], data);
+    },
+  });
+
+  const sum = summary.data;
   const exec = executive.data;
+  const year = sum ? Number(sum.today.slice(0, 4)) : new Date().getFullYear();
+
+  const chart = React.useMemo(
+    () => EMPLOYMENT_TYPES.map((t) => ({ name: humanize(t), count: sum?.employees?.byType[t] ?? 0 })),
+    [sum?.employees?.byType],
+  );
+  const visibleModules = React.useMemo(() => ERP_MODULES.filter((m) => canAny(...m.anyOf)), [canAny]);
 
   return (
     <>
       <PageHeader title={`Welcome, ${profile.user.fullName.split(' ')[0]}`} description="A live view of what needs your attention across the organization." />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Awaiting my approval" value={inbox.data?.length} href="/leave/approvals" loading={inbox.isPending} error={inbox.isError} />
-        <Stat label="Unread notifications" value={unread.data} href="/notifications" loading={unread.isPending} error={unread.isError} />
-        {can('leave.apply') ? <Stat label="My pending leave requests" value={myPending.data} href="/leave" loading={myPending.isPending} error={myPending.isError} /> : null}
-        {hr ? <Stat label="Active employees" value={activeEmployees.data} href="/employees?status=active" loading={activeEmployees.isPending} error={activeEmployees.isError} /> : null}
-        {leaveView ? <Stat label="Leave requests pending" value={pendingLeave.data} href="/leave/requests?status=pending" loading={pendingLeave.isPending} error={pendingLeave.isError} /> : null}
-        {leaveView ? <Stat label="On leave today" value={onLeave.data} href="/leave/calendar" loading={onLeave.isPending} error={onLeave.isError} /> : null}
+        <Stat label="Awaiting my approval" value={sum?.approvalsPending} href="/leave/approvals" loading={summary.isPending} error={summary.isError} />
+        <Stat label="Unread notifications" value={sum?.unreadNotifications} href="/notifications" loading={summary.isPending} error={summary.isError} />
+        {canLeaveApply ? (
+          <Stat
+            label="My pending leave requests"
+            value={sum?.myPendingLeave ?? '-'}
+            href="/leave"
+            loading={summary.isPending}
+            error={summary.isError}
+          />
+        ) : null}
+        {hr ? <Stat label="Active employees" value={sum?.employees?.active} href="/employees?status=active" loading={summary.isPending} error={summary.isError} /> : null}
+        {leaveView ? <Stat label="Leave requests pending" value={sum?.leave?.pending} href="/leave/requests?status=pending" loading={summary.isPending} error={summary.isError} /> : null}
+        {leaveView ? <Stat label="On leave today" value={sum?.leave?.onLeaveToday} href="/leave/calendar" loading={summary.isPending} error={summary.isError} /> : null}
       </div>
 
       {/* Executive KPI Summary (reports.view) */}
       {canReports ? (
         <section className="mt-6" aria-labelledby="exec-kpi-heading">
-          <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="exec-kpi-heading" className="text-base font-semibold">Executive KPI Summary</h2>
               <p className="text-xs text-muted-foreground">
                 {exec ? `Month-to-date (${exec.range.from} to ${exec.range.to}) in ${exec.currency}` : 'Live cross-module financial and operational totals.'}
               </p>
             </div>
-            <Link href="/reports" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-              Full analytics
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={refreshExecutive.isPending || executive.isPending}
+                onClick={() => refreshExecutive.mutate()}
+                aria-label="Refresh executive KPIs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshExecutive.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Refresh
+              </Button>
+              <Link href="/reports" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+                Full analytics
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat
@@ -312,17 +339,7 @@ export default function DashboardPage() {
               <CardTitle>Active employees by employment type</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="h-64 w-full" role="img" aria-label={`Bar chart of active employees by employment type: ${chart.map((c) => `${c.name} ${c.count}`).join(', ')}`}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chart} margin={{ left: -16, right: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
-                    <YAxis allowDecimals={false} tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
-                    <Tooltip contentStyle={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--foreground)' }} cursor={{ fill: 'var(--muted)' }} />
-                    <Bar dataKey="count" name="Employees" fill="var(--primary)" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {summary.isPending ? <Skeleton className="h-64 w-full" /> : <EmploymentTypeChart data={chart} />}
             </CardContent>
           </Card>
         ) : null}
@@ -331,10 +348,10 @@ export default function DashboardPage() {
             <CardTitle>Upcoming holidays</CardTitle>
           </CardHeader>
           <CardContent>
-            {holidays.isPending ? <Skeleton className="h-16 w-full" /> : null}
-            {holidays.data?.length === 0 ? <p className="text-sm text-muted-foreground">No more holidays recorded for {year}.</p> : null}
+            {summary.isPending ? <Skeleton className="h-16 w-full" /> : null}
+            {sum && sum.upcomingHolidays.length === 0 ? <p className="text-sm text-muted-foreground">No more holidays recorded for {year}.</p> : null}
             <ul className="space-y-2 text-sm">
-              {holidays.data?.map((h) => (
+              {sum?.upcomingHolidays.map((h) => (
                 <li key={h.id} className="flex justify-between gap-2">
                   <span>{h.name}</span>
                   <span className="text-muted-foreground">{h.date}</span>
