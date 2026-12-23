@@ -23,6 +23,11 @@ export class SuppliersController {
     return this.suppliers.list(ctx, q);
   }
 
+  @Get('suppliers/balances') @RequirePermissions('procurement.view')
+  async supplierBalances(@CurrentContext() ctx: RequestContext) {
+    return new Result(await this.suppliers.balances(ctx), 'Supplier balances');
+  }
+
   @Get('suppliers/:id') @RequirePermissions('procurement.view')
   getSupplier(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.suppliers.get(ctx, id);

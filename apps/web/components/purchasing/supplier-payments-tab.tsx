@@ -16,10 +16,10 @@ import {
   type PaymentInstrumentValue,
 } from '@/components/finance/payment-instrument-fields';
 import { Button } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -29,9 +29,58 @@ import {
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
   type PaymentMethod,
+  type SupplierBalanceCurrencyTotal,
+  type SupplierBalanceRow,
+  type SupplierBalancesSummary,
   type SupplierInvoice,
   type SupplierPayment,
 } from './types';
+
+function computeFilteredTotals(rows: readonly SupplierBalanceRow[]): SupplierBalanceCurrencyTotal[] {
+  const byCurrency = new Map<
+    string,
+    {
+      supplierCount: number;
+      openInvoiceCount: number;
+      openingBalance: number;
+      openInvoicesBalance: number;
+      totalBalance: number;
+    }
+  >();
+
+  for (const r of rows) {
+    const opening = Number(r.openingBalance) || 0;
+    const invoices = Number(r.openInvoicesBalance) || 0;
+    const total = Number(r.totalBalance) || 0;
+    const cur = byCurrency.get(r.currency);
+    if (cur) {
+      cur.supplierCount += 1;
+      cur.openInvoiceCount += r.openInvoiceCount;
+      cur.openingBalance += opening;
+      cur.openInvoicesBalance += invoices;
+      cur.totalBalance += total;
+    } else {
+      byCurrency.set(r.currency, {
+        supplierCount: 1,
+        openInvoiceCount: r.openInvoiceCount,
+        openingBalance: opening,
+        openInvoicesBalance: invoices,
+        totalBalance: total,
+      });
+    }
+  }
+
+  return [...byCurrency.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, agg]) => ({
+      currency,
+      supplierCount: agg.supplierCount,
+      openInvoiceCount: agg.openInvoiceCount,
+      openingBalance: agg.openingBalance.toFixed(4),
+      openInvoicesBalance: agg.openInvoicesBalance.toFixed(4),
+      totalBalance: agg.totalBalance.toFixed(4),
+    }));
+}
 
 export function SupplierPaymentsTab() {
   const { can } = useSession();
@@ -41,12 +90,18 @@ export function SupplierPaymentsTab() {
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 25, sort: '-paymentDate' });
   const [search, setSearch] = React.useState('');
+  const [vendorFilter, setVendorFilter] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('');
   const [methodFilter, setMethodFilter] = React.useState('');
   const [chequeStatusFilter, setChequeStatusFilter] = React.useState('');
 
+  // --- Vendor balances table filters ---
+  const [balanceSearch, setBalanceSearch] = React.useState('');
+  const [onlyWithBalance, setOnlyWithBalance] = React.useState(false);
+
   // --- Record payment dialog state ---
   const [open, setOpen] = React.useState(false);
+  const [vendorId, setVendorId] = React.useState('');
   const [invoiceId, setInvoiceId] = React.useState('');
   const [amount, setAmount] = React.useState('');
   const [paymentDate, setPaymentDate] = React.useState(todayIso());
@@ -68,7 +123,7 @@ export function SupplierPaymentsTab() {
   const [editError, setEditError] = React.useState<string | null>(null);
 
   const paymentsList = useQuery({
-    queryKey: ['procurement', 'payments', query, search, statusFilter, methodFilter, chequeStatusFilter],
+    queryKey: ['procurement', 'payments', query, search, vendorFilter, statusFilter, methodFilter, chequeStatusFilter],
     queryFn: () =>
       apiRequest<SupplierPayment[], PageMeta>('/procurement/payments', {
         query: {
@@ -76,12 +131,18 @@ export function SupplierPaymentsTab() {
           pageSize: query.pageSize,
           sort: query.sort,
           q: search.trim() || undefined,
+          supplierId: vendorFilter || undefined,
           status: statusFilter || undefined,
           method: methodFilter || undefined,
           chequeStatus: chequeStatusFilter || undefined,
         },
       }),
     placeholderData: (prev) => prev,
+  });
+
+  const balancesQuery = useQuery({
+    queryKey: ['procurement', 'suppliers', 'balances'],
+    queryFn: () => api.get<SupplierBalancesSummary>('/procurement/suppliers/balances'),
   });
 
   const openInvoices = useQuery({
@@ -96,13 +157,104 @@ export function SupplierPaymentsTab() {
     },
   });
 
+  const vendorBalances = React.useMemo(
+    () => balancesQuery.data?.data.suppliers ?? [],
+    [balancesQuery.data],
+  );
+
+  const overallTotals = React.useMemo(
+    () => balancesQuery.data?.data.totalsByCurrency ?? [],
+    [balancesQuery.data],
+  );
+
+  const filteredVendorBalances = React.useMemo(() => {
+    const q = balanceSearch.trim().toLowerCase();
+    return vendorBalances.filter((row) => {
+      if (onlyWithBalance) {
+        const hasBalance =
+          Number(row.openingBalance) !== 0 ||
+          Number(row.openInvoicesBalance) !== 0 ||
+          Number(row.totalBalance) !== 0 ||
+          row.openInvoiceCount > 0;
+        if (!hasBalance) return false;
+      }
+      if (!q) return true;
+      return row.name.toLowerCase().includes(q) || row.supplierNo.toLowerCase().includes(q);
+    });
+  }, [vendorBalances, balanceSearch, onlyWithBalance]);
+
+  const displayedTotals = React.useMemo(() => {
+    const isFiltered = Boolean(balanceSearch.trim()) || onlyWithBalance;
+    if (!isFiltered && overallTotals.length > 0) return overallTotals;
+    return computeFilteredTotals(filteredVendorBalances);
+  }, [balanceSearch, onlyWithBalance, overallTotals, filteredVendorBalances]);
+
+  const selectedVendor = React.useMemo(
+    () => vendorBalances.find((s) => s.supplierId === vendorId) ?? null,
+    [vendorBalances, vendorId],
+  );
+
+  const vendorOpenInvoices = React.useMemo(() => {
+    if (!vendorId) return [];
+    return (openInvoices.data ?? []).filter((inv) => inv.supplierId === vendorId);
+  }, [openInvoices.data, vendorId]);
+
   const selectedInvoice = React.useMemo(
-    () => (openInvoices.data ?? []).find((inv) => inv.id === invoiceId) ?? null,
-    [openInvoices.data, invoiceId],
+    () => vendorOpenInvoices.find((inv) => inv.id === invoiceId) ?? null,
+    [vendorOpenInvoices, invoiceId],
   );
 
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ['procurement'] });
+  };
+
+  const openRecordDialog = (preselectedVendorId = '') => {
+    const today = todayIso();
+    setFormError(null);
+    setVendorId(preselectedVendorId);
+    setPaymentDate(today);
+    setMethod('bank_transfer');
+    setReference('');
+    setInstrument(emptyPaymentInstrument(today));
+    setNotes('');
+
+    if (preselectedVendorId) {
+      const matchingInvoices = (openInvoices.data ?? []).filter((inv) => inv.supplierId === preselectedVendorId);
+      if (matchingInvoices.length === 1) {
+        const only = matchingInvoices[0]!;
+        setInvoiceId(only.id);
+        setAmount(only.balanceDue);
+        setCheques([makeChequeDraft({ amount: only.balanceDue, chequeDate: today })]);
+      } else {
+        setInvoiceId('');
+        setAmount('');
+        setCheques([makeChequeDraft({ chequeDate: today })]);
+      }
+    } else {
+      setInvoiceId('');
+      setAmount('');
+      setCheques([makeChequeDraft({ chequeDate: today })]);
+    }
+    setOpen(true);
+  };
+
+  const handleVendorChange = (nextVendorId: string) => {
+    setVendorId(nextVendorId);
+    setInvoiceId('');
+    setAmount('');
+    setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+  };
+
+  const handleInvoiceChange = (id: string) => {
+    setInvoiceId(id);
+    const inv = vendorOpenInvoices.find((x) => x.id === id);
+    if (inv) {
+      setAmount(inv.balanceDue);
+      setCheques([makeChequeDraft({ amount: inv.balanceDue, chequeDate: paymentDate })]);
+    } else {
+      setAmount('');
+      setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+    }
   };
 
   const createPayment = useMutation({
@@ -127,6 +279,7 @@ export function SupplierPaymentsTab() {
       toast.success(count > 1 ? `${count} cheque payments recorded` : `${res.data.paymentNo} recorded`);
       setOpen(false);
       setFormError(null);
+      setVendorId('');
       setInvoiceId('');
       setAmount('');
       setReference('');
@@ -174,15 +327,6 @@ export function SupplierPaymentsTab() {
     },
     onError: (err) => toast.error(err),
   });
-
-  const handleInvoiceChange = (id: string) => {
-    setInvoiceId(id);
-    const inv = (openInvoices.data ?? []).find((x) => x.id === id);
-    if (inv) {
-      setAmount(inv.balanceDue);
-      setCheques([makeChequeDraft({ amount: inv.balanceDue, chequeDate: paymentDate })]);
-    }
-  };
 
   const openEditDialog = (p: SupplierPayment) => {
     setEditTarget(p);
@@ -267,8 +411,204 @@ export function SupplierPaymentsTab() {
     },
   ];
 
+  const totalOpenInvoiceCount = overallTotals.reduce((acc, t) => acc + t.openInvoiceCount, 0);
+  const totalVendorCount = overallTotals.reduce((acc, t) => acc + t.supplierCount, 0);
+
   return (
     <div className="space-y-6">
+      {/* Payable Totals Summary Cards */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Opening Balances</CardDescription>
+            <CardTitle className="font-mono text-xl tabular-nums">
+              {overallTotals.length === 0 ? (
+                '0.00'
+              ) : (
+                <div className="space-y-0.5">
+                  {overallTotals.map((t) => (
+                    <div key={t.currency}>
+                      {t.currency} {formatDecimal(t.openingBalance)}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            Across {totalVendorCount} vendor{totalVendorCount === 1 ? '' : 's'}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Open Invoice Balances</CardDescription>
+            <CardTitle className="font-mono text-xl tabular-nums">
+              {overallTotals.length === 0 ? (
+                '0.00'
+              ) : (
+                <div className="space-y-0.5">
+                  {overallTotals.map((t) => (
+                    <div key={t.currency}>
+                      {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            {totalOpenInvoiceCount} approved or partially paid invoice{totalOpenInvoiceCount === 1 ? '' : 's'}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Payable Balance</CardDescription>
+            <CardTitle className="font-mono text-xl tabular-nums">
+              {overallTotals.length === 0 ? (
+                '0.00'
+              ) : (
+                <div className="space-y-0.5">
+                  {overallTotals.map((t) => (
+                    <div key={t.currency}>
+                      {t.currency} {formatDecimal(t.totalBalance)}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            Opening balances plus open supplier invoices
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Vendor Balances Breakdown */}
+      <Card>
+        <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle>Vendor Balances</CardTitle>
+            <CardDescription>
+              Opening balance plus open invoice balances for each vendor, with grand totals.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              aria-label="Search vendor balances"
+              className="w-56"
+              placeholder="Search vendor name or #..."
+              value={balanceSearch}
+              onChange={(e) => setBalanceSearch(e.target.value)}
+            />
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox
+                checked={onlyWithBalance}
+                onChange={(e) => setOnlyWithBalance(e.target.checked)}
+              />
+              Non-zero only
+            </label>
+          </div>
+        </CardHeader>
+        <div className="overflow-x-auto px-5 pb-5">
+          {balancesQuery.isLoading ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Loading vendor balances...</p>
+          ) : balancesQuery.error ? (
+            <div className="flex items-center justify-between rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <span>{errorMessage(balancesQuery.error)}</span>
+              <Button variant="secondary" size="sm" onClick={() => void balancesQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : filteredVendorBalances.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">No vendors match the current filter.</p>
+          ) : (
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="py-2 pr-3 font-medium">Vendor</th>
+                  <th className="py-2 px-3 text-right font-medium">Opening Balance</th>
+                  <th className="py-2 px-3 text-right font-medium">Open Invoices</th>
+                  <th className="py-2 px-3 text-right font-medium">Total Balance</th>
+                  {canManage ? <th className="py-2 pl-3 text-right font-medium">Action</th> : null}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredVendorBalances.map((row) => (
+                  <tr key={row.supplierId} className="hover:bg-muted/30">
+                    <td className="py-2.5 pr-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-muted-foreground">{row.supplierNo}</span>
+                        <span className="font-medium">{row.name}</span>
+                        {row.status !== 'active' ? <StatusBadge status={row.status} /> : null}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      <div>
+                        {row.currency} {formatDecimal(row.openingBalance)}
+                      </div>
+                      {row.openingBalanceDate ? (
+                        <div className="text-[11px] text-muted-foreground">{formatDate(row.openingBalanceDate)}</div>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      <div>
+                        {row.currency} {formatDecimal(row.openInvoicesBalance)}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {row.openInvoiceCount} invoice{row.openInvoiceCount === 1 ? '' : 's'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
+                      {row.currency} {formatDecimal(row.totalBalance)}
+                    </td>
+                    {canManage ? (
+                      <td className="py-2.5 pl-3 text-right">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={row.openInvoiceCount === 0}
+                          onClick={() => openRecordDialog(row.supplierId)}
+                        >
+                          <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Pay
+                        </Button>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                {displayedTotals.map((t) => (
+                  <tr key={t.currency} className="border-t-2 border-border bg-muted/40 font-semibold">
+                    <td className="py-2.5 pr-3">
+                      {displayedTotals.length > 1 ? `Total (${t.currency})` : 'Total Balance'}
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        ({t.supplierCount} vendor{t.supplierCount === 1 ? '' : 's'})
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {t.currency} {formatDecimal(t.openingBalance)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      <div>
+                        {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                      </div>
+                      <div className="text-[11px] font-normal text-muted-foreground">
+                        {t.openInvoiceCount} invoice{t.openInvoiceCount === 1 ? '' : 's'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {t.currency} {formatDecimal(t.totalBalance)}
+                    </td>
+                    {canManage ? <td className="py-2.5 pl-3" /> : null}
+                  </tr>
+                ))}
+              </tfoot>
+            </table>
+          )}
+        </div>
+      </Card>
+
+      {/* Supplier Payments Table */}
       <Card>
         <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -276,19 +616,7 @@ export function SupplierPaymentsTab() {
             <CardDescription>Record and update supplier payments with cheque numbers, dates, bank details, and live invoice balances.</CardDescription>
           </div>
           {canManage ? (
-            <Button
-              onClick={() => {
-                setFormError(null);
-                const today = todayIso();
-                setPaymentDate(today);
-                setMethod('bank_transfer');
-                setReference('');
-                setInstrument(emptyPaymentInstrument(today));
-                setCheques([makeChequeDraft({ amount: selectedInvoice?.balanceDue ?? '', chequeDate: today })]);
-                setNotes('');
-                setOpen(true);
-              }}
-            >
+            <Button onClick={() => openRecordDialog('')}>
               <Plus className="h-4 w-4" aria-hidden="true" /> Record payment
             </Button>
           ) : null}
@@ -305,6 +633,22 @@ export function SupplierPaymentsTab() {
                 setQuery((q) => ({ ...q, page: 1 }));
               }}
             />
+            <Select
+              aria-label="Filter payments by vendor"
+              className="w-48"
+              value={vendorFilter}
+              onChange={(e) => {
+                setVendorFilter(e.target.value);
+                setQuery((q) => ({ ...q, page: 1 }));
+              }}
+            >
+              <option value="">All vendors</option>
+              {vendorBalances.map((s) => (
+                <option key={s.supplierId} value={s.supplierId}>
+                  {s.supplierNo} — {s.name}
+                </option>
+              ))}
+            </Select>
             <Select
               aria-label="Filter payments by status"
               className="w-36"
@@ -373,7 +717,7 @@ export function SupplierPaymentsTab() {
 
       {/* Record Supplier Payment Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-xl" title="Record Supplier Payment" description="Settle an approved or partially paid supplier invoice.">
+        <DialogContent className="max-w-xl" title="Record Supplier Payment" description="Select a vendor to view their balance and settle an approved or partially paid invoice.">
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -382,12 +726,60 @@ export function SupplierPaymentsTab() {
             }}
           >
             <FormError message={formError} />
+            <Field label="Vendor / Supplier" htmlFor="spay-vendor" required>
+              <Select id="spay-vendor" required value={vendorId} onChange={(e) => handleVendorChange(e.target.value)}>
+                <option value="">Select vendor...</option>
+                {vendorBalances.map((s) => (
+                  <option key={s.supplierId} value={s.supplierId}>
+                    {s.supplierNo} — {s.name} (Total: {s.currency} {formatDecimal(s.totalBalance)} · {s.openInvoiceCount} open)
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {selectedVendor ? (
+              <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">
+                    Opening balance{selectedVendor.openingBalanceDate ? ` (${formatDate(selectedVendor.openingBalanceDate)})` : ''}:
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {selectedVendor.currency} {formatDecimal(selectedVendor.openingBalance)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">
+                    Open invoices ({selectedVendor.openInvoiceCount}):
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {selectedVendor.currency} {formatDecimal(selectedVendor.openInvoicesBalance)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-border pt-1 font-medium">
+                  <span>Vendor total balance:</span>
+                  <span className="font-mono tabular-nums">
+                    {selectedVendor.currency} {formatDecimal(selectedVendor.totalBalance)}
+                  </span>
+                </div>
+              </div>
+            ) : null}
             <Field label="Supplier invoice" htmlFor="spay-invoice" required>
-              <Select id="spay-invoice" required value={invoiceId} onChange={(e) => handleInvoiceChange(e.target.value)}>
-                <option value="">Select approved invoice...</option>
-                {(openInvoices.data ?? []).map((inv) => (
+              <Select
+                id="spay-invoice"
+                required
+                disabled={!vendorId || vendorOpenInvoices.length === 0}
+                value={invoiceId}
+                onChange={(e) => handleInvoiceChange(e.target.value)}
+              >
+                <option value="">
+                  {!vendorId
+                    ? 'Select a vendor first...'
+                    : vendorOpenInvoices.length === 0
+                      ? 'No open invoices for this vendor'
+                      : `Select invoice for ${selectedVendor?.name ?? 'vendor'}...`}
+                </option>
+                {vendorOpenInvoices.map((inv) => (
                   <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNo} — {inv.supplier.name} (Balance: {inv.currency} {formatDecimal(inv.balanceDue)})
+                    {inv.invoiceNo} ({inv.supplierRef}) — Balance: {inv.currency} {formatDecimal(inv.balanceDue)}
                   </option>
                 ))}
               </Select>
@@ -407,7 +799,7 @@ export function SupplierPaymentsTab() {
                   </span>
                 </div>
                 <div className="flex justify-between font-medium">
-                  <span>Remaining balance:</span>
+                  <span>Remaining invoice balance:</span>
                   <span className="font-mono">
                     {selectedInvoice.currency} {formatDecimal(selectedInvoice.balanceDue)}
                   </span>
@@ -482,7 +874,7 @@ export function SupplierPaymentsTab() {
               <Button variant="secondary" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" loading={createPayment.isPending}>
+              <Button type="submit" disabled={!vendorId || !invoiceId} loading={createPayment.isPending}>
                 <CreditCard className="h-4 w-4" aria-hidden="true" /> Record payment
               </Button>
             </DialogFooter>

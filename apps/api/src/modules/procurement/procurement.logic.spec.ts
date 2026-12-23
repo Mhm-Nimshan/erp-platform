@@ -3,6 +3,7 @@ import {
   computeLineAmounts,
   computeRemainingReceivable,
   computeRequisitionTotal,
+  computeSupplierBalances,
   derivePoReceiveStatus,
   evaluateThreeWayMatch,
   fmtMoney,
@@ -284,6 +285,105 @@ describe('procurement.logic', () => {
       expect(fmtQty(computeRemainingReceivable('10', '3.25'))).toBe('6.7500');
       expect(fmtQty(computeRemainingReceivable('10', '10'))).toBe('0.0000');
       expect(fmtQty(computeRemainingReceivable('10', '12'))).toBe('0.0000');
+    });
+  });
+
+  describe('computeSupplierBalances', () => {
+    it('adds each vendor opening balance and open invoice balances and computes totals by currency', () => {
+      const result = computeSupplierBalances(
+        [
+          {
+            id: 'sup-1',
+            supplierNo: 'SUP-001',
+            name: 'Acme Supplies',
+            currency: 'USD',
+            status: 'active',
+            openingBalance: '500.0000',
+            openingBalanceDate: '2026-01-01',
+          },
+          {
+            id: 'sup-2',
+            supplierNo: 'SUP-002',
+            name: 'Beta Logistics',
+            currency: 'USD',
+            status: 'active',
+            openingBalance: '-150.2500',
+            openingBalanceDate: '2026-01-01',
+          },
+          {
+            id: 'sup-3',
+            supplierNo: 'SUP-003',
+            name: 'Ceylon Exports',
+            currency: 'LKR',
+            status: 'active',
+            openingBalance: '10000.0000',
+            openingBalanceDate: null,
+          },
+        ],
+        [
+          { supplierId: 'sup-1', currency: 'USD', totalAmount: '1200.0000', paidAmount: '200.0000' },
+          { supplierId: 'sup-1', currency: 'USD', totalAmount: '300.5000', paidAmount: '0.0000' },
+          { supplierId: 'sup-2', currency: 'USD', totalAmount: '400.0000', paidAmount: '100.0000' },
+        ],
+      );
+
+      expect(result.suppliers).toEqual([
+        {
+          supplierId: 'sup-1',
+          supplierNo: 'SUP-001',
+          name: 'Acme Supplies',
+          currency: 'USD',
+          status: 'active',
+          openingBalance: '500.0000',
+          openingBalanceDate: '2026-01-01',
+          openInvoiceCount: 2,
+          openInvoicesBalance: '1300.5000',
+          totalBalance: '1800.5000',
+        },
+        {
+          supplierId: 'sup-2',
+          supplierNo: 'SUP-002',
+          name: 'Beta Logistics',
+          currency: 'USD',
+          status: 'active',
+          openingBalance: '-150.2500',
+          openingBalanceDate: '2026-01-01',
+          openInvoiceCount: 1,
+          openInvoicesBalance: '300.0000',
+          totalBalance: '149.7500',
+        },
+        {
+          supplierId: 'sup-3',
+          supplierNo: 'SUP-003',
+          name: 'Ceylon Exports',
+          currency: 'LKR',
+          status: 'active',
+          openingBalance: '10000.0000',
+          openingBalanceDate: null,
+          openInvoiceCount: 0,
+          openInvoicesBalance: '0.0000',
+          totalBalance: '10000.0000',
+        },
+      ]);
+
+      expect(result.totalsByCurrency).toEqual([
+        {
+          currency: 'LKR',
+          supplierCount: 1,
+          openInvoiceCount: 0,
+          openingBalance: '10000.0000',
+          openInvoicesBalance: '0.0000',
+          totalBalance: '10000.0000',
+        },
+        {
+          currency: 'USD',
+          supplierCount: 2,
+          openInvoiceCount: 3,
+          openingBalance: '349.7500',
+          openInvoicesBalance: '1600.5000',
+          totalBalance: '1950.2500',
+        },
+      ]);
     });
   });
 });

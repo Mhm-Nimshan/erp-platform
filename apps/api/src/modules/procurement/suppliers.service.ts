@@ -15,8 +15,8 @@ import {
   UpdateSupplierContactDto,
   UpdateSupplierDto,
 } from './dto/supplier.dto';
-import { D, fmtMoney, ZERO } from './procurement.logic';
-import { isoDate, parseDate, Tx } from './procurement.shared';
+import { computeSupplierBalances, D, fmtMoney, ZERO } from './procurement.logic';
+import { branchScope, isoDate, parseDate, Tx } from './procurement.shared';
 
 const supplierInclude = {
   contacts: { orderBy: [{ isPrimary: 'desc' as const }, { name: 'asc' as const }] },
@@ -113,6 +113,52 @@ export class SuppliersService {
       });
       if (!s) throw notFound('Supplier');
       return supplierView(s);
+    });
+  }
+
+  async balances(ctx: RequestContext) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [suppliers, openInvoices] = await Promise.all([
+        tx.supplier.findMany({
+          where: { companyId: ctx.companyId, deletedAt: null },
+          select: {
+            id: true,
+            supplierNo: true,
+            name: true,
+            currency: true,
+            status: true,
+            openingBalance: true,
+            openingBalanceDate: true,
+          },
+          orderBy: { name: 'asc' },
+        }),
+        tx.supplierInvoice.findMany({
+          where: {
+            companyId: ctx.companyId,
+            ...branchScope(ctx),
+            status: { in: ['approved', 'partially_paid'] },
+          },
+          select: {
+            supplierId: true,
+            currency: true,
+            totalAmount: true,
+            paidAmount: true,
+          },
+        }),
+      ]);
+
+      return computeSupplierBalances(
+        suppliers.map((s) => ({
+          id: s.id,
+          supplierNo: s.supplierNo,
+          name: s.name,
+          currency: s.currency,
+          status: s.status,
+          openingBalance: s.openingBalance,
+          openingBalanceDate: isoDate(s.openingBalanceDate),
+        })),
+        openInvoices,
+      );
     });
   }
 
