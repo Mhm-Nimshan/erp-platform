@@ -452,3 +452,133 @@ export function computeRemainingReceivable(
   const diff = D(qtyOrdered).minus(D(qtyReceived));
   return diff.gt(0) ? diff.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP) : ZERO;
 }
+
+// ------------------------------------------------------------------ Supplier balances summary
+
+export interface SupplierBalanceSupplierInput {
+  id: string;
+  supplierNo: string;
+  name: string;
+  currency: string;
+  status: string;
+  openingBalance: DecimalInput;
+  openingBalanceDate: string | null;
+}
+
+export interface SupplierBalanceInvoiceInput {
+  supplierId: string;
+  currency: string;
+  totalAmount: DecimalInput;
+  paidAmount: DecimalInput;
+}
+
+export interface SupplierBalanceRow {
+  supplierId: string;
+  supplierNo: string;
+  name: string;
+  currency: string;
+  status: string;
+  openingBalance: string;
+  openingBalanceDate: string | null;
+  openInvoiceCount: number;
+  openInvoicesBalance: string;
+  totalBalance: string;
+}
+
+export interface SupplierBalanceCurrencyTotal {
+  currency: string;
+  supplierCount: number;
+  openInvoiceCount: number;
+  openingBalance: string;
+  openInvoicesBalance: string;
+  totalBalance: string;
+}
+
+export interface SupplierBalancesSummary {
+  suppliers: SupplierBalanceRow[];
+  totalsByCurrency: SupplierBalanceCurrencyTotal[];
+}
+
+/**
+ * Computes each supplier's opening balance, outstanding open invoice balance,
+ * total payable balance (openingBalance + openInvoicesBalance), and grand totals grouped by currency.
+ */
+export function computeSupplierBalances(
+  suppliers: readonly SupplierBalanceSupplierInput[],
+  openInvoices: readonly SupplierBalanceInvoiceInput[],
+): SupplierBalancesSummary {
+  const invAgg = new Map<string, { count: number; balance: Prisma.Decimal }>();
+  for (const inv of openInvoices) {
+    const raw = D(inv.totalAmount).minus(D(inv.paidAmount));
+    const due = raw.gt(ZERO) ? raw : ZERO;
+    const prev = invAgg.get(inv.supplierId);
+    if (prev) {
+      prev.count += 1;
+      prev.balance = prev.balance.plus(due);
+    } else {
+      invAgg.set(inv.supplierId, { count: 1, balance: due });
+    }
+  }
+
+  const currencyAgg = new Map<
+    string,
+    {
+      supplierCount: number;
+      openInvoiceCount: number;
+      openingBalance: Prisma.Decimal;
+      openInvoicesBalance: Prisma.Decimal;
+      totalBalance: Prisma.Decimal;
+    }
+  >();
+
+  const rows: SupplierBalanceRow[] = suppliers.map((s) => {
+    const opening = D(s.openingBalance).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+    const agg = invAgg.get(s.id);
+    const openInvoiceCount = agg?.count ?? 0;
+    const openInvoicesBalance = (agg?.balance ?? ZERO).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+    const totalBalance = opening.plus(openInvoicesBalance).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+
+    const cur = currencyAgg.get(s.currency);
+    if (cur) {
+      cur.supplierCount += 1;
+      cur.openInvoiceCount += openInvoiceCount;
+      cur.openingBalance = cur.openingBalance.plus(opening);
+      cur.openInvoicesBalance = cur.openInvoicesBalance.plus(openInvoicesBalance);
+      cur.totalBalance = cur.totalBalance.plus(totalBalance);
+    } else {
+      currencyAgg.set(s.currency, {
+        supplierCount: 1,
+        openInvoiceCount,
+        openingBalance: opening,
+        openInvoicesBalance,
+        totalBalance,
+      });
+    }
+
+    return {
+      supplierId: s.id,
+      supplierNo: s.supplierNo,
+      name: s.name,
+      currency: s.currency,
+      status: s.status,
+      openingBalance: fmtMoney(opening),
+      openingBalanceDate: s.openingBalanceDate,
+      openInvoiceCount,
+      openInvoicesBalance: fmtMoney(openInvoicesBalance),
+      totalBalance: fmtMoney(totalBalance),
+    };
+  });
+
+  const totalsByCurrency: SupplierBalanceCurrencyTotal[] = [...currencyAgg.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, agg]) => ({
+      currency,
+      supplierCount: agg.supplierCount,
+      openInvoiceCount: agg.openInvoiceCount,
+      openingBalance: fmtMoney(agg.openingBalance),
+      openInvoicesBalance: fmtMoney(agg.openInvoicesBalance),
+      totalBalance: fmtMoney(agg.totalBalance),
+    }));
+
+  return { suppliers: rows, totalsByCurrency };
+}

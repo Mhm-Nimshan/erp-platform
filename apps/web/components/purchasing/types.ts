@@ -83,6 +83,33 @@ export interface Supplier {
   contacts: SupplierContact[];
 }
 
+export interface SupplierBalanceRow {
+  supplierId: string;
+  supplierNo: string;
+  name: string;
+  currency: string;
+  status: SupplierStatus;
+  openingBalance: string;
+  openingBalanceDate: string | null;
+  openInvoiceCount: number;
+  openInvoicesBalance: string;
+  totalBalance: string;
+}
+
+export interface SupplierBalanceCurrencyTotal {
+  currency: string;
+  supplierCount: number;
+  openInvoiceCount: number;
+  openingBalance: string;
+  openInvoicesBalance: string;
+  totalBalance: string;
+}
+
+export interface SupplierBalancesSummary {
+  suppliers: SupplierBalanceRow[];
+  totalsByCurrency: SupplierBalanceCurrencyTotal[];
+}
+
 export interface RequisitionLine {
   id: string;
   variantId: string;
