@@ -26,7 +26,7 @@ Product catalog (hierarchical categories, units of measure and conversions, prod
 - `stock_ledger`: **append-only** source of truth (`BEFORE UPDATE` trigger `stock_ledger_no_update`, plus `UPDATE, DELETE, TRUNCATE` revoked from `erp_app`). `movement_type` (`opening|receipt|issue|return_in|return_out|adjustment|transfer_out|transfer_in`) with direction CHECK constraints and partial unique index on `(company_id, ref_type, ref_id, line_ref)` for idempotent retries.
 - `stock_reservations`: holds `qty_open` against `stock_balances.qty_reserved` with status `active|released|fulfilled` and CHECK `(status = 'active') = (qty_open > 0)`.
 - `reorder_levels`: per `(variant_id, warehouse_id)` low-stock threshold (`reorder_level`) and suggested purchase quantity (`reorder_qty`).
-- `stock_transfers` & `stock_transfer_lines`: `TRF-YYYY-00001` sequence; statuses `draft|in_transit|received|cancelled`; `unit_cost` snapshotted on each line at dispatch.
+- `stock_transfers` & `stock_transfer_lines`: `TRF-YYYY-00001` sequence; statuses `draft|in_transit|received|cancelled`; `unit_cost` snapshotted on each line at dispatch. Inter-branch margin: `include_margin`, `margin_type` (`percent|fixed`), `margin_value` on the header; `unit_margin` and `unit_transfer_price` on each line and `total_cost`, `total_margin`, `total_transfer_value` on the header, all set at dispatch.
 - `stock_adjustments` & `stock_adjustment_lines`: `ADJ-YYYY-00001` sequence; reasons `count|damage|loss|found|expiry|other`; statuses `draft|pending_approval|posted|rejected|cancelled`; links to `workflow_instance_id`.
 
 ## Business rules
@@ -34,7 +34,8 @@ Product catalog (hierarchical categories, units of measure and conversions, prod
 - **Weighted-average valuation**: on receipt (`oldQty > 0`), `avgCost = (oldQty * oldAvg + inQty * unitCost) / (oldQty + inQty)` rounded half-up to 4 decimal places; when recovering from zero or negative stock (`oldQty <= 0`), the incoming receipt establishes the new `avgCost`. Outbound movements (`issue`, `transfer_out`, negative `adjustment`) post at the current `avgCost`.
 - **Race-proof stock & no negative stock**: every balance mutation ensures the `(variant_id, warehouse_id)` row exists via `INSERT ... ON CONFLICT DO NOTHING` and acquires a PostgreSQL `SELECT ... FOR UPDATE` row lock before checking `available = qty_on_hand - qty_reserved`. Simultaneous issues/reservations serialise cleanly. Unless `inventory.allowNegativeStock` is `true`, exceeding available stock returns `409 INSUFFICIENT_STOCK`. Multi-line transfers and adjustments sort lines by `variantId` before locking to avoid deadlocks.
 - **Idempotent retries**: callers supplying `lineRef` on `receive`, `issue`, or `adjustLine` safely receive the existing ledger row and balance on duplicate submission without double-posting.
-- **Two-step transfers**: `create` (`draft`) -> `dispatch` (issues `transfer_out` from source warehouse, saves dispatched `avgCost` on each line, sets `in_transit`) -> `receive` (posts `transfer_in` into destination warehouse at the exact dispatched `unitCost`, preserving valuation, sets `received`). Only `draft` transfers may be edited or cancelled.
+- **Two-step transfers**: `create` (`draft`) -> `dispatch` (issues `transfer_out` from source warehouse, saves dispatched `avgCost` on each line, sets `in_transit`) -> `receive` (posts `transfer_in` into destination warehouse at the line's `unitTransferPrice`, which equals the dispatched `unitCost` when there is no margin, sets `received`). Only `draft` transfers may be edited or cancelled.
+- **Inter-branch margin**: a transfer whose warehouses belong to different branches (a warehouse with no branch counts as its own, company-wide branch) may set `includeMargin` with `marginType` `percent` (of unit cost) or `fixed` (amount per unit) and a positive `marginValue`; otherwise `422 MARGIN_REQUIRES_INTER_BRANCH`. The margin is priced at dispatch on the actual average cost, and the destination receives the stock at cost + margin, so its later cost of sales and branch profit reflect the transfer price.
 - **Workflow-governed adjustments**: `create` (`draft`) -> `submit`. If an active workflow definition exists for `stock_adjustment`, the adjustment enters `pending_approval` inside the workflow engine and direct `/approve` is blocked (`409 WORKFLOW_REQUIRED`); on workflow approval, ledger entries post, balances update, status becomes `posted`, and `inventory.adjustment.posted` is published inside the approval transaction. When no active workflow exists, a user with `inventory.adjust.approve` may approve directly (or auto-post on submit).
 - **Low-stock alerts**: whenever an outbound movement reduces `qty_on_hand` to or below the configured `reorder_levels.reorder_level`, every user listed in `inventory.lowStockNotifyUserIds` receives an `inventory.low_stock` notification and an `inventory.low_stock` outbox event is published in the same transaction.
 - **Soft-delete guards**: products and variants cannot be soft-deleted while any variant holds non-zero `qty_on_hand`, non-zero `qty_reserved`, or appears in open transfers or adjustments. The default variant cannot be deleted directly (delete the product instead).
@@ -72,6 +73,26 @@ Published:
 - `inventory.low_stock` (variant, product, warehouse, `qtyOnHand`, `reorderLevel`, `reorderQty`)
 - `inventory.transfer.dispatched` (transfer id/no, source/dest warehouses, lines with locked `unitCost`)
 - `inventory.transfer.received` (transfer id/no, source/dest warehouses, lines)
+- `branch_transfer.dispatched` / `branch_transfer.received`: finance events, published only for inter-branch moves, by both stock transfers and manufacturing transfers. See below.
+
+## Inter-branch transfer accounting
+Finance posts these events through the posting-rule engine, like `grn.posted`. Until a company creates and activates rules for them, each event shows up under Finance → Posting failures, where it can be retried once the rules exist. The posting-rule dialog has a **Use inter-branch template** button that fills in the lines below; only the GL accounts need choosing.
+
+Payload: `id`/`sourceId` (transfer id, for idempotency), `docType` (`stock_transfer|manufacturing_transfer`), `transferNo`, `entryDate`, `fromBranchId`, `toBranchId`, `fromWarehouseId`, `toWarehouseId`, and the amounts below.
+
+| Event | Line | Amount field | Branch field |
+|---|---|---|---|
+| `branch_transfer.dispatched` | DR Inter-branch current account | `totalTransferValue` | `fromBranchId` |
+| | DR Inter-branch transfer loss (optional) | `marginLoss` | `fromBranchId` |
+| | CR Inventory | `totalCost` | `fromBranchId` |
+| | CR Inter-branch margin income (optional) | `marginGain` | `fromBranchId` |
+| `branch_transfer.received` | DR Inventory | `totalTransferValue` | `toBranchId` |
+| | CR Inter-branch current account | `totalTransferValue` | `toBranchId` |
+
+- The inter-branch current account is debited for the source branch and credited for the receiving branch. Once a transfer is received it nets to zero for the company, and each branch's balance shows what it is owed or owes. While a transfer is in transit, the company-wide balance equals the goods in transit.
+- `marginLoss` is only non-zero on manufacturing transfers whose stock was issued at an average cost above the transfer price.
+- The margin is income for the source branch. For the company as a whole it is unrealised until the receiving branch sells the stock; eliminate the margin on unsold transferred stock in consolidated statements.
+- Transfers dispatched before this feature have no dispatch journal, so their receipt publishes no finance event.
 - `inventory.adjustment.posted` (adjustment id/no, warehouse, reason, postedAt, lines with `qtyChange`, `unitCost`, `balanceAfter`)
 
 ## Error codes
@@ -81,6 +102,7 @@ Published:
 - Valuation uses weighted average cost only; FIFO/LIFO cost layers are not tracked in the database.
 - Batch/lot numbers and serial numbers are not yet persisted in `stock_ledger` or `stock_balances` (pure FEFO sorting and expiry helpers are provided in `inventory.logic.ts` for a future lot-tracking migration).
 - Location (`location_id`) is recorded on `stock_ledger` movements for traceability, while `stock_balances` and reservations aggregate at the `(variant_id, warehouse_id)` level rather than per bin.
+- No inter-branch invoice document is created; the journals above carry the accounting.
 - Transfers cannot be partially received or cancelled once dispatched (`in_transit`); discrepancies after dispatch are handled via a stock adjustment after receipt.
 - Low-stock alerts fire on every outbound movement that leaves `qty_on_hand <= reorder_level` (no cooldown window is stored per variant).
 - Product images/datasheets attach through the shared `/documents` endpoint (`ownerType: 'product'`); no thumbnail generation or CDN pipeline is included.

@@ -2250,6 +2250,15 @@ model StockTransfer {
   receivedAt      DateTime?           @map("received_at")
   receivedBy      String?             @map("received_by") @db.Char(36)
   cancelledAt     DateTime?           @map("cancelled_at")
+  /// When true the destination receives stock at cost + margin (inter-branch transfers only).
+  includeMargin   Boolean             @default(false) @map("include_margin")
+  /// percent (of unit cost) | fixed (amount per unit)
+  marginType      String              @default("percent") @map("margin_type") @db.VarChar(255)
+  marginValue     Decimal             @default(0) @map("margin_value") @db.Decimal(19, 4)
+  /// Totals fixed at dispatch. Null on transfers dispatched before margin support; no finance events for those.
+  totalCost          Decimal?         @map("total_cost") @db.Decimal(19, 4)
+  totalMargin        Decimal?         @map("total_margin") @db.Decimal(19, 4)
+  totalTransferValue Decimal?         @map("total_transfer_value") @db.Decimal(19, 4)
   version         Int                 @default(1)
   createdBy       String?             @map("created_by") @db.Char(36)
   createdAt       DateTime            @default(now()) @map("created_at")
@@ -2272,8 +2281,12 @@ model StockTransferLine {
   transferId String         @map("transfer_id") @db.Char(36)
   variantId  String         @map("variant_id") @db.Char(36)
   qty        Decimal        @db.Decimal(19, 4)
-  /// Cost of the stock that left the source warehouse (set at dispatch); the destination receives it at this cost.
+  /// Cost of the stock that left the source warehouse (set at dispatch).
   unitCost   Decimal?       @map("unit_cost") @db.Decimal(19, 4)
+  /// Margin per unit added at dispatch (0 when the transfer has no margin).
+  unitMargin        Decimal? @map("unit_margin") @db.Decimal(19, 4)
+  /// unitCost + unitMargin: the cost the destination warehouse receives the stock at.
+  unitTransferPrice Decimal? @map("unit_transfer_price") @db.Decimal(19, 4)
   transfer   StockTransfer  @relation(fields: [transferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   variant    ProductVariant @relation(fields: [variantId], references: [id], onUpdate: NoAction)
 
@@ -4325,6 +4338,9 @@ model ManufacturingTransfer {
   totalCost             Decimal   @map("total_cost") @db.Decimal(19, 4)
   totalMargin           Decimal   @default(0) @map("total_margin") @db.Decimal(19, 4)
   totalTransferValue    Decimal   @map("total_transfer_value") @db.Decimal(19, 4)
+  /// Actual weighted-average cost of the stock issued from the source warehouse (set at dispatch).
+  /// Null on transfers dispatched before finance posting support; no finance events are published for those.
+  dispatchCost          Decimal?  @map("dispatch_cost") @db.Decimal(19, 4)
   /// draft | in_transit | received | cancelled
   status                String    @default("draft") @db.VarChar(255)
   dispatchedAt          DateTime? @map("dispatched_at")

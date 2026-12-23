@@ -473,6 +473,8 @@ export const FINANCE_EVENT_TYPES = [
   'pos.sale.completed',
   'grn.posted',
   'supplier_invoice.approved',
+  'branch_transfer.dispatched',
+  'branch_transfer.received',
 ] as const;
 
 /** Formats a decimal string for accounting display (with thousands separators and 2..4 decimals). */

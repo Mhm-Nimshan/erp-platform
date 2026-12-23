@@ -40,7 +40,36 @@ interface RuleLineForm {
   accountCode: string;
   amountField: string;
   memo: string;
+  /** Payload field holding the branch id to tag the journal line with (e.g. fromBranchId). */
+  branchField?: string;
+  /** Skip the line when its amount is zero or missing. */
+  optional?: boolean;
 }
+
+/**
+ * Line layouts for inter-branch transfer events; the user still picks the GL accounts.
+ * Uses an "Inter-branch current account" that nets to zero across branches once a transfer is received.
+ */
+const RULE_TEMPLATES: Record<string, { name: string; description: string; lines: Omit<RuleLineForm, 'key' | 'accountCode'>[] }> = {
+  'branch_transfer.dispatched': {
+    name: 'Inter-branch transfer — dispatch (source branch)',
+    description: 'Transfer {transferNo} dispatched',
+    lines: [
+      { side: 'debit', amountField: 'totalTransferValue', branchField: 'fromBranchId', memo: 'Inter-branch current account' },
+      { side: 'debit', amountField: 'marginLoss', branchField: 'fromBranchId', optional: true, memo: 'Inter-branch transfer loss' },
+      { side: 'credit', amountField: 'totalCost', branchField: 'fromBranchId', memo: 'Inventory' },
+      { side: 'credit', amountField: 'marginGain', branchField: 'fromBranchId', optional: true, memo: 'Inter-branch margin income' },
+    ],
+  },
+  'branch_transfer.received': {
+    name: 'Inter-branch transfer — receive (destination branch)',
+    description: 'Transfer {transferNo} received',
+    lines: [
+      { side: 'debit', amountField: 'totalTransferValue', branchField: 'toBranchId', memo: 'Inventory' },
+      { side: 'credit', amountField: 'totalTransferValue', branchField: 'toBranchId', memo: 'Inter-branch current account' },
+    ],
+  },
+};
 
 function makeKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -229,6 +258,8 @@ export function JournalsPostingTab() {
         accountCode: rl.accountCode.trim(),
         amountField: rl.amountField.trim(),
         memo: rl.memo.trim() || undefined,
+        branchField: rl.branchField?.trim() || undefined,
+        optional: rl.optional || undefined,
       }));
       return api.post<PostingRule>('/finance/posting-rules', {
         eventType: ruleEvent,
@@ -805,7 +836,7 @@ export function JournalsPostingTab() {
       {/* Create Posting Rule Dialog */}
       <Dialog open={ruleOpen} onOpenChange={setRuleOpen}>
         <DialogContent
-          className="max-w-2xl"
+          className="max-w-3xl"
           title="New posting rule version"
           description="Map an outbox domain event to balanced debit/credit GL lines."
         >
@@ -825,6 +856,21 @@ export function JournalsPostingTab() {
                     <option key={ev} value={ev}>{ev}</option>
                   ))}
                 </Select>
+                {RULE_TEMPLATES[ruleEvent] ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="mt-1 px-0"
+                    onClick={() => {
+                      const tpl = RULE_TEMPLATES[ruleEvent]!;
+                      setRuleName(tpl.name);
+                      setRuleDescTpl(tpl.description);
+                      setRuleLines(tpl.lines.map((l) => ({ ...l, key: makeKey(), accountCode: '' })));
+                    }}
+                  >
+                    Use inter-branch template
+                  </Button>
+                ) : null}
               </Field>
               <Field label="Rule name" htmlFor="pr-name" required>
                 <Input id="pr-name" value={ruleName} onChange={(e) => setRuleName(e.target.value)} placeholder="e.g. Standard Sales Posting" required />
@@ -849,7 +895,7 @@ export function JournalsPostingTab() {
                 <div key={rl.key} className="grid grid-cols-12 gap-2">
                   <Select
                     aria-label={`Rule line ${idx + 1} side`}
-                    className="col-span-3"
+                    className="col-span-2"
                     value={rl.side}
                     onChange={(e) => setRuleLines((p) => p.map((x) => (x.key === rl.key ? { ...x, side: e.target.value as 'debit' | 'credit' } : x)))}
                   >
@@ -858,24 +904,40 @@ export function JournalsPostingTab() {
                   </Select>
                   <Select
                     aria-label={`Rule line ${idx + 1} account`}
-                    className="col-span-4"
+                    className="col-span-3"
                     value={rl.accountCode}
                     onChange={(e) => setRuleLines((p) => p.map((x) => (x.key === rl.key ? { ...x, accountCode: e.target.value } : x)))}
                     required
                   >
-                    <option value="">Account code...</option>
+                    <option value="">{rl.memo ? `${rl.memo} account...` : 'Account code...'}</option>
                     {(postableAccountsQ.data ?? []).map((a) => (
                       <option key={a.id} value={a.code}>{a.code} — {a.name}</option>
                     ))}
                   </Select>
                   <Input
                     aria-label={`Rule line ${idx + 1} amount field`}
-                    className="col-span-4"
+                    className="col-span-3"
                     placeholder="amountField (e.g. totalAmount)"
                     value={rl.amountField}
                     onChange={(e) => setRuleLines((p) => p.map((x) => (x.key === rl.key ? { ...x, amountField: e.target.value } : x)))}
                     required
                   />
+                  <Input
+                    aria-label={`Rule line ${idx + 1} branch field`}
+                    className="col-span-2"
+                    placeholder="branchField"
+                    title="Payload field with the branch id for this line (e.g. branchId, fromBranchId)"
+                    value={rl.branchField ?? ''}
+                    onChange={(e) => setRuleLines((p) => p.map((x) => (x.key === rl.key ? { ...x, branchField: e.target.value } : x)))}
+                  />
+                  <label className="col-span-1 flex items-center gap-1 text-xs" title="Skip this line when its amount is zero">
+                    <Checkbox
+                      aria-label={`Rule line ${idx + 1} optional`}
+                      checked={!!rl.optional}
+                      onChange={(e) => setRuleLines((p) => p.map((x) => (x.key === rl.key ? { ...x, optional: e.target.checked } : x)))}
+                    />
+                    Opt.
+                  </label>
                   <Button
                     variant="ghost"
                     size="icon"

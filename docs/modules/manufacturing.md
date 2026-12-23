@@ -1,7 +1,7 @@
 # Module: Manufacturing
 
 Status: **implemented** (`apps/api/src/modules/manufacturing`; unit tests `manufacturing.logic.spec.ts`, e2e suite `test/manufacturing.e2e-spec.ts`).
-Not yet built: multi-level / nested sub-assembly BOM explosion, shop-floor routing / work-center capacity scheduling, backflushing by operation step, automatic GL journal posting on production completion or inter-branch margin transfer, UI.
+Not yet built: multi-level / nested sub-assembly BOM explosion, shop-floor routing / work-center capacity scheduling, backflushing by operation step, automatic GL journal posting on production completion, UI. Inter-branch transfers publish `branch_transfer.dispatched` / `branch_transfer.received` finance events (see `docs/modules/inventory.md`, "Inter-branch transfer accounting"); `dispatch_cost` records the actual average cost issued at dispatch.
 
 ## Purpose
 Bills of Materials (BOM) with component scrap allowances, standard manufacturing cost items, and live cost/margin estimation; Work Orders that consume raw materials from Inventory via the transactional `StockLedgerService`, accumulate direct labour/overhead/machine/packaging costs, compute unit manufacturing cost and profit margin, and receive finished goods into stock (optionally updating variant pricing); finished-goods transfers (`MTR-`) from the production warehouse to other warehouses or other branches either at cost or with a configurable inter-branch margin; and a manufacturing costing & margin KPI report.

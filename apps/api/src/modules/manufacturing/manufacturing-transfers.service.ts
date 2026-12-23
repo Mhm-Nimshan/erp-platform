@@ -6,6 +6,11 @@ import { buildOrderBy, pageArgs, toPage } from '../../common/http/pagination';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../audit/audit.service';
+import {
+  BranchTransferRef,
+  publishBranchTransferDispatched,
+  publishBranchTransferReceived,
+} from '../inventory/branch-transfer.events';
 import { StockLedgerService } from '../inventory/stock-ledger.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { notFound, versionMismatch } from '../rbac/guards';
@@ -35,6 +40,12 @@ const transferInclude = {
 } satisfies Prisma.ManufacturingTransferInclude;
 
 type TransferRow = Prisma.ManufacturingTransferGetPayload<{ include: typeof transferInclude }>;
+
+/** Value the destination receives the stock at: transfer price with margin, otherwise manufacturing cost. */
+const receiveValue = (t: TransferRow) => (t.includeMargin ? t.totalTransferValue : t.totalCost);
+
+const issuedTotal = (qty: Prisma.Decimal, unitCost: string) =>
+  qty.mul(D(unitCost)).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
 
 @Injectable()
 export class ManufacturingTransfersService {
@@ -204,6 +215,34 @@ export class ManufacturingTransfersService {
     });
   }
 
+  private financeRef(t: TransferRow): BranchTransferRef {
+    return {
+      companyId: t.companyId,
+      docType: 'manufacturing_transfer',
+      transferId: t.id,
+      transferNo: t.transferNo,
+      fromBranchId: t.fromBranchId,
+      toBranchId: t.toBranchId,
+      fromWarehouseId: t.fromWarehouseId,
+      toWarehouseId: t.toWarehouseId,
+    };
+  }
+
+  /** Source branch side: stock left at its actual issued cost and was "sold" to the destination at the receive value. */
+  private async publishFinanceDispatched(tx: Tx, t: TransferRow) {
+    if (t.dispatchCost === null) return;
+    await publishBranchTransferDispatched(tx, this.outbox, this.financeRef(t), {
+      totalCost: t.dispatchCost,
+      totalTransferValue: receiveValue(t),
+    });
+  }
+
+  /** Destination branch side. Skipped for transfers dispatched before finance support (no dispatch journal to balance). */
+  private async publishFinanceReceived(tx: Tx, t: TransferRow) {
+    if (t.dispatchCost === null) return;
+    await publishBranchTransferReceived(tx, this.outbox, this.financeRef(t), { totalTransferValue: receiveValue(t) });
+  }
+
   async createFromWorkOrder(
     ctx: RequestContext,
     meta: RequestMetadata,
@@ -300,7 +339,7 @@ export class ManufacturingTransfersService {
 
       const now = new Date();
       if (dto.instantTransfer === true) {
-        await this.stock.issue(tx, {
+        const issued = await this.stock.issue(tx, {
           companyId: ctx.companyId,
           variantId: wo.finishedVariantId,
           warehouseId: fromWh.id,
@@ -331,13 +370,15 @@ export class ManufacturingTransfersService {
 
         record = await tx.manufacturingTransfer.update({
           where: { id: record.id },
-          data: { status: 'received', dispatchedAt: now, receivedAt: now },
+          data: { status: 'received', dispatchedAt: now, receivedAt: now, dispatchCost: issuedTotal(qty, issued.ledger.unitCost) },
           include: transferInclude,
         });
 
         await this.publishReceivedEvent(tx, record, now);
+        await this.publishFinanceDispatched(tx, record);
+        await this.publishFinanceReceived(tx, record);
       } else if (dto.autoDispatch === true) {
-        await this.stock.issue(tx, {
+        const issued = await this.stock.issue(tx, {
           companyId: ctx.companyId,
           variantId: wo.finishedVariantId,
           warehouseId: fromWh.id,
@@ -353,9 +394,10 @@ export class ManufacturingTransfersService {
 
         record = await tx.manufacturingTransfer.update({
           where: { id: record.id },
-          data: { status: 'in_transit', dispatchedAt: now },
+          data: { status: 'in_transit', dispatchedAt: now, dispatchCost: issuedTotal(qty, issued.ledger.unitCost) },
           include: transferInclude,
         });
+        await this.publishFinanceDispatched(tx, record);
       }
 
       await this.audit.recordInTx(
@@ -398,7 +440,7 @@ export class ManufacturingTransfersService {
         throw new BusinessRuleException('INVALID_STATE', `Cannot dispatch a ${transfer.status} transfer`, 409);
       }
 
-      await this.stock.issue(tx, {
+      const issued = await this.stock.issue(tx, {
         companyId: ctx.companyId,
         variantId: transfer.finishedVariantId,
         warehouseId: transfer.fromWarehouseId,
@@ -415,9 +457,15 @@ export class ManufacturingTransfersService {
       const now = new Date();
       const updated = await tx.manufacturingTransfer.update({
         where: { id },
-        data: { status: 'in_transit', dispatchedAt: now, version: { increment: 1 } },
+        data: {
+          status: 'in_transit',
+          dispatchedAt: now,
+          dispatchCost: issuedTotal(transfer.qty, issued.ledger.unitCost),
+          version: { increment: 1 },
+        },
         include: transferInclude,
       });
+      await this.publishFinanceDispatched(tx, updated);
 
       await this.audit.recordInTx(
         tx,
@@ -491,6 +539,7 @@ export class ManufacturingTransfersService {
       );
 
       await this.publishReceivedEvent(tx, updated, now);
+      await this.publishFinanceReceived(tx, updated);
 
       const [enriched] = await this.enrichTransfers(tx, ctx.companyId, [updated]);
       return enriched!;

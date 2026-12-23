@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
-import { Input, Select } from '@/components/ui/input';
+import { Checkbox, Input, Select } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -22,6 +22,7 @@ import {
   type AdjustmentReason,
   type StockAdjustment,
   type StockTransfer,
+  type TransferMarginType,
 } from './types';
 
 export function TransfersAdjustmentsTab() {
@@ -43,6 +44,9 @@ export function TransfersAdjustmentsTab() {
   const [trToId, setTrToId] = React.useState('');
   const [trNote, setTrNote] = React.useState('');
   const [trLines, setTrLines] = React.useState<{ variantId: string; qty: string }[]>([{ variantId: '', qty: '1' }]);
+  const [trIncludeMargin, setTrIncludeMargin] = React.useState(false);
+  const [trMarginType, setTrMarginType] = React.useState<TransferMarginType>('percent');
+  const [trMarginValue, setTrMarginValue] = React.useState('');
   const [trError, setTrError] = React.useState<string | null>(null);
 
   // Adjustments
@@ -79,12 +83,19 @@ export function TransfersAdjustmentsTab() {
     void qc.invalidateQueries({ queryKey: ['inventory'] });
   };
 
+  // A margin only makes sense when stock moves to a different branch (a warehouse with no branch is company-wide).
+  const trFromWh = (warehouses.data ?? []).find((w) => w.id === trFromId);
+  const trToWh = (warehouses.data ?? []).find((w) => w.id === trToId);
+  const trInterBranch = !!trFromWh && !!trToWh && (trFromWh.branchId ?? null) !== (trToWh.branchId ?? null);
+  const trMarginOn = trInterBranch && trIncludeMargin;
+
   const createTransfer = useMutation({
     mutationFn: () =>
       api.post<StockTransfer>('/inventory/transfers', {
         fromWarehouseId: trFromId,
         toWarehouseId: trToId,
         note: trNote.trim() || undefined,
+        ...(trMarginOn ? { includeMargin: true, marginType: trMarginType, marginValue: trMarginValue.trim() } : {}),
         lines: trLines.map((l) => ({ variantId: l.variantId, qty: l.qty.trim() })),
       }),
     onSuccess: (res) => {
@@ -93,6 +104,8 @@ export function TransfersAdjustmentsTab() {
       setTrError(null);
       setTrNote('');
       setTrLines([{ variantId: '', qty: '1' }]);
+      setTrIncludeMargin(false);
+      setTrMarginValue('');
       invalidateAll();
     },
     onError: (err) => setTrError(errorMessage(err)),
@@ -152,6 +165,29 @@ export function TransfersAdjustmentsTab() {
           {t.lines.map((l) => `${l.sku} × ${formatDecimal(l.qty)}`).join(', ')}
         </span>
       ),
+    },
+    {
+      key: 'margin',
+      header: 'Margin',
+      cell: (t) =>
+        t.includeMargin ? (
+          <span className="text-xs">{t.marginType === 'percent' ? `${formatDecimal(t.marginValue)}%` : `+${formatDecimal(t.marginValue)} / unit`}</span>
+        ) : (
+          <span className="text-xs text-muted-foreground">{t.isInterBranch ? 'At cost' : '—'}</span>
+        ),
+    },
+    {
+      key: 'value',
+      header: 'Value',
+      className: 'text-right',
+      cell: (t) =>
+        t.totalTransferValue !== null ? (
+          <span className="text-xs tabular-nums" title={`Cost ${formatDecimal(t.totalCost ?? '0')} + margin ${formatDecimal(t.totalMargin ?? '0')}`}>
+            {formatDecimal(t.totalTransferValue)}
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground">Set at dispatch</span>
+        ),
     },
     { key: 'created', header: 'Created', sortKey: 'createdAt', cell: (t) => <span className="text-xs">{formatDateTime(t.createdAt)}</span> },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (t) => <StatusBadge status={t.status} /> },
@@ -239,7 +275,9 @@ export function TransfersAdjustmentsTab() {
         <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle>Stock Transfers</CardTitle>
-            <CardDescription>Two-step inter-warehouse transfers: dispatch deducts source stock; receive credits destination at source cost.</CardDescription>
+            <CardDescription>
+              Two-step transfers: dispatch deducts source stock; receive adds it to the destination at source cost, plus any inter-branch margin.
+            </CardDescription>
           </div>
           {canTransfer ? (
             <Button onClick={() => { setTrError(null); setTrOpen(true); }}>
@@ -345,6 +383,37 @@ export function TransfersAdjustmentsTab() {
                 </Select>
               </Field>
             </div>
+            {trInterBranch ? (
+              <div className="space-y-3 rounded-md border border-border p-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={trIncludeMargin} onChange={(e) => setTrIncludeMargin(e.target.checked)} />
+                  Add inter-branch margin
+                </label>
+                {trIncludeMargin ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Margin type" htmlFor="tr-margin-type">
+                      <Select id="tr-margin-type" value={trMarginType} onChange={(e) => setTrMarginType(e.target.value as TransferMarginType)}>
+                        <option value="percent">Percent of cost</option>
+                        <option value="fixed">Fixed amount per unit</option>
+                      </Select>
+                    </Field>
+                    <Field label={trMarginType === 'percent' ? 'Margin %' : 'Margin per unit'} htmlFor="tr-margin-value" required>
+                      <Input
+                        id="tr-margin-value"
+                        required
+                        inputMode="decimal"
+                        placeholder={trMarginType === 'percent' ? 'e.g. 10' : 'e.g. 50.00'}
+                        value={trMarginValue}
+                        onChange={(e) => setTrMarginValue(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                ) : null}
+                <p className="text-xs text-muted-foreground">
+                  The receiving branch gets the stock at cost{trIncludeMargin ? ' + margin' : ''}. Cost is the source warehouse&apos;s average cost at dispatch.
+                </p>
+              </div>
+            ) : null}
             <Field label="Note" htmlFor="tr-note">
               <Input id="tr-note" value={trNote} onChange={(e) => setTrNote(e.target.value)} />
             </Field>

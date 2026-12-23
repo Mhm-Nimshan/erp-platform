@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -15,6 +16,9 @@ import {
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import { DECIMAL_4, TRANSFER_STATUSES } from '../inventory.shared';
+
+export const TRANSFER_MARGIN_TYPES = ['percent', 'fixed'] as const;
+const MARGIN_VALUE_MSG = { message: 'marginValue must be a non-negative decimal (up to 4 decimals)' };
 
 export class TransferLineDto {
   @IsUUID()
@@ -34,6 +38,17 @@ export class CreateTransferDto {
   @IsOptional() @IsString() @MaxLength(500)
   note?: string;
 
+  /** Inter-branch transfers only: the destination receives the stock at cost + margin. */
+  @IsOptional() @IsBoolean()
+  includeMargin?: boolean;
+
+  /** percent = % of unit cost; fixed = amount added per unit. */
+  @IsOptional() @IsIn(TRANSFER_MARGIN_TYPES)
+  marginType?: (typeof TRANSFER_MARGIN_TYPES)[number];
+
+  @IsOptional() @IsString() @Matches(DECIMAL_4, MARGIN_VALUE_MSG)
+  marginValue?: string;
+
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => TransferLineDto)
@@ -46,6 +61,15 @@ export class UpdateTransferDto {
 
   @IsOptional() @IsString() @MaxLength(500)
   note?: string | null;
+
+  @IsOptional() @IsBoolean()
+  includeMargin?: boolean;
+
+  @IsOptional() @IsIn(TRANSFER_MARGIN_TYPES)
+  marginType?: (typeof TRANSFER_MARGIN_TYPES)[number];
+
+  @IsOptional() @IsString() @Matches(DECIMAL_4, MARGIN_VALUE_MSG)
+  marginValue?: string;
 
   @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
   @ValidateNested({ each: true })

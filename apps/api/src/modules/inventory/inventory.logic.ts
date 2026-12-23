@@ -267,3 +267,60 @@ export function computeReconciliationDrifts(
 
   return { ok: drifts.length === 0, checked: pairs.size, drifts };
 }
+
+export type TransferMarginType = 'percent' | 'fixed';
+
+export interface TransferLinePricing {
+  unitMargin: Prisma.Decimal;
+  unitTransferPrice: Prisma.Decimal;
+  lineCost: Prisma.Decimal;
+  lineMargin: Prisma.Decimal;
+  lineTransferValue: Prisma.Decimal;
+}
+
+/**
+ * Prices one stock transfer line at dispatch time.
+ * - no margin:  unitTransferPrice = unitCost
+ * - `percent`:  unitMargin = unitCost * marginValue / 100
+ * - `fixed`:    unitMargin = marginValue (per unit)
+ * Line totals are qty * unit values, rounded to 4 dp; lineMargin = lineTransferValue - lineCost.
+ */
+export function priceTransferLine(
+  qtyInput: DecimalInput,
+  unitCostInput: DecimalInput,
+  includeMargin: boolean,
+  marginType: TransferMarginType,
+  marginValueInput: DecimalInput,
+): TransferLinePricing {
+  const qty = D(qtyInput);
+  const unitCost = D(unitCostInput).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  const marginValue = D(marginValueInput);
+  if (qty.lte(0)) throw new Error('Transfer quantity must be positive');
+  if (unitCost.lt(0)) throw new Error('Unit cost cannot be negative');
+  if (marginValue.lt(0)) throw new Error('Margin value cannot be negative');
+
+  const unitMargin = !includeMargin
+    ? ZERO
+    : marginType === 'percent'
+      ? unitCost.mul(marginValue).div(100).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP)
+      : marginValue.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  const unitTransferPrice = unitCost.plus(unitMargin);
+  const lineCost = qty.mul(unitCost).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  const lineTransferValue = qty.mul(unitTransferPrice).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  return { unitMargin, unitTransferPrice, lineCost, lineMargin: lineTransferValue.minus(lineCost), lineTransferValue };
+}
+
+/**
+ * Splits transfer value minus cost into a non-negative gain and loss, because posting rules only accept
+ * non-negative amounts. A loss can happen on manufacturing transfers when the stock issued at
+ * weighted-average cost is dearer than the transfer price.
+ */
+export function splitTransferMargin(totalCostInput: DecimalInput, totalTransferValueInput: DecimalInput) {
+  const diff = D(totalTransferValueInput).minus(D(totalCostInput));
+  return { marginGain: diff.gt(0) ? diff : ZERO, marginLoss: diff.lt(0) ? diff.neg() : ZERO };
+}
+
+/** Stock moving between warehouses of different branches (a company-wide warehouse, branch null, counts as its own branch). */
+export function isInterBranchTransfer(fromBranchId: string | null | undefined, toBranchId: string | null | undefined): boolean {
+  return (fromBranchId ?? null) !== (toBranchId ?? null);
+}
