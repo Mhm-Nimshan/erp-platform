@@ -20,6 +20,9 @@ export const FINANCE_POSTED_EVENT_TYPES = [
   'pos.sale.completed',
   'grn.posted',
   'supplier_invoice.approved',
+  // Stock moving between branches (stock and manufacturing transfers); see inventory/branch-transfer.events.ts
+  'branch_transfer.dispatched',
+  'branch_transfer.received',
 ] as const;
 
 const ruleView = (r: Prisma.PostingRuleGetPayload<object>) => ({

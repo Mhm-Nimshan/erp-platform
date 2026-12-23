@@ -9,10 +9,63 @@ import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { notFound, versionMismatch } from '../rbac/guards';
 import { SequencesService } from '../sequences/sequences.service';
+import { BranchTransferRef, publishBranchTransferDispatched, publishBranchTransferReceived } from './branch-transfer.events';
 import { CreateTransferDto, ListTransfersDto, TransferActionDto, TransferLineDto, UpdateTransferDto } from './dto/transfer.dto';
-import { D, fmtCost, fmtQty, validateUnitDecimals } from './inventory.logic';
+import {
+  D,
+  fmtCost,
+  fmtQty,
+  isInterBranchTransfer,
+  priceTransferLine,
+  TransferMarginType,
+  validateUnitDecimals,
+  ZERO,
+} from './inventory.logic';
 import { invalid, isBranchInScope, loadVisibleWarehouse, Tx, warehouseBranchScope } from './inventory.shared';
 import { StockLedgerService } from './stock-ledger.service';
+
+interface MarginSettings {
+  includeMargin: boolean;
+  marginType: TransferMarginType;
+  marginValue: Prisma.Decimal;
+}
+
+/**
+ * Merges requested margin settings over the current ones and validates them. Margin is only allowed when the
+ * two warehouses belong to different branches, and needs a positive value.
+ */
+function resolveMargin(
+  dto: { includeMargin?: boolean; marginType?: TransferMarginType; marginValue?: string },
+  current: MarginSettings,
+  interBranch: boolean,
+): MarginSettings {
+  const includeMargin = dto.includeMargin ?? current.includeMargin;
+  if (!includeMargin) return { includeMargin: false, marginType: 'percent', marginValue: ZERO };
+  if (!interBranch) {
+    throw new BusinessRuleException(
+      'MARGIN_REQUIRES_INTER_BRANCH',
+      'A margin can only be added when the source and destination warehouses belong to different branches',
+      422,
+    );
+  }
+  const marginType = dto.marginType ?? current.marginType;
+  const marginValue = dto.marginValue !== undefined ? D(dto.marginValue) : current.marginValue;
+  if (marginValue.lte(0)) throw invalid('marginValue', 'marginValue must be greater than 0 when a margin is included');
+  return { includeMargin, marginType, marginValue };
+}
+
+function branchTransferRef(t: TransferRow): BranchTransferRef {
+  return {
+    companyId: t.companyId,
+    docType: 'stock_transfer',
+    transferId: t.id,
+    transferNo: t.transferNo,
+    fromBranchId: t.fromWarehouse.branchId,
+    toBranchId: t.toWarehouse.branchId,
+    fromWarehouseId: t.fromWarehouseId,
+    toWarehouseId: t.toWarehouseId,
+  };
+}
 
 const transferInclude = {
   fromWarehouse: { select: { id: true, code: true, name: true, branchId: true } },
@@ -39,8 +92,15 @@ function transferView(t: TransferRow) {
     id: t.id,
     transferNo: t.transferNo,
     status: t.status,
-    fromWarehouse: { id: t.fromWarehouse.id, code: t.fromWarehouse.code, name: t.fromWarehouse.name },
-    toWarehouse: { id: t.toWarehouse.id, code: t.toWarehouse.code, name: t.toWarehouse.name },
+    fromWarehouse: { id: t.fromWarehouse.id, code: t.fromWarehouse.code, name: t.fromWarehouse.name, branchId: t.fromWarehouse.branchId },
+    toWarehouse: { id: t.toWarehouse.id, code: t.toWarehouse.code, name: t.toWarehouse.name, branchId: t.toWarehouse.branchId },
+    isInterBranch: isInterBranchTransfer(t.fromWarehouse.branchId, t.toWarehouse.branchId),
+    includeMargin: t.includeMargin,
+    marginType: t.marginType,
+    marginValue: fmtCost(t.marginValue),
+    totalCost: t.totalCost !== null ? fmtCost(t.totalCost) : null,
+    totalMargin: t.totalMargin !== null ? fmtCost(t.totalMargin) : null,
+    totalTransferValue: t.totalTransferValue !== null ? fmtCost(t.totalTransferValue) : null,
     note: t.note,
     dispatchedAt: t.dispatchedAt,
     dispatchedBy: t.dispatchedBy,
@@ -59,6 +119,8 @@ function transferView(t: TransferRow) {
       unit: l.variant.product.unit.code,
       qty: fmtQty(l.qty),
       unitCost: l.unitCost !== null ? fmtCost(l.unitCost) : null,
+      unitMargin: l.unitMargin !== null ? fmtCost(l.unitMargin) : null,
+      unitTransferPrice: l.unitTransferPrice !== null ? fmtCost(l.unitTransferPrice) : null,
     })),
   };
 }
@@ -154,6 +216,11 @@ export class TransfersService {
       if (!toWh.isActive) throw new BusinessRuleException('WAREHOUSE_INACTIVE', 'Destination warehouse is inactive', 422);
 
       await this.validateLines(tx, ctx.companyId, dto.lines);
+      const margin = resolveMargin(
+        dto,
+        { includeMargin: false, marginType: 'percent', marginValue: ZERO },
+        isInterBranchTransfer(fromWh.branchId, toWh.branchId),
+      );
 
       const { formatted } = await this.sequences.next(tx, ctx.companyId, 'stock_transfer');
       const created = await tx.stockTransfer.create({
@@ -164,6 +231,7 @@ export class TransfersService {
           toWarehouseId: dto.toWarehouseId,
           status: 'draft',
           note: dto.note?.trim() || null,
+          ...margin,
           createdBy: ctx.userId,
           lines: {
             create: dto.lines.map((l) => ({
@@ -183,7 +251,15 @@ export class TransfersService {
           action: 'create_transfer',
           entityType: 'stock_transfer',
           entityId: created.id,
-          after: { transferNo: formatted, fromWarehouseId: dto.fromWarehouseId, toWarehouseId: dto.toWarehouseId, lineCount: dto.lines.length },
+          after: {
+            transferNo: formatted,
+            fromWarehouseId: dto.fromWarehouseId,
+            toWarehouseId: dto.toWarehouseId,
+            lineCount: dto.lines.length,
+            includeMargin: margin.includeMargin,
+            marginType: margin.marginType,
+            marginValue: fmtCost(margin.marginValue),
+          },
         }),
       );
       return transferView(created);
@@ -203,6 +279,19 @@ export class TransfersService {
       }
       if (existing.version !== dto.version) throw versionMismatch();
 
+      const marginChanged = dto.includeMargin !== undefined || dto.marginType !== undefined || dto.marginValue !== undefined;
+      const margin = marginChanged
+        ? resolveMargin(
+            dto,
+            {
+              includeMargin: existing.includeMargin,
+              marginType: existing.marginType as TransferMarginType,
+              marginValue: existing.marginValue,
+            },
+            isInterBranchTransfer(existing.fromWarehouse.branchId, existing.toWarehouse.branchId),
+          )
+        : null;
+
       if (dto.lines) {
         await this.validateLines(tx, ctx.companyId, dto.lines);
         await tx.stockTransferLine.deleteMany({ where: { transferId: id } });
@@ -220,6 +309,7 @@ export class TransfersService {
         where: { id },
         data: {
           ...(dto.note !== undefined ? { note: dto.note?.trim() || null } : {}),
+          ...(margin ?? {}),
           version: { increment: 1 },
         },
         include: transferInclude,
@@ -232,7 +322,13 @@ export class TransfersService {
           action: 'update_transfer',
           entityType: 'stock_transfer',
           entityId: id,
-          after: { transferNo: updated.transferNo, lineCount: updated.lines.length },
+          after: {
+            transferNo: updated.transferNo,
+            lineCount: updated.lines.length,
+            includeMargin: updated.includeMargin,
+            marginType: updated.marginType,
+            marginValue: fmtCost(updated.marginValue),
+          },
         }),
       );
       return transferView(updated);
@@ -255,7 +351,10 @@ export class TransfersService {
 
       // Deterministic lock ordering across lines by variantId
       const sortedLines = [...transfer.lines].sort((a, b) => a.variantId.localeCompare(b.variantId));
-      const dispatchedLines: { variantId: string; qty: string; unitCost: string }[] = [];
+      const dispatchedLines: { variantId: string; qty: string; unitCost: string; unitMargin: string; unitTransferPrice: string }[] = [];
+      const marginType = transfer.marginType as TransferMarginType;
+      let totalCost = ZERO;
+      let totalTransferValue = ZERO;
 
       for (const line of sortedLines) {
         const res = await this.stock.issue(tx, {
@@ -271,17 +370,34 @@ export class TransfersService {
           note: transfer.note ?? `Transfer to ${transfer.toWarehouse.code}`,
           createdBy: ctx.userId,
         });
+        const pricing = priceTransferLine(line.qty, res.ledger.unitCost, transfer.includeMargin, marginType, transfer.marginValue);
         await tx.stockTransferLine.update({
           where: { id: line.id },
-          data: { unitCost: D(res.ledger.unitCost) },
+          data: { unitCost: D(res.ledger.unitCost), unitMargin: pricing.unitMargin, unitTransferPrice: pricing.unitTransferPrice },
         });
-        dispatchedLines.push({ variantId: line.variantId, qty: fmtQty(line.qty), unitCost: res.ledger.unitCost });
+        totalCost = totalCost.plus(pricing.lineCost);
+        totalTransferValue = totalTransferValue.plus(pricing.lineTransferValue);
+        dispatchedLines.push({
+          variantId: line.variantId,
+          qty: fmtQty(line.qty),
+          unitCost: res.ledger.unitCost,
+          unitMargin: fmtCost(pricing.unitMargin),
+          unitTransferPrice: fmtCost(pricing.unitTransferPrice),
+        });
       }
 
       const now = new Date();
       const updated = await tx.stockTransfer.update({
         where: { id },
-        data: { status: 'in_transit', dispatchedAt: now, dispatchedBy: ctx.userId, version: { increment: 1 } },
+        data: {
+          status: 'in_transit',
+          dispatchedAt: now,
+          dispatchedBy: ctx.userId,
+          totalCost,
+          totalMargin: totalTransferValue.minus(totalCost),
+          totalTransferValue,
+          version: { increment: 1 },
+        },
         include: transferInclude,
       });
 
@@ -293,9 +409,16 @@ export class TransfersService {
           entityType: 'stock_transfer',
           entityId: id,
           before: { status: 'draft' },
-          after: { status: 'in_transit', transferNo: transfer.transferNo, lines: dispatchedLines },
+          after: {
+            status: 'in_transit',
+            transferNo: transfer.transferNo,
+            totalCost: fmtCost(totalCost),
+            totalTransferValue: fmtCost(totalTransferValue),
+            lines: dispatchedLines,
+          },
         }),
       );
+      await publishBranchTransferDispatched(tx, this.outbox, branchTransferRef(updated), { totalCost, totalTransferValue });
       await this.outbox.publishInTx(tx, {
         companyId: ctx.companyId,
         type: 'inventory.transfer.dispatched',
@@ -329,7 +452,8 @@ export class TransfersService {
       const receivedLines: { variantId: string; qty: string; unitCost: string }[] = [];
 
       for (const line of sortedLines) {
-        const cost = line.unitCost ?? D(0);
+        // Transfer price includes any margin; transfers dispatched before margin support only have unitCost.
+        const cost = line.unitTransferPrice ?? line.unitCost ?? ZERO;
         const res = await this.stock.receive(tx, {
           companyId: ctx.companyId,
           variantId: line.variantId,
@@ -365,6 +489,12 @@ export class TransfersService {
           after: { status: 'received', transferNo: transfer.transferNo, lines: receivedLines },
         }),
       );
+      // Only transfers dispatched with finance support have a matching dispatch journal to balance against.
+      if (transfer.totalTransferValue !== null) {
+        await publishBranchTransferReceived(tx, this.outbox, branchTransferRef(updated), {
+          totalTransferValue: transfer.totalTransferValue,
+        });
+      }
       await this.outbox.publishInTx(tx, {
         companyId: ctx.companyId,
         type: 'inventory.transfer.received',

@@ -235,8 +235,16 @@ export interface StockTransfer {
   id: string;
   transferNo: string;
   status: TransferStatus;
-  fromWarehouse: { id: string; code: string; name: string };
-  toWarehouse: { id: string; code: string; name: string };
+  fromWarehouse: { id: string; code: string; name: string; branchId: string | null };
+  toWarehouse: { id: string; code: string; name: string; branchId: string | null };
+  isInterBranch: boolean;
+  includeMargin: boolean;
+  marginType: TransferMarginType;
+  marginValue: string;
+  /** Totals are set at dispatch. */
+  totalCost: string | null;
+  totalMargin: string | null;
+  totalTransferValue: string | null;
   note: string | null;
   dispatchedAt: string | null;
   receivedAt: string | null;
@@ -252,8 +260,12 @@ export interface StockTransfer {
     unit: string;
     qty: string;
     unitCost: string | null;
+    unitMargin: string | null;
+    unitTransferPrice: string | null;
   }[];
 }
+
+export type TransferMarginType = 'percent' | 'fixed';
 
 export interface StockAdjustment {
   id: string;
