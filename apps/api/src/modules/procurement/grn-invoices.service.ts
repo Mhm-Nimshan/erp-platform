@@ -110,6 +110,8 @@ const invoiceInclude = {
 type InvoiceRow = Prisma.SupplierInvoiceGetPayload<{ include: typeof invoiceInclude }>;
 
 function invoiceView(inv: InvoiceRow) {
+  const rawBalance = D(inv.totalAmount).sub(D(inv.paidAmount));
+  const isOverpaid = rawBalance.lt(ZERO);
   return {
     id: inv.id,
     invoiceNo: inv.invoiceNo,
@@ -127,7 +129,9 @@ function invoiceView(inv: InvoiceRow) {
     taxAmount: fmtMoney(inv.taxAmount),
     totalAmount: fmtMoney(inv.totalAmount),
     paidAmount: fmtMoney(inv.paidAmount),
-    balanceDue: fmtMoney(D(inv.totalAmount).sub(D(inv.paidAmount))),
+    balanceDue: fmtMoney(isOverpaid ? ZERO : rawBalance),
+    overpaidAmount: fmtMoney(isOverpaid ? rawBalance.abs() : ZERO),
+    isOverpaid,
     matchStatus: inv.matchStatus,
     matchDetails: inv.matchDetails,
     status: inv.status,
@@ -1844,20 +1848,11 @@ export class GrnInvoicesService {
         include: { supplier: { select: { id: true, supplierNo: true, name: true } } },
       });
 
-      if (inv.status !== 'approved' && inv.status !== 'partially_paid') {
+      if (inv.status !== 'approved' && inv.status !== 'partially_paid' && inv.status !== 'paid') {
         throw new BusinessRuleException(
           'INVALID_STATE',
-          `Payments can only be recorded against approved or partially paid invoices (current: ${inv.status})`,
+          `Payments can only be recorded against approved, partially paid, or paid invoices (current: ${inv.status})`,
           409,
-        );
-      }
-
-      const remaining = D(inv.totalAmount).sub(D(inv.paidAmount));
-      if (totalAmount.gt(remaining)) {
-        throw new BusinessRuleException(
-          'OVERPAYMENT',
-          `Payment amount (${fmtMoney(totalAmount)}) exceeds remaining invoice balance (${fmtMoney(remaining)})`,
-          422,
         );
       }
 
@@ -2031,14 +2026,6 @@ export class GrnInvoicesService {
         const basePaid = D(inv.paidAmount).sub(D(existing.amount));
         const clampedBase = basePaid.lt(ZERO) ? ZERO : basePaid;
         newPaid = clampedBase.add(finalAmount);
-        if (newPaid.gt(D(inv.totalAmount))) {
-          const maxAllowed = D(inv.totalAmount).sub(clampedBase);
-          throw new BusinessRuleException(
-            'OVERPAYMENT',
-            `Updated amount (${fmtMoney(finalAmount)}) exceeds available invoice balance (${fmtMoney(maxAllowed)})`,
-            422,
-          );
-        }
         nextInvStatus = newPaid.gte(D(inv.totalAmount)) ? 'paid' : newPaid.gt(ZERO) ? 'partially_paid' : 'approved';
         await tx.supplierInvoice.update({
           where: { id: inv.id },
@@ -2111,7 +2098,7 @@ export class GrnInvoicesService {
       });
       const rawPaid = D(inv.paidAmount).sub(D(payment.amount));
       const newPaid = rawPaid.lt(ZERO) ? ZERO : rawPaid;
-      const nextStatus = newPaid.eq(ZERO) ? 'approved' : 'partially_paid';
+      const nextStatus = newPaid.gte(D(inv.totalAmount)) ? 'paid' : newPaid.eq(ZERO) ? 'approved' : 'partially_paid';
 
       await tx.supplierInvoice.update({
         where: { id: inv.id },

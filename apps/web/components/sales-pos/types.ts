@@ -378,6 +378,8 @@ export interface SalesInvoice {
   totalAmount: string;
   paidAmount: string;
   balanceDue?: string;
+  overpaidAmount?: string;
+  isOverpaid?: boolean;
   status: SalesInvoiceStatus;
   salesRepId: string | null;
   commissionAmt: string;
