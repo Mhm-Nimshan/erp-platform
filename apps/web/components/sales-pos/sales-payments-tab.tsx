@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -28,6 +28,9 @@ import {
   SALES_CHEQUE_STATUSES,
   SALES_PAYMENT_METHODS,
   SALES_PAYMENT_STATUSES,
+  type CustomerBalanceCurrencyTotal,
+  type CustomerBalanceRow,
+  type CustomerBalancesSummary,
   type SalesInvoice,
   type SalesPayment,
   type SalesPaymentMethod,
@@ -37,6 +40,71 @@ function computeBalanceDue(inv: SalesInvoice): string {
   if (inv.balanceDue !== undefined) return inv.balanceDue;
   const rem = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
   return rem.toFixed(2);
+}
+
+function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): CustomerBalanceCurrencyTotal[] {
+  const byCurrency = new Map<
+    string,
+    {
+      customerCount: number;
+      customersWithBalance: number;
+      invoiceCount: number;
+      openInvoiceCount: number;
+      totalInvoiced: number;
+      totalPaid: number;
+      openInvoicesBalance: number;
+      overpaidAmount: number;
+      netBalance: number;
+    }
+  >();
+
+  for (const r of rows) {
+    const inv = Number(r.totalInvoiced) || 0;
+    const paid = Number(r.totalPaid) || 0;
+    const open = Number(r.openInvoicesBalance) || 0;
+    const over = Number(r.overpaidAmount) || 0;
+    const net = Number(r.netBalance) || 0;
+    const hasBal = open > 0.0001 || over > 0.0001;
+    const cur = byCurrency.get(r.currency);
+    if (cur) {
+      cur.customerCount += 1;
+      if (hasBal) cur.customersWithBalance += 1;
+      cur.invoiceCount += r.invoiceCount;
+      cur.openInvoiceCount += r.openInvoiceCount;
+      cur.totalInvoiced += inv;
+      cur.totalPaid += paid;
+      cur.openInvoicesBalance += open;
+      cur.overpaidAmount += over;
+      cur.netBalance += net;
+    } else {
+      byCurrency.set(r.currency, {
+        customerCount: 1,
+        customersWithBalance: hasBal ? 1 : 0,
+        invoiceCount: r.invoiceCount,
+        openInvoiceCount: r.openInvoiceCount,
+        totalInvoiced: inv,
+        totalPaid: paid,
+        openInvoicesBalance: open,
+        overpaidAmount: over,
+        netBalance: net,
+      });
+    }
+  }
+
+  return [...byCurrency.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, agg]) => ({
+      currency,
+      customerCount: agg.customerCount,
+      customersWithBalance: agg.customersWithBalance,
+      invoiceCount: agg.invoiceCount,
+      openInvoiceCount: agg.openInvoiceCount,
+      totalInvoiced: agg.totalInvoiced.toFixed(2),
+      totalPaid: agg.totalPaid.toFixed(2),
+      openInvoicesBalance: agg.openInvoicesBalance.toFixed(2),
+      overpaidAmount: agg.overpaidAmount.toFixed(2),
+      netBalance: agg.netBalance.toFixed(2),
+    }));
 }
 
 export function SalesPaymentsTab() {
@@ -51,6 +119,10 @@ export function SalesPaymentsTab() {
   const [statusFilter, setStatusFilter] = React.useState('');
   const [methodFilter, setMethodFilter] = React.useState('');
   const [chequeStatusFilter, setChequeStatusFilter] = React.useState('');
+
+  // --- Customer receivable balances filters ---
+  const [balanceSearch, setBalanceSearch] = React.useState('');
+  const [onlyWithBalance, setOnlyWithBalance] = React.useState(false);
 
   // --- Record receipt dialog state ---
   const [open, setOpen] = React.useState(false);
@@ -91,6 +163,65 @@ export function SalesPaymentsTab() {
       }),
     placeholderData: (prev) => prev,
   });
+
+  const balancesQuery = useQuery({
+    queryKey: ['sales', 'customers', 'balances'],
+    enabled: canView,
+    queryFn: () => api.get<CustomerBalancesSummary>('/sales/customers/balances'),
+  });
+
+  const customerBalances = React.useMemo(
+    () => balancesQuery.data?.data.customers ?? [],
+    [balancesQuery.data],
+  );
+
+  const overallTotals = React.useMemo(
+    () => balancesQuery.data?.data.totalsByCurrency ?? [],
+    [balancesQuery.data],
+  );
+
+  const filteredCustomerBalances = React.useMemo(() => {
+    const q = balanceSearch.trim().toLowerCase();
+    return customerBalances.filter((row) => {
+      if (onlyWithBalance) {
+        const hasBal = Number(row.openInvoicesBalance) > 0.0001 || Number(row.overpaidAmount) > 0.0001;
+        if (!hasBal) return false;
+      }
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.customerCode.toLowerCase().includes(q) ||
+        (row.phone ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [customerBalances, balanceSearch, onlyWithBalance]);
+
+  const displayedTotals = React.useMemo(
+    () => (balanceSearch.trim() || onlyWithBalance ? computeFilteredCustomerTotals(filteredCustomerBalances) : overallTotals),
+    [balanceSearch, onlyWithBalance, filteredCustomerBalances, overallTotals],
+  );
+
+  const openReceiveForCustomer = (customerId: string) => {
+    const customerOpen = (openInvoices.data ?? []).find((inv) => inv.customerId === customerId) ?? null;
+    const today = todayIso();
+    setFormError(null);
+    setPaymentDate(today);
+    setMethod('bank_transfer');
+    setReference('');
+    setInstrument(emptyPaymentInstrument(today));
+    setNotes('');
+    if (customerOpen) {
+      const bal = computeBalanceDue(customerOpen);
+      setInvoiceId(customerOpen.id);
+      setAmount(bal);
+      setCheques([makeChequeDraft({ amount: bal, chequeDate: today })]);
+    } else {
+      setInvoiceId('');
+      setAmount('');
+      setCheques([makeChequeDraft({ chequeDate: today })]);
+    }
+    setOpen(true);
+  };
 
   const openInvoices = useQuery({
     queryKey: ['sales', 'invoices', 'receivable-lookup'],
@@ -350,6 +481,160 @@ export function SalesPaymentsTab() {
           <CardContent className="pt-0 text-xs text-muted-foreground">{summary.pendingChequeCount} cheque(s) awaiting clearance</CardContent>
         </Card>
       </div>
+
+      {/* Customer Receivable Balances Breakdown */}
+      <Card>
+        <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle>Customer Receivable Balances</CardTitle>
+            <CardDescription>
+              Check how much balance each customer owes across issued and partially paid invoices, plus any overpaid credit.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              aria-label="Search customer balances"
+              className="w-60"
+              placeholder="Search customer name, code, phone..."
+              value={balanceSearch}
+              onChange={(e) => setBalanceSearch(e.target.value)}
+            />
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox
+                checked={onlyWithBalance}
+                onChange={(e) => setOnlyWithBalance(e.target.checked)}
+              />
+              With balance only
+            </label>
+          </div>
+        </CardHeader>
+        <div className="overflow-x-auto px-5 pb-5">
+          {balancesQuery.isLoading ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Loading customer balances...</p>
+          ) : balancesQuery.error ? (
+            <div className="flex items-center justify-between rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <span>{errorMessage(balancesQuery.error)}</span>
+              <Button variant="secondary" size="sm" onClick={() => void balancesQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : filteredCustomerBalances.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">No customers match the current filter.</p>
+          ) : (
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="py-2 pr-3 font-medium">Customer</th>
+                  <th className="py-2 px-3 text-right font-medium">Total Invoiced</th>
+                  <th className="py-2 px-3 text-right font-medium">Total Paid</th>
+                  <th className="py-2 px-3 text-right font-medium">Receivable Balance</th>
+                  <th className="py-2 px-3 text-right font-medium">Credit Limit</th>
+                  {canManage ? <th className="py-2 pl-3 text-right font-medium">Action</th> : null}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredCustomerBalances.map((row) => {
+                  const openBal = Number(row.openInvoicesBalance) || 0;
+                  const overAmt = Number(row.overpaidAmount) || 0;
+                  const creditLim = Number(row.creditLimit) || 0;
+                  const overLimit = creditLim > 0 && openBal > creditLim;
+                  return (
+                    <tr key={row.customerId} className="hover:bg-muted/30">
+                      <td className="py-2.5 pr-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-muted-foreground">{row.customerCode}</span>
+                          <span className="font-medium">{row.name}</span>
+                          {row.status !== 'active' ? <StatusBadge status={row.status} /> : null}
+                        </div>
+                        {row.phone ? <div className="text-[11px] text-muted-foreground">{row.phone}</div> : null}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        <div>
+                          {row.currency} {formatDecimal(row.totalInvoiced)}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {row.invoiceCount} invoice{row.invoiceCount === 1 ? '' : 's'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-success">
+                        {row.currency} {formatDecimal(row.totalPaid)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        <div className={openBal > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+                          {row.currency} {formatDecimal(row.openInvoicesBalance)}
+                        </div>
+                        {row.openInvoiceCount > 0 ? (
+                          <div className="text-[11px] text-muted-foreground">
+                            {row.openInvoiceCount} open invoice{row.openInvoiceCount === 1 ? '' : 's'}
+                          </div>
+                        ) : null}
+                        {overAmt > 0.0001 ? (
+                          <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-medium text-warning">
+                            <StatusBadge status="overpaid" />
+                            <span>
+                              {row.currency} {formatDecimal(row.overpaidAmount)}
+                            </span>
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums">
+                        {creditLim > 0 ? (
+                          <span className={overLimit ? 'font-semibold text-destructive' : 'text-muted-foreground'}>
+                            {row.currency} {formatDecimal(row.creditLimit)}
+                            {overLimit ? ' (Over limit)' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">-</span>
+                        )}
+                      </td>
+                      {canManage ? (
+                        <td className="py-2.5 pl-3 text-right">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={row.openInvoiceCount === 0}
+                            onClick={() => openReceiveForCustomer(row.customerId)}
+                          >
+                            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Receive
+                          </Button>
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                {displayedTotals.map((t) => (
+                  <tr key={t.currency} className="border-t-2 border-border bg-muted/40 font-semibold">
+                    <td className="py-2.5 pr-3">
+                      {displayedTotals.length > 1 ? `Total (${t.currency})` : 'Total Receivables'}
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        ({t.customerCount} customer{t.customerCount === 1 ? '' : 's'} · {t.customersWithBalance} with balance)
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {t.currency} {formatDecimal(t.totalInvoiced)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-success">
+                      {t.currency} {formatDecimal(t.totalPaid)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      <div>
+                        {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                      </div>
+                      <div className="text-[11px] font-normal text-muted-foreground">
+                        {t.openInvoiceCount} open invoice{t.openInvoiceCount === 1 ? '' : 's'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3" />
+                    {canManage ? <td className="py-2.5 pl-3" /> : null}
+                  </tr>
+                ))}
+              </tfoot>
+            </table>
+          )}
+        </div>
+      </Card>
 
       {/* Receipts Table */}
       <Card>

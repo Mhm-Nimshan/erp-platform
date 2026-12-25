@@ -2447,4 +2447,182 @@ export class SalesService {
       return this.formatSalesPayment(updated, customerMap);
     });
   }
+
+  async customerBalances(ctx: RequestContext) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [company, customers, invoices] = await Promise.all([
+        tx.company.findUnique({ where: { id: ctx.companyId }, select: { baseCurrency: true } }),
+        tx.crmCustomer.findMany({
+          where: { companyId: ctx.companyId, archivedAt: null },
+          select: {
+            id: true,
+            customerCode: true,
+            name: true,
+            phone: true,
+            status: true,
+            currency: true,
+            creditLimit: true,
+          },
+          orderBy: { name: 'asc' },
+        }),
+        tx.salesInvoice.findMany({
+          where: {
+            companyId: ctx.companyId,
+            ...branchScope(ctx),
+            status: { in: ['issued', 'partially_paid', 'paid'] },
+          },
+          select: {
+            customerId: true,
+            currency: true,
+            totalAmount: true,
+            paidAmount: true,
+            status: true,
+          },
+        }),
+      ]);
+
+      const defaultCurrency = company?.baseCurrency ?? 'LKR';
+
+      const invByCustomer = new Map<
+        string,
+        {
+          invoiceCount: number;
+          openInvoiceCount: number;
+          totalInvoiced: Prisma.Decimal;
+          totalPaid: Prisma.Decimal;
+          openInvoicesBalance: Prisma.Decimal;
+          overpaidAmount: Prisma.Decimal;
+          currency: string | null;
+        }
+      >();
+
+      for (const inv of invoices) {
+        const total = D(inv.totalAmount);
+        const paid = D(inv.paidAmount);
+        const diff = total.sub(paid);
+        const openBal = diff.gt(ZERO) ? diff : ZERO;
+        const overpaid = diff.lt(ZERO) ? diff.abs() : ZERO;
+        const isOpen = (inv.status === 'issued' || inv.status === 'partially_paid') && openBal.gt(ZERO);
+
+        const cur = invByCustomer.get(inv.customerId);
+        if (cur) {
+          cur.invoiceCount += 1;
+          if (isOpen) cur.openInvoiceCount += 1;
+          cur.totalInvoiced = cur.totalInvoiced.add(total);
+          cur.totalPaid = cur.totalPaid.add(paid);
+          cur.openInvoicesBalance = cur.openInvoicesBalance.add(openBal);
+          cur.overpaidAmount = cur.overpaidAmount.add(overpaid);
+        } else {
+          invByCustomer.set(inv.customerId, {
+            invoiceCount: 1,
+            openInvoiceCount: isOpen ? 1 : 0,
+            totalInvoiced: total,
+            totalPaid: paid,
+            openInvoicesBalance: openBal,
+            overpaidAmount: overpaid,
+            currency: inv.currency,
+          });
+        }
+      }
+
+      const rows = customers.map((c) => {
+        const agg = invByCustomer.get(c.id);
+        const currency = c.currency || agg?.currency || defaultCurrency;
+        const totalInvoiced = agg?.totalInvoiced ?? ZERO;
+        const totalPaid = agg?.totalPaid ?? ZERO;
+        const openInvoicesBalance = agg?.openInvoicesBalance ?? ZERO;
+        const overpaidAmount = agg?.overpaidAmount ?? ZERO;
+        const netBalance = totalInvoiced.sub(totalPaid);
+
+        return {
+          customerId: c.id,
+          customerCode: c.customerCode,
+          name: c.name,
+          phone: c.phone,
+          status: c.status,
+          currency,
+          creditLimit: fmtMoney(c.creditLimit),
+          invoiceCount: agg?.invoiceCount ?? 0,
+          openInvoiceCount: agg?.openInvoiceCount ?? 0,
+          totalInvoiced: fmtMoney(totalInvoiced),
+          totalPaid: fmtMoney(totalPaid),
+          openInvoicesBalance: fmtMoney(openInvoicesBalance),
+          overpaidAmount: fmtMoney(overpaidAmount),
+          netBalance: fmtMoney(netBalance),
+        };
+      });
+
+      rows.sort((a, b) => {
+        const diff = Number(b.openInvoicesBalance) - Number(a.openInvoicesBalance);
+        if (Math.abs(diff) > 0.0001) return diff;
+        return a.name.localeCompare(b.name);
+      });
+
+      const totalsMap = new Map<
+        string,
+        {
+          customerCount: number;
+          customersWithBalance: number;
+          invoiceCount: number;
+          openInvoiceCount: number;
+          totalInvoiced: Prisma.Decimal;
+          totalPaid: Prisma.Decimal;
+          openInvoicesBalance: Prisma.Decimal;
+          overpaidAmount: Prisma.Decimal;
+          netBalance: Prisma.Decimal;
+        }
+      >();
+
+      for (const r of rows) {
+        const invAmt = D(r.totalInvoiced);
+        const paidAmt = D(r.totalPaid);
+        const openBal = D(r.openInvoicesBalance);
+        const overAmt = D(r.overpaidAmount);
+        const netAmt = D(r.netBalance);
+        const hasBal = openBal.gt(ZERO) || overAmt.gt(ZERO);
+
+        const cur = totalsMap.get(r.currency);
+        if (cur) {
+          cur.customerCount += 1;
+          if (hasBal) cur.customersWithBalance += 1;
+          cur.invoiceCount += r.invoiceCount;
+          cur.openInvoiceCount += r.openInvoiceCount;
+          cur.totalInvoiced = cur.totalInvoiced.add(invAmt);
+          cur.totalPaid = cur.totalPaid.add(paidAmt);
+          cur.openInvoicesBalance = cur.openInvoicesBalance.add(openBal);
+          cur.overpaidAmount = cur.overpaidAmount.add(overAmt);
+          cur.netBalance = cur.netBalance.add(netAmt);
+        } else {
+          totalsMap.set(r.currency, {
+            customerCount: 1,
+            customersWithBalance: hasBal ? 1 : 0,
+            invoiceCount: r.invoiceCount,
+            openInvoiceCount: r.openInvoiceCount,
+            totalInvoiced: invAmt,
+            totalPaid: paidAmt,
+            openInvoicesBalance: openBal,
+            overpaidAmount: overAmt,
+            netBalance: netAmt,
+          });
+        }
+      }
+
+      const totalsByCurrency = [...totalsMap.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, agg]) => ({
+          currency,
+          customerCount: agg.customerCount,
+          customersWithBalance: agg.customersWithBalance,
+          invoiceCount: agg.invoiceCount,
+          openInvoiceCount: agg.openInvoiceCount,
+          totalInvoiced: fmtMoney(agg.totalInvoiced),
+          totalPaid: fmtMoney(agg.totalPaid),
+          openInvoicesBalance: fmtMoney(agg.openInvoicesBalance),
+          overpaidAmount: fmtMoney(agg.overpaidAmount),
+          netBalance: fmtMoney(agg.netBalance),
+        }));
+
+      return { customers: rows, totalsByCurrency };
+    });
+  }
 }

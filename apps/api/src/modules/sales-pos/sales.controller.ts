@@ -240,6 +240,11 @@ export class SalesController {
 
   // ---------------------------------------------------------------- Invoice Payments (Receivables)
 
+  @Get('customers/balances') @RequirePermissions('sales.view')
+  async customerBalances(@CurrentContext() ctx: RequestContext) {
+    return new Result(await this.sales.customerBalances(ctx), 'Customer receivable balances');
+  }
+
   @Get('payments') @RequirePermissions('sales.view')
   listPayments(@CurrentContext() ctx: RequestContext, @Query() q: ListSalesPaymentsDto) {
     return this.sales.listPayments(ctx, q);

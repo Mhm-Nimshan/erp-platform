@@ -424,6 +424,41 @@ export interface SalesPayment {
   updatedAt: string;
 }
 
+export interface CustomerBalanceRow {
+  customerId: string;
+  customerCode: string;
+  name: string;
+  phone: string | null;
+  status: string;
+  currency: string;
+  creditLimit: string;
+  invoiceCount: number;
+  openInvoiceCount: number;
+  totalInvoiced: string;
+  totalPaid: string;
+  openInvoicesBalance: string;
+  overpaidAmount: string;
+  netBalance: string;
+}
+
+export interface CustomerBalanceCurrencyTotal {
+  currency: string;
+  customerCount: number;
+  customersWithBalance: number;
+  invoiceCount: number;
+  openInvoiceCount: number;
+  totalInvoiced: string;
+  totalPaid: string;
+  openInvoicesBalance: string;
+  overpaidAmount: string;
+  netBalance: string;
+}
+
+export interface CustomerBalancesSummary {
+  customers: CustomerBalanceRow[];
+  totalsByCurrency: CustomerBalanceCurrencyTotal[];
+}
+
 export interface FlatVariantOption {
   variantId: string;
   sku: string;
