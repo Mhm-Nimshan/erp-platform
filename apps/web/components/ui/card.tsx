@@ -34,7 +34,7 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   active: 'success', approved: 'success', pending: 'warning', pending_approval: 'warning', rejected: 'danger', cancelled: 'neutral', suspended: 'warning',
   resigned: 'neutral', terminated: 'danger', disabled: 'danger', inactive: 'neutral',
   draft: 'neutral', open: 'info', closed: 'neutral', on_hold: 'warning', filled: 'success', hired: 'success',
-  posted: 'success', paid: 'success', confirmed: 'info', sent: 'info', won: 'success', lost: 'danger', converted: 'success',
+  posted: 'success', paid: 'success', overpaid: 'warning', confirmed: 'info', sent: 'info', won: 'success', lost: 'danger', converted: 'success',
   completed: 'success', achieved: 'success', in_progress: 'info', planning: 'neutral',
   in_transit: 'warning', received: 'success', partially_received: 'warning', partially_delivered: 'warning', delivered: 'success',
   issued: 'info', partially_paid: 'warning', voided: 'danger', refunded: 'danger', partially_refunded: 'warning',

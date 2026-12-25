@@ -160,6 +160,15 @@ export function GrnInvoicesTab() {
     placeholderData: (prev) => prev,
   });
 
+  const invDetailPayments = useQuery({
+    queryKey: ['procurement', 'payments', 'by-invoice', matchDetailInv?.id],
+    queryFn: () =>
+      apiRequest<SupplierPayment[], PageMeta>('/procurement/payments', {
+        query: { supplierInvoiceId: matchDetailInv!.id, pageSize: 50, sort: '-paymentDate' },
+      }),
+    enabled: Boolean(matchDetailInv),
+  });
+
   const retList = useQuery({
     queryKey: ['procurement', 'returns', retQuery, retStatus],
     queryFn: () =>
@@ -426,7 +435,21 @@ export function GrnInvoicesTab() {
   ];
 
   const invColumns: Column<SupplierInvoice>[] = [
-    { key: 'no', header: 'Invoice #', sortKey: 'invoiceNo', cell: (i) => <span className="font-mono text-xs">{i.invoiceNo}</span> },
+    {
+      key: 'no',
+      header: 'Invoice #',
+      sortKey: 'invoiceNo',
+      cell: (i) => (
+        <button
+          type="button"
+          className="cursor-pointer font-mono text-xs font-medium text-primary hover:underline"
+          onClick={() => setMatchDetailInv(i)}
+          title="View invoice details"
+        >
+          {i.invoiceNo}
+        </button>
+      ),
+    },
     { key: 'ref', header: 'Supplier ref', sortKey: 'supplierRef', cell: (i) => <span className="font-mono text-xs">{i.supplierRef}</span> },
     { key: 'sup', header: 'Supplier', cell: (i) => i.supplier.name },
     { key: 'po', header: 'PO #', cell: (i) => i.purchaseOrder?.poNo ?? '-' },
@@ -443,31 +466,52 @@ export function GrnInvoicesTab() {
     {
       key: 'balance',
       header: 'Paid / Balance',
-      cell: (i) => (
-        <div className="font-mono text-xs">
-          <div>Paid: {formatDecimal(i.paidAmount)}</div>
-          <div className="text-muted-foreground">Bal: {formatDecimal(i.balanceDue)}</div>
-        </div>
-      ),
+      cell: (i) => {
+        const overpaidAmt = Math.max(0, Number(i.paidAmount) - Number(i.totalAmount));
+        const isOverpaid = Boolean(i.isOverpaid) || overpaidAmt > 0.0001;
+        return (
+          <div className="font-mono text-xs">
+            <div>Paid: {formatDecimal(i.paidAmount)}</div>
+            {isOverpaid ? (
+              <div className="font-medium text-warning">Overpaid: {formatDecimal(i.overpaidAmount ?? overpaidAmt.toFixed(2))}</div>
+            ) : (
+              <div className="text-muted-foreground">Bal: {formatDecimal(i.balanceDue)}</div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'match',
       header: '3-Way Match',
       sortKey: 'matchStatus',
       cell: (i) => (
-        <button type="button" className="cursor-pointer" onClick={() => setMatchDetailInv(i)} title="View 3-way match breakdown">
+        <button type="button" className="cursor-pointer" onClick={() => setMatchDetailInv(i)} title="View invoice & 3-way match details">
           <StatusBadge status={i.matchStatus} />
         </button>
       ),
     },
-    { key: 'status', header: 'Status', sortKey: 'status', cell: (i) => <StatusBadge status={i.status} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      sortKey: 'status',
+      cell: (i) => {
+        const isOverpaid = Boolean(i.isOverpaid) || Number(i.paidAmount) - Number(i.totalAmount) > 0.0001;
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusBadge status={i.status} />
+            {isOverpaid ? <StatusBadge status="overpaid" /> : null}
+          </div>
+        );
+      },
+    },
     {
       key: 'actions',
       header: 'Actions',
       className: 'text-right',
       cell: (i) => (
         <div className="flex justify-end gap-1">
-          <Button variant="ghost" size="sm" aria-label={`Match details for ${i.invoiceNo}`} onClick={() => setMatchDetailInv(i)}>
+          <Button variant="ghost" size="sm" aria-label={`View invoice details for ${i.invoiceNo}`} title="View invoice details" onClick={() => setMatchDetailInv(i)}>
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
           {i.status === 'draft' && canManageInv ? (
@@ -897,58 +941,198 @@ export function GrnInvoicesTab() {
       {/* 3-Way Match Breakdown Dialog */}
       <Dialog open={!!matchDetailInv} onOpenChange={(o) => !o && setMatchDetailInv(null)}>
         <DialogContent
-          title={matchDetailInv ? `3-Way Match — ${matchDetailInv.invoiceNo}` : '3-Way Match'}
-          description={matchDetailInv ? `Supplier Ref: ${matchDetailInv.supplierRef}` : undefined}
-          className="max-w-2xl"
+          title={matchDetailInv ? `Invoice Details — ${matchDetailInv.invoiceNo}` : 'Invoice Details'}
+          description={matchDetailInv ? `${matchDetailInv.supplier.name} · Ref: ${matchDetailInv.supplierRef}` : undefined}
+          className="max-w-3xl"
         >
-          {matchDetailInv ? (
-            <div className="space-y-3 text-sm">
-              <div className="flex items-center gap-2">
-                <span>Match status:</span>
-                <StatusBadge status={matchDetailInv.matchStatus} />
-                {matchDetailInv.matchDetails?.tolerancePercent ? (
-                  <span className="text-xs text-muted-foreground">(Tolerance: {matchDetailInv.matchDetails.tolerancePercent}%)</span>
+          {matchDetailInv ? (() => {
+            const overpaidAmt = Math.max(0, Number(matchDetailInv.paidAmount) - Number(matchDetailInv.totalAmount));
+            const isOverpaid = Boolean(matchDetailInv.isOverpaid) || overpaidAmt > 0.0001;
+            const balAmt = Math.max(0, Number(matchDetailInv.totalAmount) - Number(matchDetailInv.paidAmount));
+            const payments = invDetailPayments.data?.data ?? [];
+            return (
+              <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-1 text-sm">
+                {/* Metadata */}
+                <div className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="text-muted-foreground">Supplier:</span>
+                    <p className="font-medium">{matchDetailInv.supplier.supplierNo} — {matchDetailInv.supplier.name}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Supplier Ref / PO #:</span>
+                    <p className="font-mono font-medium">{matchDetailInv.supplierRef} {matchDetailInv.purchaseOrder ? `· ${matchDetailInv.purchaseOrder.poNo}` : ''}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Status:</span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                      <StatusBadge status={matchDetailInv.status} />
+                      {isOverpaid ? <StatusBadge status="overpaid" /> : null}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Invoice Date:</span>
+                    <p className="font-medium">{formatDate(matchDetailInv.invoiceDate)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Due Date:</span>
+                    <p className="font-medium">{formatDate(matchDetailInv.dueDate)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">3-Way Match:</span>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <StatusBadge status={matchDetailInv.matchStatus} />
+                      {matchDetailInv.matchDetails?.tolerancePercent ? (
+                        <span className="text-muted-foreground">({matchDetailInv.matchDetails.tolerancePercent}%)</span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Totals summary */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Subtotal</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.subtotal)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Tax</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.taxAmount)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Total</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.totalAmount)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Paid</p>
+                    <p className="font-mono text-xs font-semibold text-success">{matchDetailInv.currency} {formatDecimal(matchDetailInv.paidAmount)}</p>
+                  </div>
+                  {isOverpaid ? (
+                    <div className="rounded-md border border-warning/40 bg-warning/10 p-2.5">
+                      <p className="text-[11px] uppercase text-warning">Overpaid</p>
+                      <p className="font-mono text-xs font-semibold text-warning">
+                        {matchDetailInv.currency} {formatDecimal(matchDetailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-md border border-border p-2.5">
+                      <p className="text-[11px] uppercase text-muted-foreground">Balance Due</p>
+                      <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(balAmt.toFixed(2))}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Invoice Lines */}
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Invoice Lines ({matchDetailInv.lines.length})</h4>
+                  <div className="overflow-x-auto rounded-md border border-border">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                          <th className="px-2 py-2">Description</th>
+                          <th className="px-2 py-2 text-right">Qty</th>
+                          <th className="px-2 py-2 text-right">Unit Cost</th>
+                          <th className="px-2 py-2 text-right">Tax %</th>
+                          <th className="px-2 py-2 text-right">Line Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matchDetailInv.lines.map((l) => (
+                          <tr key={l.id} className="border-b border-border last:border-0">
+                            <td className="px-2 py-2 font-medium">{l.description}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.qty)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.unitCost)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.taxRate)}%</td>
+                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(l.lineTotal)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Payments */}
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Payments ({invDetailPayments.isLoading ? '...' : payments.length})
+                  </h4>
+                  {payments.length > 0 ? (
+                    <div className="overflow-x-auto rounded-md border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                            <th className="px-2 py-2">Payment #</th>
+                            <th className="px-2 py-2">Date</th>
+                            <th className="px-2 py-2">Method</th>
+                            <th className="px-2 py-2">Reference</th>
+                            <th className="px-2 py-2 text-right">Amount</th>
+                            <th className="px-2 py-2">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {payments.map((p) => (
+                            <tr key={p.id} className="border-b border-border last:border-0">
+                              <td className="px-2 py-2 font-mono">{p.paymentNo}</td>
+                              <td className="px-2 py-2">{formatDate(p.paymentDate)}</td>
+                              <td className="px-2 py-2">{humanize(p.method)}</td>
+                              <td className="px-2 py-2 font-mono">{p.reference || p.chequeNo || '-'}</td>
+                              <td className="px-2 py-2 text-right font-mono font-medium">
+                                {p.currency} {formatDecimal(p.amount)}
+                              </td>
+                              <td className="px-2 py-2"><StatusBadge status={p.status} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {invDetailPayments.isLoading ? 'Loading payments...' : 'No payments recorded for this invoice yet.'}
+                    </p>
+                  )}
+                </div>
+
+                {/* 3-Way Match Breakdown */}
+                {matchDetailInv.matchDetails?.lines && matchDetailInv.matchDetails.lines.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">3-Way Match Breakdown</h4>
+                    <div className="overflow-x-auto rounded-md border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                            <th className="px-2 py-2">Line</th>
+                            <th className="px-2 py-2">PO Qty / Cost</th>
+                            <th className="px-2 py-2">GRN Qty</th>
+                            <th className="px-2 py-2">Inv Qty / Cost</th>
+                            <th className="px-2 py-2">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {matchDetailInv.matchDetails.lines.map((ml, idx) => (
+                            <tr key={idx} className="border-b border-border last:border-0">
+                              <td className="px-2 py-2">
+                                <p className="font-medium">{ml.description}</p>
+                                {ml.reasons.length > 0 ? <p className="text-destructive">{ml.reasons.join(', ')}</p> : null}
+                              </td>
+                              <td className="px-2 py-2 font-mono">
+                                {ml.poOrderedQty ? `${formatDecimal(ml.poOrderedQty)} @ ${formatDecimal(ml.poUnitCost)}` : '-'}
+                              </td>
+                              <td className="px-2 py-2 font-mono">{ml.grnReceivedQty ? formatDecimal(ml.grnReceivedQty) : '-'}</td>
+                              <td className="px-2 py-2 font-mono">
+                                {formatDecimal(ml.invoicedQty)} @ {formatDecimal(ml.invoicedUnitCost)}
+                              </td>
+                              <td className="px-2 py-2">
+                                <StatusBadge status={ml.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 ) : null}
               </div>
-              {matchDetailInv.matchDetails?.lines && matchDetailInv.matchDetails.lines.length > 0 ? (
-                <div className="overflow-x-auto rounded-md border border-border">
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
-                        <th className="px-2 py-2">Line</th>
-                        <th className="px-2 py-2">PO Qty / Cost</th>
-                        <th className="px-2 py-2">GRN Qty</th>
-                        <th className="px-2 py-2">Inv Qty / Cost</th>
-                        <th className="px-2 py-2">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {matchDetailInv.matchDetails.lines.map((ml, idx) => (
-                        <tr key={idx} className="border-b border-border last:border-0">
-                          <td className="px-2 py-2">
-                            <p className="font-medium">{ml.description}</p>
-                            {ml.reasons.length > 0 ? <p className="text-destructive">{ml.reasons.join(', ')}</p> : null}
-                          </td>
-                          <td className="px-2 py-2 font-mono">
-                            {ml.poOrderedQty ? `${formatDecimal(ml.poOrderedQty)} @ ${formatDecimal(ml.poUnitCost)}` : '-'}
-                          </td>
-                          <td className="px-2 py-2 font-mono">{ml.grnReceivedQty ? formatDecimal(ml.grnReceivedQty) : '-'}</td>
-                          <td className="px-2 py-2 font-mono">
-                            {formatDecimal(ml.invoicedQty)} @ {formatDecimal(ml.invoicedUnitCost)}
-                          </td>
-                          <td className="px-2 py-2">
-                            <StatusBadge status={ml.status} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-muted-foreground">No PO linked — 3-way matching is not applicable.</p>
-              )}
-            </div>
-          ) : null}
+            );
+          })() : null}
         </DialogContent>
       </Dialog>
 

@@ -332,6 +332,8 @@ export interface SupplierInvoice {
   totalAmount: string;
   paidAmount: string;
   balanceDue: string;
+  overpaidAmount?: string;
+  isOverpaid?: boolean;
   matchStatus: MatchStatus;
   matchDetails: ThreeWayMatchDetails | null;
   status: InvoiceStatus;

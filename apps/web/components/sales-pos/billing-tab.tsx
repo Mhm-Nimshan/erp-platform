@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CreditCard, FileCheck2, FileMinus2, Plus, XCircle } from 'lucide-react';
+import { CreditCard, Eye, FileCheck2, FileMinus2, Plus, XCircle } from 'lucide-react';
 import * as React from 'react';
 import type { CrmCustomerBrief } from '@/components/crm/types';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
@@ -380,6 +380,7 @@ export function BillingTab() {
   const [cnQuery, setCnQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
 
   const [createInvOpen, setCreateInvOpen] = React.useState(false);
+  const [detailInv, setDetailInv] = React.useState<SalesInvoice | null>(null);
   const [creditNoteInvoice, setCreditNoteInvoice] = React.useState<SalesInvoice | null>(null);
   const [payInv, setPayInv] = React.useState<SalesInvoice | null>(null);
   const [payAmount, setPayAmount] = React.useState('');
@@ -429,8 +430,19 @@ export function BillingTab() {
 
   const customers = useQuery({
     queryKey: ['sales', 'customers', 'active'],
-    enabled: canCustomers && canInvoicesManage,
+    enabled: canCustomers && (canInvoicesManage || Boolean(detailInv)),
     queryFn: async () => (await listOf<CrmCustomerBrief>('/crm/customers', { status: 'active', pageSize: 100 })).items,
+  });
+
+  const customerMap = React.useMemo(() => new Map((customers.data ?? []).map((c) => [c.id, c])), [customers.data]);
+
+  const invDetailPayments = useQuery({
+    queryKey: ['sales', 'payments', 'by-invoice', detailInv?.id],
+    queryFn: () =>
+      apiRequest<SalesPayment[], PageMeta>('/sales/payments', {
+        query: { salesInvoiceId: detailInv!.id, pageSize: 50, sort: '-paymentDate' },
+      }),
+    enabled: Boolean(detailInv),
   });
 
   const orders = useQuery({
@@ -500,7 +512,21 @@ export function BillingTab() {
   ];
 
   const invColumns: Column<SalesInvoice>[] = [
-    { key: 'invoiceNo', header: 'Invoice #', sortKey: 'invoiceNo', cell: (i) => <span className="font-mono text-xs font-medium">{i.invoiceNo}</span> },
+    {
+      key: 'invoiceNo',
+      header: 'Invoice #',
+      sortKey: 'invoiceNo',
+      cell: (i) => (
+        <button
+          type="button"
+          className="cursor-pointer font-mono text-xs font-medium text-primary hover:underline"
+          onClick={() => setDetailInv(i)}
+          title="View invoice details"
+        >
+          {i.invoiceNo}
+        </button>
+      ),
+    },
     {
       key: 'dates',
       header: 'Invoice / Due',
@@ -517,26 +543,50 @@ export function BillingTab() {
       sortKey: 'totalAmount',
       className: 'text-right',
       cell: (i) => {
+        const overpaidAmt = Math.max(0, Number(i.paidAmount) - Number(i.totalAmount));
+        const isOverpaid = Boolean(i.isOverpaid) || overpaidAmt > 0.0001;
         const bal = i.balanceDue ?? Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)).toFixed(2);
         return (
           <div className="font-mono text-xs">
             <p className="font-semibold">
               {formatDecimal(i.totalAmount)} {i.currency}
             </p>
-            <p className="text-muted-foreground">
-              Paid {formatDecimal(i.paidAmount)} · Bal {formatDecimal(bal)}
-            </p>
+            {isOverpaid ? (
+              <p className="font-medium text-warning">
+                Paid {formatDecimal(i.paidAmount)} · Overpaid {formatDecimal(i.overpaidAmount ?? overpaidAmt.toFixed(2))}
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                Paid {formatDecimal(i.paidAmount)} · Bal {formatDecimal(bal)}
+              </p>
+            )}
           </div>
         );
       },
     },
-    { key: 'status', header: 'Status', sortKey: 'status', cell: (i) => <StatusBadge status={i.status} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      sortKey: 'status',
+      cell: (i) => {
+        const isOverpaid = Boolean(i.isOverpaid) || Number(i.paidAmount) - Number(i.totalAmount) > 0.0001;
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusBadge status={i.status} />
+            {isOverpaid ? <StatusBadge status="overpaid" /> : null}
+          </div>
+        );
+      },
+    },
     {
       key: 'actions',
       header: '',
       className: 'text-right',
       cell: (i) => (
         <div className="flex justify-end gap-1">
+          <Button size="sm" variant="ghost" aria-label={`View invoice details for ${i.invoiceNo}`} title="View invoice details" onClick={() => setDetailInv(i)}>
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
           {canInvoicesManage && i.status === 'draft' ? (
             <>
               <Button size="sm" variant="secondary" onClick={() => void handleInvoiceAction(i, 'issue')}>
@@ -721,6 +771,186 @@ export function BillingTab() {
           onOpenChange={(o) => !o && setCreditNoteInvoice(null)}
         />
       ) : null}
+
+      {/* Sales Invoice Details Dialog */}
+      <Dialog open={Boolean(detailInv)} onOpenChange={(o) => !o && setDetailInv(null)}>
+        <DialogContent
+          className="max-w-3xl"
+          title={detailInv ? `Invoice Details — ${detailInv.invoiceNo}` : 'Invoice Details'}
+          description={
+            detailInv
+              ? (() => {
+                  const cust = customerMap.get(detailInv.customerId);
+                  return cust ? `${cust.customerCode} — ${cust.name}` : `Customer ID: ${detailInv.customerId}`;
+                })()
+              : undefined
+          }
+        >
+          {detailInv ? (() => {
+            const overpaidAmt = Math.max(0, Number(detailInv.paidAmount) - Number(detailInv.totalAmount));
+            const isOverpaid = Boolean(detailInv.isOverpaid) || overpaidAmt > 0.0001;
+            const balAmt = Math.max(0, Number(detailInv.totalAmount) - Number(detailInv.paidAmount));
+            const payments = invDetailPayments.data?.data ?? [];
+            const cust = customerMap.get(detailInv.customerId);
+            return (
+              <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-1 text-sm">
+                {/* Metadata */}
+                <div className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="text-muted-foreground">Customer:</span>
+                    <p className="font-medium">{cust ? `${cust.customerCode} — ${cust.name}` : detailInv.customerId.slice(0, 8)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Invoice / Due Date:</span>
+                    <p className="font-medium">{formatDate(detailInv.invoiceDate)} → {formatDate(detailInv.dueDate)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Status:</span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                      <StatusBadge status={detailInv.status} />
+                      {isOverpaid ? <StatusBadge status="overpaid" /> : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Totals summary */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Subtotal</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.subtotal)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Tax</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.taxAmount)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Total</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.totalAmount)}</p>
+                  </div>
+                  <div className="rounded-md border border-border p-2.5">
+                    <p className="text-[11px] uppercase text-muted-foreground">Paid</p>
+                    <p className="font-mono text-xs font-semibold text-success">{detailInv.currency} {formatDecimal(detailInv.paidAmount)}</p>
+                  </div>
+                  {isOverpaid ? (
+                    <div className="rounded-md border border-warning/40 bg-warning/10 p-2.5">
+                      <p className="text-[11px] uppercase text-warning">Overpaid</p>
+                      <p className="font-mono text-xs font-semibold text-warning">
+                        {detailInv.currency} {formatDecimal(detailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-md border border-border p-2.5">
+                      <p className="text-[11px] uppercase text-muted-foreground">Balance Due</p>
+                      <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(balAmt.toFixed(2))}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Invoice Lines */}
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Invoice Lines ({detailInv.lines.length})</h4>
+                  <div className="overflow-x-auto rounded-md border border-border">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                          <th className="px-2 py-2">Description</th>
+                          <th className="px-2 py-2 text-right">Qty</th>
+                          <th className="px-2 py-2 text-right">Unit Price</th>
+                          <th className="px-2 py-2 text-right">Tax %</th>
+                          <th className="px-2 py-2 text-right">Line Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detailInv.lines.map((l) => (
+                          <tr key={l.id} className="border-b border-border last:border-0">
+                            <td className="px-2 py-2 font-medium">{l.description}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.qty)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.unitPrice)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.taxRate)}%</td>
+                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(l.lineTotal)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Payments Received */}
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Payments Received ({invDetailPayments.isLoading ? '...' : payments.length})
+                  </h4>
+                  {payments.length > 0 ? (
+                    <div className="overflow-x-auto rounded-md border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                            <th className="px-2 py-2">Receipt #</th>
+                            <th className="px-2 py-2">Date</th>
+                            <th className="px-2 py-2">Method</th>
+                            <th className="px-2 py-2">Reference</th>
+                            <th className="px-2 py-2 text-right">Amount</th>
+                            <th className="px-2 py-2">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {payments.map((p) => (
+                            <tr key={p.id} className="border-b border-border last:border-0">
+                              <td className="px-2 py-2 font-mono">{p.paymentNo}</td>
+                              <td className="px-2 py-2">{formatDate(p.paymentDate)}</td>
+                              <td className="px-2 py-2">{humanize(p.method)}</td>
+                              <td className="px-2 py-2 font-mono">{p.reference || p.chequeNo || '-'}</td>
+                              <td className="px-2 py-2 text-right font-mono font-medium">
+                                {p.currency} {formatDecimal(p.amount)}
+                              </td>
+                              <td className="px-2 py-2"><StatusBadge status={p.status} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {invDetailPayments.isLoading ? 'Loading payments...' : 'No payments received for this invoice yet.'}
+                    </p>
+                  )}
+                </div>
+
+                {/* Credit Notes */}
+                {detailInv.creditNotes.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Credit Notes ({detailInv.creditNotes.length})
+                    </h4>
+                    <div className="overflow-x-auto rounded-md border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-left uppercase text-muted-foreground">
+                            <th className="px-2 py-2">Credit #</th>
+                            <th className="px-2 py-2">Date</th>
+                            <th className="px-2 py-2">Reason</th>
+                            <th className="px-2 py-2 text-right">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detailInv.creditNotes.map((cn) => (
+                            <tr key={cn.id} className="border-b border-border last:border-0">
+                              <td className="px-2 py-2 font-mono">{cn.creditNo}</td>
+                              <td className="px-2 py-2">{formatDate(cn.creditDate)}</td>
+                              <td className="px-2 py-2">{cn.reason}</td>
+                              <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(cn.totalAmount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })() : null}
+        </DialogContent>
+      </Dialog>
 
       {/* Receive Payment Dialog */}
       <Dialog open={Boolean(payInv)} onOpenChange={(o) => !o && setPayInv(null)}>

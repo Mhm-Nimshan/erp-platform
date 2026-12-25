@@ -430,9 +430,9 @@ export function ChequeListEditor({
             {formatDecimal(total.toFixed(2))}
           </span>
           {exceeds && maxBalance !== undefined && maxBalance !== null ? (
-            <span className="text-destructive">
-              (exceeds balance {currency ? `${currency} ` : ''}
-              {formatDecimal(maxBalance.toFixed(2))})
+            <span className="text-warning">
+              (overpaid by {currency ? `${currency} ` : ''}
+              {formatDecimal((total - maxBalance).toFixed(2))})
             </span>
           ) : null}
         </div>
