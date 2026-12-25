@@ -201,6 +201,18 @@ export function SalesPaymentsTab() {
     [balanceSearch, onlyWithBalance, filteredCustomerBalances, overallTotals],
   );
 
+  const openInvoices = useQuery({
+    queryKey: ['sales', 'invoices', 'receivable-lookup'],
+    enabled: canView,
+    queryFn: async () => {
+      const [issued, partial] = await Promise.all([
+        listOf<SalesInvoice>('/sales/invoices', { pageSize: 100, status: 'issued', sort: '-createdAt' }),
+        listOf<SalesInvoice>('/sales/invoices', { pageSize: 100, status: 'partially_paid', sort: '-createdAt' }),
+      ]);
+      return [...partial.items, ...issued.items];
+    },
+  });
+
   const openReceiveForCustomer = (customerId: string) => {
     const customerOpen = (openInvoices.data ?? []).find((inv) => inv.customerId === customerId) ?? null;
     const today = todayIso();
@@ -222,18 +234,6 @@ export function SalesPaymentsTab() {
     }
     setOpen(true);
   };
-
-  const openInvoices = useQuery({
-    queryKey: ['sales', 'invoices', 'receivable-lookup'],
-    enabled: canView,
-    queryFn: async () => {
-      const [issued, partial] = await Promise.all([
-        listOf<SalesInvoice>('/sales/invoices', { pageSize: 100, status: 'issued', sort: '-createdAt' }),
-        listOf<SalesInvoice>('/sales/invoices', { pageSize: 100, status: 'partially_paid', sort: '-createdAt' }),
-      ]);
-      return [...partial.items, ...issued.items];
-    },
-  });
 
   const selectedInvoice = React.useMemo(
     () => (openInvoices.data ?? []).find((inv) => inv.id === invoiceId) ?? null,
