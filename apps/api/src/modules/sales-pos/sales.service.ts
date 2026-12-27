@@ -2508,7 +2508,25 @@ export class SalesService {
       throw invalid('from', 'from date cannot be after to date');
     }
 
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+    const safeIsoDate = (d: Date | null | undefined): string => {
+      if (!d || Number.isNaN(d.getTime())) return '';
+      return d.toISOString().slice(0, 10);
+    };
+    const safeIsoDateNullable = (d: Date | null | undefined): string | null => {
+      if (!d || Number.isNaN(d.getTime())) return null;
+      return d.toISOString().slice(0, 10);
+    };
+    const safeIsoTimestamp = (d: Date | null | undefined): string => {
+      if (!d || Number.isNaN(d.getTime())) return '';
+      return d.toISOString();
+    };
+    const chunkIds = (ids: string[], size = 500): string[][] => {
+      const out: string[][] = [];
+      for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+      return out;
+    };
+
+    return this.prisma.withTenantRead(toTenant(ctx), async (tx) => {
       const [company, customer] = await Promise.all([
         tx.company.findUnique({ where: { id: ctx.companyId }, select: { baseCurrency: true } }),
         tx.crmCustomer.findFirst({
@@ -2535,9 +2553,17 @@ export class SalesService {
             ...branchScope(ctx),
             status: { in: ['issued', 'partially_paid', 'paid'] },
           },
-          include: {
-            lines: { select: { qty: true } },
-            salesOrder: { select: { orderNo: true, salesRepId: true } },
+          select: {
+            id: true,
+            invoiceNo: true,
+            salesOrderId: true,
+            invoiceDate: true,
+            currency: true,
+            totalAmount: true,
+            paidAmount: true,
+            status: true,
+            salesRepId: true,
+            createdAt: true,
           },
           orderBy: [{ invoiceDate: 'asc' }, { createdAt: 'asc' }],
         }),
@@ -2547,8 +2573,15 @@ export class SalesService {
             customerId,
             ...branchScope(ctx),
           },
-          include: {
-            invoice: { select: { invoiceNo: true } },
+          select: {
+            id: true,
+            creditNo: true,
+            invoiceId: true,
+            creditDate: true,
+            reason: true,
+            totalAmount: true,
+            lines: true,
+            createdAt: true,
           },
           orderBy: [{ creditDate: 'asc' }, { createdAt: 'asc' }],
         }),
@@ -2558,17 +2591,86 @@ export class SalesService {
             customerId,
             ...branchScope(ctx),
           },
-          include: {
-            invoice: { select: { invoiceNo: true } },
+          select: {
+            id: true,
+            paymentNo: true,
+            salesInvoiceId: true,
+            paymentDate: true,
+            amount: true,
+            currency: true,
+            method: true,
+            reference: true,
+            bankName: true,
+            bankBranch: true,
+            chequeNo: true,
+            chequeDate: true,
+            chequeStatus: true,
+            notes: true,
+            status: true,
+            createdAt: true,
           },
           orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
         }),
       ]);
 
+      const invoiceIds = invoices.map((inv) => inv.id);
+      const invoiceNoMap = new Map<string, string>(invoices.map((inv) => [inv.id, inv.invoiceNo]));
+
+      const extraInvoiceIds = Array.from(
+        new Set([
+          ...creditNotes.map((cn) => cn.invoiceId),
+          ...payments.map((p) => p.salesInvoiceId),
+        ]),
+      ).filter((id) => Boolean(id) && !invoiceNoMap.has(id));
+
+      const orderIds = Array.from(
+        new Set(invoices.map((inv) => inv.salesOrderId).filter((id): id is string => Boolean(id))),
+      );
+
+      const [qtySumsList, extraInvoices, salesOrders] = await Promise.all([
+        invoiceIds.length > 0
+          ? Promise.all(
+              chunkIds(invoiceIds).map((batch) =>
+                tx.salesInvoiceLine.groupBy({
+                  by: ['invoiceId'],
+                  where: { companyId: ctx.companyId, invoiceId: { in: batch } },
+                  _sum: { qty: true },
+                }),
+              ),
+            ).then((chunks) => chunks.flat())
+          : Promise.resolve([]),
+        extraInvoiceIds.length > 0
+          ? Promise.all(
+              chunkIds(extraInvoiceIds).map((batch) =>
+                tx.salesInvoice.findMany({
+                  where: { companyId: ctx.companyId, id: { in: batch } },
+                  select: { id: true, invoiceNo: true },
+                }),
+              ),
+            ).then((chunks) => chunks.flat())
+          : Promise.resolve([]),
+        orderIds.length > 0
+          ? Promise.all(
+              chunkIds(orderIds).map((batch) =>
+                tx.salesOrder.findMany({
+                  where: { companyId: ctx.companyId, id: { in: batch } },
+                  select: { id: true, orderNo: true, salesRepId: true },
+                }),
+              ),
+            ).then((chunks) => chunks.flat())
+          : Promise.resolve([]),
+      ]);
+
+      for (const inv of extraInvoices) invoiceNoMap.set(inv.id, inv.invoiceNo);
+      const qtyByInvoice = new Map<string, Prisma.Decimal>(
+        qtySumsList.map((row) => [row.invoiceId, row._sum.qty ? D(row._sum.qty) : ZERO]),
+      );
+      const orderMap = new Map(salesOrders.map((o) => [o.id, o]));
+
       const repIds = Array.from(
         new Set(
           invoices
-            .map((inv) => inv.salesRepId ?? inv.salesOrder?.salesRepId ?? null)
+            .map((inv) => inv.salesRepId ?? (inv.salesOrderId ? orderMap.get(inv.salesOrderId)?.salesRepId : null) ?? null)
             .filter((id): id is string => Boolean(id)),
         ),
       );
@@ -2597,21 +2699,20 @@ export class SalesService {
       };
 
       const statementInvoices = invoices.map((inv) => {
-        let totalQty = ZERO;
-        for (const l of inv.lines) totalQty = totalQty.plus(D(l.qty));
-        const repId = inv.salesRepId ?? inv.salesOrder?.salesRepId ?? null;
+        const order = inv.salesOrderId ? orderMap.get(inv.salesOrderId) : undefined;
+        const repId = inv.salesRepId ?? order?.salesRepId ?? null;
         return {
           id: inv.id,
           invoiceNo: inv.invoiceNo,
-          orderNo: inv.salesOrder?.orderNo ?? null,
-          invoiceDate: isoDate(inv.invoiceDate)!,
+          orderNo: order?.orderNo ?? null,
+          invoiceDate: safeIsoDate(inv.invoiceDate),
           currency: inv.currency,
-          totalAmount: inv.totalAmount,
-          paidAmount: inv.paidAmount,
+          totalAmount: inv.totalAmount ?? ZERO,
+          paidAmount: inv.paidAmount ?? ZERO,
           status: inv.status,
           salesRepName: repId ? (repMap.get(repId) ?? null) : null,
-          totalQty,
-          createdAt: inv.createdAt.toISOString(),
+          totalQty: qtyByInvoice.get(inv.id) ?? ZERO,
+          createdAt: safeIsoTimestamp(inv.createdAt),
         };
       });
 
@@ -2619,32 +2720,32 @@ export class SalesService {
         id: cn.id,
         creditNo: cn.creditNo,
         invoiceId: cn.invoiceId,
-        invoiceNo: cn.invoice.invoiceNo,
-        creditDate: isoDate(cn.creditDate)!,
-        reason: cn.reason,
-        totalAmount: cn.totalAmount,
+        invoiceNo: invoiceNoMap.get(cn.invoiceId) ?? '',
+        creditDate: safeIsoDate(cn.creditDate),
+        reason: cn.reason ?? '',
+        totalAmount: cn.totalAmount ?? ZERO,
         totalQty: sumCreditNoteQty(cn.lines),
-        createdAt: cn.createdAt.toISOString(),
+        createdAt: safeIsoTimestamp(cn.createdAt),
       }));
 
       const statementPayments = payments.map((p) => ({
         id: p.id,
         paymentNo: p.paymentNo,
         salesInvoiceId: p.salesInvoiceId,
-        invoiceNo: p.invoice.invoiceNo,
-        paymentDate: isoDate(p.paymentDate)!,
-        amount: p.amount,
+        invoiceNo: invoiceNoMap.get(p.salesInvoiceId) ?? '',
+        paymentDate: safeIsoDate(p.paymentDate),
+        amount: p.amount ?? ZERO,
         currency: p.currency,
         method: p.method,
         reference: p.reference,
         bankName: p.bankName,
         bankBranch: p.bankBranch,
         chequeNo: p.chequeNo,
-        chequeDate: isoDate(p.chequeDate),
+        chequeDate: safeIsoDateNullable(p.chequeDate),
         chequeStatus: p.chequeStatus,
         notes: p.notes,
         status: p.status,
-        createdAt: p.createdAt.toISOString(),
+        createdAt: safeIsoTimestamp(p.createdAt),
       }));
 
       return buildCustomerStatement(customer, statementInvoices, statementCreditNotes, statementPayments, {
