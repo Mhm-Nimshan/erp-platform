@@ -459,6 +459,89 @@ export interface CustomerBalancesSummary {
   totalsByCurrency: CustomerBalanceCurrencyTotal[];
 }
 
+export type CustomerStatementEntryType = 'invoice' | 'credit_note' | 'payment' | 'returned_cheque';
+
+export interface CustomerStatementEntry {
+  id: string;
+  type: CustomerStatementEntryType;
+  date: string;
+  particulars: string;
+  note: string | null;
+  qty: string | null;
+  rcptNo: string | null;
+  debit: string;
+  credit: string;
+  balance: string;
+  invoiceNo: string | null;
+}
+
+export interface CustomerStatementOrderRow {
+  invoiceId: string;
+  date: string;
+  orderNo: string | null;
+  invoiceNo: string;
+  salesRepName: string | null;
+  status: string;
+  total: string;
+  creditNotes: string;
+  paid: string;
+  balance: string;
+}
+
+export interface CustomerStatementChequeRow {
+  paymentId: string;
+  date: string;
+  paymentNo: string;
+  invoiceNo: string;
+  chequeNo: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  chequeDate: string | null;
+  amount: string;
+  status: string;
+}
+
+export interface CustomerStatementReturnChequeRow {
+  paymentId: string;
+  date: string;
+  refNo: string;
+  invoiceNo: string;
+  customerName: string;
+  chequeNo: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  amount: string;
+  status: string;
+}
+
+export interface CustomerStatement {
+  customer: {
+    id: string;
+    customerCode: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    status: string;
+    currency: string;
+    creditLimit: string;
+  };
+  period: {
+    from: string | null;
+    to: string | null;
+  };
+  openingBalance: string;
+  totalDebit: string;
+  totalCredit: string;
+  closingBalance: string;
+  entries: CustomerStatementEntry[];
+  orders: CustomerStatementOrderRow[];
+  ordersTotalBalance: string;
+  cheques: CustomerStatementChequeRow[];
+  chequesTotalAmount: string;
+  returnedCheques: CustomerStatementReturnChequeRow[];
+  returnedChequesTotalAmount: string;
+}
+
 export interface FlatVariantOption {
   variantId: string;
   sku: string;

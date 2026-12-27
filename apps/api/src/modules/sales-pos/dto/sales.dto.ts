@@ -537,3 +537,11 @@ export class ListSalesPaymentsDto extends PageQueryDto {
   @IsOptional() @IsIn(CHEQUE_STATUSES)
   chequeStatus?: ChequeStatus;
 }
+
+export class CustomerStatementQueryDto {
+  @IsOptional() @Matches(DATE_RE, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @IsOptional() @Matches(DATE_RE, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+}

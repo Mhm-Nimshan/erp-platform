@@ -12,6 +12,7 @@ import {
   CreateQuotationDto,
   CreateSalesOrderDto,
   CreateSalesPaymentDto,
+  CustomerStatementQueryDto,
   IssueInvoiceDto,
   ListCreditNotesDto,
   ListDeliveriesDto,
@@ -243,6 +244,15 @@ export class SalesController {
   @Get('customers/balances') @RequirePermissions('sales.view')
   async customerBalances(@CurrentContext() ctx: RequestContext) {
     return new Result(await this.sales.customerBalances(ctx), 'Customer receivable balances');
+  }
+
+  @Get('customers/:customerId/statement') @RequirePermissions('sales.view')
+  async customerStatement(
+    @CurrentContext() ctx: RequestContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Query() q: CustomerStatementQueryDto,
+  ) {
+    return new Result(await this.sales.customerStatement(ctx, customerId, q), 'Customer statement');
   }
 
   @Get('payments') @RequirePermissions('sales.view')

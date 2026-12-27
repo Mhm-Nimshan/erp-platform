@@ -1,4 +1,5 @@
 import {
+  buildCustomerStatement,
   calculateCommission,
   calculateDocumentTotals,
   calculateLine,
@@ -236,6 +237,172 @@ describe('sales-pos.logic', () => {
       expect(gamma.totalPaid).toBe('7000.0000');
       expect(gamma.openInvoicesBalance).toBe('8000.0000');
       expect(gamma.netBalance).toBe('8000.0000');
+    });
+  });
+
+  describe('buildCustomerStatement', () => {
+    const customer = {
+      id: 'c1',
+      customerCode: 'CUST-0001',
+      name: 'Acme Traders',
+      phone: '0771234567',
+      email: 'acme@example.com',
+      status: 'active',
+      currency: 'LKR',
+      creditLimit: '500000',
+    };
+
+    const invoices = [
+      {
+        id: 'inv1',
+        invoiceNo: 'INV-001',
+        orderNo: 'SO-001',
+        invoiceDate: '2026-01-10',
+        currency: 'LKR',
+        totalAmount: '100000',
+        paidAmount: '40000',
+        status: 'partially_paid',
+        salesRepName: 'Kasun Perera',
+        totalQty: '10',
+        createdAt: '2026-01-10T09:00:00.000Z',
+      },
+      {
+        id: 'inv2',
+        invoiceNo: 'INV-002',
+        orderNo: 'SO-002',
+        invoiceDate: '2026-02-05',
+        currency: 'LKR',
+        totalAmount: '50000',
+        paidAmount: '20000',
+        status: 'partially_paid',
+        salesRepName: 'Nimal Silva',
+        totalQty: '5',
+        createdAt: '2026-02-05T10:00:00.000Z',
+      },
+    ];
+
+    const creditNotes = [
+      {
+        id: 'cn1',
+        creditNo: 'CN-001',
+        invoiceId: 'inv2',
+        invoiceNo: 'INV-002',
+        creditDate: '2026-02-08',
+        reason: 'Damaged items returned',
+        totalAmount: '5000',
+        totalQty: '1',
+        createdAt: '2026-02-08T11:00:00.000Z',
+      },
+    ];
+
+    const payments = [
+      {
+        id: 'p1',
+        paymentNo: 'RCP-001',
+        salesInvoiceId: 'inv1',
+        invoiceNo: 'INV-001',
+        paymentDate: '2026-01-15',
+        amount: '40000',
+        currency: 'LKR',
+        method: 'cash',
+        reference: 'CASH-1',
+        bankName: null,
+        bankBranch: null,
+        chequeNo: null,
+        chequeDate: null,
+        chequeStatus: null,
+        notes: 'Part payment',
+        status: 'posted',
+        createdAt: '2026-01-15T10:00:00.000Z',
+      },
+      {
+        id: 'p2',
+        paymentNo: 'RCP-002',
+        salesInvoiceId: 'inv2',
+        invoiceNo: 'INV-002',
+        paymentDate: '2026-02-10',
+        amount: '20000',
+        currency: 'LKR',
+        method: 'cheque',
+        reference: null,
+        bankName: 'Commercial Bank',
+        bankBranch: 'Colombo',
+        chequeNo: '456789',
+        chequeDate: '2026-02-20',
+        chequeStatus: 'bounced',
+        notes: 'Insufficient funds',
+        status: 'posted',
+        createdAt: '2026-02-10T10:00:00.000Z',
+      },
+      {
+        id: 'p3',
+        paymentNo: 'RCP-003',
+        salesInvoiceId: 'inv2',
+        invoiceNo: 'INV-002',
+        paymentDate: '2026-02-22',
+        amount: '15000',
+        currency: 'LKR',
+        method: 'cheque',
+        reference: null,
+        bankName: 'Sampath Bank',
+        bankBranch: 'Kandy',
+        chequeNo: '987654',
+        chequeDate: '2026-02-25',
+        chequeStatus: 'cleared',
+        notes: null,
+        status: 'posted',
+        createdAt: '2026-02-22T10:00:00.000Z',
+      },
+    ];
+
+    it('builds full chronological ledger with invoices, returns, payments, and bounced cheques', () => {
+      const stmt = buildCustomerStatement(customer, invoices, creditNotes, payments);
+
+      expect(stmt.openingBalance).toBe('0.0000');
+      // Debit: 100,000 + 50,000 + 20,000 (bounced cheque) = 170,000
+      expect(stmt.totalDebit).toBe('170000.0000');
+      // Credit: 40,000 + 5,000 (CN) + 20,000 (cheque) + 15,000 (cheque) = 80,000
+      expect(stmt.totalCredit).toBe('80000.0000');
+      // Closing balance: 170,000 - 80,000 = 90,000
+      expect(stmt.closingBalance).toBe('90000.0000');
+      expect(stmt.entries).toHaveLength(7);
+      expect(stmt.entries[0]?.type).toBe('invoice');
+      expect(stmt.entries[0]?.balance).toBe('100000.0000');
+      expect(stmt.entries[3]?.type).toBe('credit_note');
+      expect(stmt.entries[3]?.qty).toBe('-1.0000');
+      expect(stmt.entries[5]?.type).toBe('returned_cheque');
+      expect(stmt.entries[6]?.balance).toBe('90000.0000');
+
+      // Cheques & Return Cheques
+      expect(stmt.cheques).toHaveLength(2);
+      expect(stmt.chequesTotalAmount).toBe('35000.0000');
+      expect(stmt.returnedCheques).toHaveLength(1);
+      expect(stmt.returnedCheques[0]?.chequeNo).toBe('456789');
+      expect(stmt.returnedChequesTotalAmount).toBe('20000.0000');
+
+      // Order Details: inv1 (100k - 40k = 60k), inv2 (50k - 5k CN - 20k recorded/15k cleared -> 30k or 25k)
+      expect(stmt.orders).toHaveLength(2);
+      expect(stmt.orders[0]?.salesRepName).toBe('Kasun Perera');
+      expect(stmt.orders[0]?.balance).toBe('60000.0000');
+    });
+
+    it('computes B/F opening balance for events before `from` and filters period up to `to`', () => {
+      const stmt = buildCustomerStatement(customer, invoices, creditNotes, payments, {
+        from: '2026-02-01',
+        to: '2026-02-15',
+      });
+
+      // Before Feb 1: inv1 (+100,000) and p1 (-40,000) => B/F = 60,000
+      expect(stmt.openingBalance).toBe('60000.0000');
+      // In [Feb 1, Feb 15]: inv2 (+50,000), cn1 (-5,000), p2 (-20,000)
+      // (p2 bounce on Feb 20 and p3 on Feb 22 are after `to`)
+      expect(stmt.entries).toHaveLength(3);
+      expect(stmt.totalDebit).toBe('50000.0000');
+      expect(stmt.totalCredit).toBe('25000.0000');
+      expect(stmt.closingBalance).toBe('85000.0000');
+      expect(stmt.orders).toHaveLength(1);
+      expect(stmt.orders[0]?.invoiceNo).toBe('INV-002');
+      expect(stmt.returnedCheques).toHaveLength(0);
     });
   });
 });

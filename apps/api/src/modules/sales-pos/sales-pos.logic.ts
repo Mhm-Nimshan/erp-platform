@@ -535,3 +535,462 @@ export function computeCustomerBalances(
 
   return { customers: rows, totalsByCurrency };
 }
+
+// ------------------------------------------------------------------ Customer Statement
+
+export interface StatementCustomerInput {
+  id: string;
+  customerCode: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  currency: string | null;
+  creditLimit: DecimalInput;
+}
+
+export interface StatementInvoiceInput {
+  id: string;
+  invoiceNo: string;
+  orderNo: string | null;
+  invoiceDate: string; // YYYY-MM-DD
+  currency: string;
+  totalAmount: DecimalInput;
+  paidAmount: DecimalInput;
+  status: string;
+  salesRepName: string | null;
+  totalQty: DecimalInput;
+  createdAt: string;
+}
+
+export interface StatementCreditNoteInput {
+  id: string;
+  creditNo: string;
+  invoiceId: string;
+  invoiceNo: string;
+  creditDate: string; // YYYY-MM-DD
+  reason: string;
+  totalAmount: DecimalInput;
+  totalQty: DecimalInput;
+  createdAt: string;
+}
+
+export interface StatementPaymentInput {
+  id: string;
+  paymentNo: string;
+  salesInvoiceId: string;
+  invoiceNo: string;
+  paymentDate: string; // YYYY-MM-DD
+  amount: DecimalInput;
+  currency: string;
+  method: string;
+  reference: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  chequeNo: string | null;
+  chequeDate: string | null; // YYYY-MM-DD
+  chequeStatus: string | null;
+  notes: string | null;
+  status: string; // posted | voided
+  createdAt: string;
+}
+
+export type CustomerStatementEntryType = 'invoice' | 'credit_note' | 'payment' | 'returned_cheque';
+
+export interface CustomerStatementEntry {
+  id: string;
+  type: CustomerStatementEntryType;
+  date: string;
+  particulars: string;
+  note: string | null;
+  qty: string | null;
+  rcptNo: string | null;
+  debit: string;
+  credit: string;
+  balance: string;
+  invoiceNo: string | null;
+}
+
+export interface CustomerStatementOrderRow {
+  invoiceId: string;
+  date: string;
+  orderNo: string | null;
+  invoiceNo: string;
+  salesRepName: string | null;
+  status: string;
+  total: string;
+  creditNotes: string;
+  paid: string;
+  balance: string;
+}
+
+export interface CustomerStatementChequeRow {
+  paymentId: string;
+  date: string;
+  paymentNo: string;
+  invoiceNo: string;
+  chequeNo: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  chequeDate: string | null;
+  amount: string;
+  status: string;
+}
+
+export interface CustomerStatementReturnChequeRow {
+  paymentId: string;
+  date: string;
+  refNo: string;
+  invoiceNo: string;
+  customerName: string;
+  chequeNo: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  amount: string;
+  status: string;
+}
+
+export interface CustomerStatementResult {
+  customer: {
+    id: string;
+    customerCode: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    status: string;
+    currency: string;
+    creditLimit: string;
+  };
+  period: {
+    from: string | null;
+    to: string | null;
+  };
+  openingBalance: string;
+  totalDebit: string;
+  totalCredit: string;
+  closingBalance: string;
+  entries: CustomerStatementEntry[];
+  orders: CustomerStatementOrderRow[];
+  ordersTotalBalance: string;
+  cheques: CustomerStatementChequeRow[];
+  chequesTotalAmount: string;
+  returnedCheques: CustomerStatementReturnChequeRow[];
+  returnedChequesTotalAmount: string;
+}
+
+function formatPaymentMethodLabel(method: string): string {
+  switch (method) {
+    case 'cash':
+      return 'Cash';
+    case 'cheque':
+      return 'Cheque';
+    case 'bank_transfer':
+      return 'Bank Transfer';
+    case 'card':
+      return 'Card';
+    default:
+      return 'Payment';
+  }
+}
+
+/**
+ * Builds a chronological Customer Statement with B/F opening balance, running
+ * Debit/Credit/Balance ledger (invoices, sales returns/credit notes, payments,
+ * and bounced cheque reversals), C/F closing balance, Order Details, Cheque
+ * Details, and Return Cheque Details.
+ */
+export function buildCustomerStatement(
+  customer: StatementCustomerInput,
+  invoices: readonly StatementInvoiceInput[],
+  creditNotes: readonly StatementCreditNoteInput[],
+  payments: readonly StatementPaymentInput[],
+  options: { from?: string | null; to?: string | null; defaultCurrency?: string } = {},
+): CustomerStatementResult {
+  const from = options.from?.trim() || null;
+  const to = options.to?.trim() || null;
+  const currency =
+    customer.currency ||
+    invoices[0]?.currency ||
+    payments[0]?.currency ||
+    options.defaultCurrency ||
+    'LKR';
+
+  interface RawLedgerEvent {
+    id: string;
+    type: CustomerStatementEntryType;
+    sortOrder: number;
+    date: string;
+    createdAt: string;
+    particulars: string;
+    note: string | null;
+    qty: Prisma.Decimal | null;
+    rcptNo: string | null;
+    debit: Prisma.Decimal;
+    credit: Prisma.Decimal;
+    invoiceNo: string | null;
+  }
+
+  const events: RawLedgerEvent[] = [];
+
+  for (const inv of invoices) {
+    const amt = round4(D(inv.totalAmount));
+    const qty = round4(D(inv.totalQty));
+    events.push({
+      id: `inv:${inv.id}`,
+      type: 'invoice',
+      sortOrder: 0,
+      date: inv.invoiceDate,
+      createdAt: inv.createdAt,
+      particulars: `${inv.invoiceNo} Credit Invoice`,
+      note: inv.orderNo ? `Order ${inv.orderNo}` : null,
+      qty: qty.gt(ZERO) ? qty : null,
+      rcptNo: null,
+      debit: amt,
+      credit: ZERO,
+      invoiceNo: inv.invoiceNo,
+    });
+  }
+
+  for (const cn of creditNotes) {
+    const amt = round4(D(cn.totalAmount));
+    const qty = round4(D(cn.totalQty));
+    events.push({
+      id: `cn:${cn.id}`,
+      type: 'credit_note',
+      sortOrder: 1,
+      date: cn.creditDate,
+      createdAt: cn.createdAt,
+      particulars: `${cn.creditNo} Sales Return (${cn.invoiceNo})`,
+      note: cn.reason || null,
+      qty: qty.gt(ZERO) ? qty.neg() : null,
+      rcptNo: null,
+      debit: ZERO,
+      credit: amt,
+      invoiceNo: cn.invoiceNo,
+    });
+  }
+
+  for (const p of payments) {
+    if (p.status !== 'posted') continue;
+    const amt = round4(D(p.amount));
+    if (amt.lte(ZERO)) continue;
+
+    const methodLabel = formatPaymentMethodLabel(p.method);
+    const noteParts: string[] = [];
+    if (p.method === 'cheque' && p.chequeNo) noteParts.push(`Chq #${p.chequeNo}`);
+    if (p.bankName) noteParts.push(p.bankBranch ? `${p.bankName} (${p.bankBranch})` : p.bankName);
+    if (p.reference) noteParts.push(p.reference);
+    if (p.notes) noteParts.push(p.notes);
+
+    events.push({
+      id: `pay:${p.id}`,
+      type: 'payment',
+      sortOrder: 2,
+      date: p.paymentDate,
+      createdAt: p.createdAt,
+      particulars: `${p.invoiceNo} ${methodLabel} Payment`,
+      note: noteParts.length > 0 ? noteParts.join(' · ') : null,
+      qty: null,
+      rcptNo: p.paymentNo,
+      debit: ZERO,
+      credit: amt,
+      invoiceNo: p.invoiceNo,
+    });
+
+    if (p.method === 'cheque' && p.chequeStatus === 'bounced') {
+      const returnDate = p.chequeDate && p.chequeDate >= p.paymentDate ? p.chequeDate : p.paymentDate;
+      const chqLabel = p.chequeNo ? `Rtn-${p.chequeNo}` : `Rtn-${p.paymentNo}`;
+      events.push({
+        id: `rtn:${p.id}`,
+        type: 'returned_cheque',
+        sortOrder: 3,
+        date: returnDate,
+        createdAt: p.createdAt,
+        particulars: `${chqLabel} Returned Cheque (${p.invoiceNo})`,
+        note: p.bankName ? (p.bankBranch ? `${p.bankName} / ${p.bankBranch}` : p.bankName) : p.notes,
+        qty: null,
+        rcptNo: p.paymentNo,
+        debit: amt,
+        credit: ZERO,
+        invoiceNo: p.invoiceNo,
+      });
+    }
+  }
+
+  events.sort((a, b) => {
+    const dateCmp = a.date.localeCompare(b.date);
+    if (dateCmp !== 0) return dateCmp;
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    const createdCmp = a.createdAt.localeCompare(b.createdAt);
+    if (createdCmp !== 0) return createdCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  let openingBalance = ZERO;
+  const periodEvents: RawLedgerEvent[] = [];
+
+  for (const ev of events) {
+    if (from && ev.date < from) {
+      openingBalance = openingBalance.plus(ev.debit).minus(ev.credit);
+    } else if (!to || ev.date <= to) {
+      periodEvents.push(ev);
+    }
+  }
+
+  openingBalance = round4(openingBalance);
+  let running = openingBalance;
+  let totalDebit = ZERO;
+  let totalCredit = ZERO;
+
+  const entries: CustomerStatementEntry[] = periodEvents.map((ev) => {
+    running = round4(running.plus(ev.debit).minus(ev.credit));
+    totalDebit = round4(totalDebit.plus(ev.debit));
+    totalCredit = round4(totalCredit.plus(ev.credit));
+    return {
+      id: ev.id,
+      type: ev.type,
+      date: ev.date,
+      particulars: ev.particulars,
+      note: ev.note,
+      qty: ev.qty !== null ? fmtQty(ev.qty) : null,
+      rcptNo: ev.rcptNo,
+      debit: fmtMoney(ev.debit),
+      credit: fmtMoney(ev.credit),
+      balance: fmtMoney(running),
+      invoiceNo: ev.invoiceNo,
+    };
+  });
+
+  const closingBalance = round4(running);
+
+  // Order Details (invoices in range)
+  const paidByInvoice = new Map<string, { sum: Prisma.Decimal; count: number }>();
+  for (const p of payments) {
+    if (p.status !== 'posted') continue;
+    if (to && p.paymentDate > to) continue;
+    if (p.method === 'cheque' && p.chequeStatus === 'bounced') continue;
+    const amt = round4(D(p.amount));
+    if (amt.lte(ZERO)) continue;
+    const cur = paidByInvoice.get(p.salesInvoiceId);
+    if (cur) {
+      cur.sum = cur.sum.plus(amt);
+      cur.count += 1;
+    } else {
+      paidByInvoice.set(p.salesInvoiceId, { sum: amt, count: 1 });
+    }
+  }
+
+  const creditByInvoice = new Map<string, Prisma.Decimal>();
+  for (const cn of creditNotes) {
+    if (to && cn.creditDate > to) continue;
+    const amt = round4(D(cn.totalAmount));
+    const prev = creditByInvoice.get(cn.invoiceId);
+    creditByInvoice.set(cn.invoiceId, prev ? prev.plus(amt) : amt);
+  }
+
+  const inRange = (date: string) => (!from || date >= from) && (!to || date <= to);
+
+  let ordersTotalBalance = ZERO;
+  const orders: CustomerStatementOrderRow[] = [...invoices]
+    .filter((inv) => inRange(inv.invoiceDate))
+    .sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate) || a.invoiceNo.localeCompare(b.invoiceNo))
+    .map((inv) => {
+      const total = round4(D(inv.totalAmount));
+      const cnAmt = round4(creditByInvoice.get(inv.id) ?? ZERO);
+      const postedInfo = paidByInvoice.get(inv.id);
+      const recordedPaid = round4(D(inv.paidAmount));
+      const paid = postedInfo
+        ? round4(!to && recordedPaid.gt(postedInfo.sum) ? recordedPaid : postedInfo.sum)
+        : !to
+          ? recordedPaid
+          : ZERO;
+      const balance = round4(total.minus(cnAmt).minus(paid));
+      ordersTotalBalance = round4(ordersTotalBalance.plus(balance));
+      return {
+        invoiceId: inv.id,
+        date: inv.invoiceDate,
+        orderNo: inv.orderNo,
+        invoiceNo: inv.invoiceNo,
+        salesRepName: inv.salesRepName,
+        status: inv.status,
+        total: fmtMoney(total),
+        creditNotes: fmtMoney(cnAmt),
+        paid: fmtMoney(paid),
+        balance: fmtMoney(balance),
+      };
+    });
+
+  // Cheque Details (posted cheque payments in range)
+  let chequesTotalAmount = ZERO;
+  const cheques: CustomerStatementChequeRow[] = [...payments]
+    .filter((p) => p.status === 'posted' && p.method === 'cheque' && inRange(p.paymentDate))
+    .sort((a, b) => a.paymentDate.localeCompare(b.paymentDate) || a.paymentNo.localeCompare(b.paymentNo))
+    .map((p) => {
+      const amt = round4(D(p.amount));
+      chequesTotalAmount = round4(chequesTotalAmount.plus(amt));
+      return {
+        paymentId: p.id,
+        date: p.paymentDate,
+        paymentNo: p.paymentNo,
+        invoiceNo: p.invoiceNo,
+        chequeNo: p.chequeNo,
+        bankName: p.bankName,
+        bankBranch: p.bankBranch,
+        chequeDate: p.chequeDate,
+        amount: fmtMoney(amt),
+        status: p.chequeStatus ?? 'pending',
+      };
+    });
+
+  // Return Cheque Details (bounced cheques in range)
+  let returnedChequesTotalAmount = ZERO;
+  const returnedCheques: CustomerStatementReturnChequeRow[] = [...payments]
+    .filter((p) => p.method === 'cheque' && p.chequeStatus === 'bounced')
+    .filter((p) => {
+      const returnDate = p.chequeDate && p.chequeDate >= p.paymentDate ? p.chequeDate : p.paymentDate;
+      return inRange(returnDate);
+    })
+    .sort((a, b) => (a.chequeDate ?? a.paymentDate).localeCompare(b.chequeDate ?? b.paymentDate) || a.paymentNo.localeCompare(b.paymentNo))
+    .map((p) => {
+      const amt = round4(D(p.amount));
+      returnedChequesTotalAmount = round4(returnedChequesTotalAmount.plus(amt));
+      const returnDate = p.chequeDate && p.chequeDate >= p.paymentDate ? p.chequeDate : p.paymentDate;
+      return {
+        paymentId: p.id,
+        date: returnDate,
+        refNo: p.paymentNo,
+        invoiceNo: p.invoiceNo,
+        customerName: customer.name,
+        chequeNo: p.chequeNo,
+        bankName: p.bankName,
+        bankBranch: p.bankBranch,
+        amount: fmtMoney(amt),
+        status: p.chequeStatus ?? 'bounced',
+      };
+    });
+
+  return {
+    customer: {
+      id: customer.id,
+      customerCode: customer.customerCode,
+      name: customer.name,
+      phone: customer.phone,
+      email: customer.email,
+      status: customer.status,
+      currency,
+      creditLimit: fmtMoney(customer.creditLimit),
+    },
+    period: { from, to },
+    openingBalance: fmtMoney(openingBalance),
+    totalDebit: fmtMoney(totalDebit),
+    totalCredit: fmtMoney(totalCredit),
+    closingBalance: fmtMoney(closingBalance),
+    entries,
+    orders,
+    ordersTotalBalance: fmtMoney(ordersTotalBalance),
+    cheques,
+    chequesTotalAmount: fmtMoney(chequesTotalAmount),
+    returnedCheques,
+    returnedChequesTotalAmount: fmtMoney(returnedChequesTotalAmount),
+  };
+}

@@ -22,6 +22,7 @@ import {
   CreateQuotationDto,
   CreateSalesOrderDto,
   CreateSalesPaymentDto,
+  CustomerStatementQueryDto,
   IssueInvoiceDto,
   ListCreditNotesDto,
   ListDeliveriesDto,
@@ -39,6 +40,7 @@ import {
   VoidSalesPaymentDto,
 } from './dto/sales.dto';
 import {
+  buildCustomerStatement,
   calculateCommission,
   calculateDocumentTotals,
   computeCustomerBalances,
@@ -2498,6 +2500,158 @@ export class SalesService {
 
       const defaultCurrency = company?.baseCurrency ?? 'LKR';
       return computeCustomerBalances(customers, invoices, payments, defaultCurrency);
+    });
+  }
+
+  async customerStatement(ctx: RequestContext, customerId: string, q: CustomerStatementQueryDto) {
+    if (q.from && q.to && q.from > q.to) {
+      throw invalid('from', 'from date cannot be after to date');
+    }
+
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const [company, customer] = await Promise.all([
+        tx.company.findUnique({ where: { id: ctx.companyId }, select: { baseCurrency: true } }),
+        tx.crmCustomer.findFirst({
+          where: { id: customerId, companyId: ctx.companyId, archivedAt: null },
+          select: {
+            id: true,
+            customerCode: true,
+            name: true,
+            phone: true,
+            email: true,
+            status: true,
+            currency: true,
+            creditLimit: true,
+          },
+        }),
+      ]);
+      if (!customer) throw notFound('Customer');
+
+      const [invoices, creditNotes, payments] = await Promise.all([
+        tx.salesInvoice.findMany({
+          where: {
+            companyId: ctx.companyId,
+            customerId,
+            ...branchScope(ctx),
+            status: { in: ['issued', 'partially_paid', 'paid'] },
+          },
+          include: {
+            lines: { select: { qty: true } },
+            salesOrder: { select: { orderNo: true, salesRepId: true } },
+          },
+          orderBy: [{ invoiceDate: 'asc' }, { createdAt: 'asc' }],
+        }),
+        tx.salesCreditNote.findMany({
+          where: {
+            companyId: ctx.companyId,
+            customerId,
+            ...branchScope(ctx),
+          },
+          include: {
+            invoice: { select: { invoiceNo: true } },
+          },
+          orderBy: [{ creditDate: 'asc' }, { createdAt: 'asc' }],
+        }),
+        tx.salesPayment.findMany({
+          where: {
+            companyId: ctx.companyId,
+            customerId,
+            ...branchScope(ctx),
+          },
+          include: {
+            invoice: { select: { invoiceNo: true } },
+          },
+          orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+        }),
+      ]);
+
+      const repIds = Array.from(
+        new Set(
+          invoices
+            .map((inv) => inv.salesRepId ?? inv.salesOrder?.salesRepId ?? null)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      const reps =
+        repIds.length > 0
+          ? await tx.user.findMany({ where: { id: { in: repIds } }, select: { id: true, fullName: true } })
+          : [];
+      const repMap = new Map(reps.map((r) => [r.id, r.fullName]));
+
+      const sumCreditNoteQty = (rawLines: unknown): Prisma.Decimal => {
+        if (!Array.isArray(rawLines)) return ZERO;
+        let total = ZERO;
+        for (const item of rawLines) {
+          if (item && typeof item === 'object' && 'qty' in item) {
+            const raw = (item as { qty?: unknown }).qty;
+            if (typeof raw === 'number' || typeof raw === 'string') {
+              try {
+                total = total.plus(D(raw));
+              } catch {
+                // ignore malformed qty
+              }
+            }
+          }
+        }
+        return total;
+      };
+
+      const statementInvoices = invoices.map((inv) => {
+        let totalQty = ZERO;
+        for (const l of inv.lines) totalQty = totalQty.plus(D(l.qty));
+        const repId = inv.salesRepId ?? inv.salesOrder?.salesRepId ?? null;
+        return {
+          id: inv.id,
+          invoiceNo: inv.invoiceNo,
+          orderNo: inv.salesOrder?.orderNo ?? null,
+          invoiceDate: isoDate(inv.invoiceDate)!,
+          currency: inv.currency,
+          totalAmount: inv.totalAmount,
+          paidAmount: inv.paidAmount,
+          status: inv.status,
+          salesRepName: repId ? (repMap.get(repId) ?? null) : null,
+          totalQty,
+          createdAt: inv.createdAt.toISOString(),
+        };
+      });
+
+      const statementCreditNotes = creditNotes.map((cn) => ({
+        id: cn.id,
+        creditNo: cn.creditNo,
+        invoiceId: cn.invoiceId,
+        invoiceNo: cn.invoice.invoiceNo,
+        creditDate: isoDate(cn.creditDate)!,
+        reason: cn.reason,
+        totalAmount: cn.totalAmount,
+        totalQty: sumCreditNoteQty(cn.lines),
+        createdAt: cn.createdAt.toISOString(),
+      }));
+
+      const statementPayments = payments.map((p) => ({
+        id: p.id,
+        paymentNo: p.paymentNo,
+        salesInvoiceId: p.salesInvoiceId,
+        invoiceNo: p.invoice.invoiceNo,
+        paymentDate: isoDate(p.paymentDate)!,
+        amount: p.amount,
+        currency: p.currency,
+        method: p.method,
+        reference: p.reference,
+        bankName: p.bankName,
+        bankBranch: p.bankBranch,
+        chequeNo: p.chequeNo,
+        chequeDate: isoDate(p.chequeDate),
+        chequeStatus: p.chequeStatus,
+        notes: p.notes,
+        status: p.status,
+        createdAt: p.createdAt.toISOString(),
+      }));
+
+      return buildCustomerStatement(customer, statementInvoices, statementCreditNotes, statementPayments, {
+        from: q.from ?? null,
+        to: q.to ?? null,
+        defaultCurrency: company?.baseCurrency ?? 'LKR',
+      });
     });
   }
 }
