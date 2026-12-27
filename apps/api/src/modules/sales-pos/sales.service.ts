@@ -2452,7 +2452,7 @@ export class SalesService {
   }
 
   async customerBalances(ctx: RequestContext) {
-    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+    return this.prisma.withTenantRead(toTenant(ctx), async (tx) => {
       const [company, customers, invoices, payments] = await Promise.all([
         tx.company.findUnique({ where: { id: ctx.companyId }, select: { baseCurrency: true } }),
         tx.crmCustomer.findMany({
@@ -2494,6 +2494,8 @@ export class SalesService {
             salesInvoiceId: true,
             amount: true,
             currency: true,
+            method: true,
+            chequeStatus: true,
           },
         }),
       ]);
