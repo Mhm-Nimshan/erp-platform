@@ -247,18 +247,22 @@ export function SalesPaymentsTab() {
     const receivedTotal = posted.reduce((acc, r) => acc + Number(r.amount), 0);
     const pendingCheques = posted.filter((r) => r.method === 'cheque' && (r.chequeStatus === 'pending' || r.chequeStatus === 'deposited'));
     const pendingChequeTotal = pendingCheques.reduce((acc, r) => acc + Number(r.amount), 0);
-    const openRecTotal = (openInvoices.data ?? []).reduce((acc, inv) => acc + Number(computeBalanceDue(inv)), 0);
-    const currency = posted[0]?.currency ?? openInvoices.data?.[0]?.currency ?? 'LKR';
+    const currency = overallTotals[0]?.currency ?? posted[0]?.currency ?? openInvoices.data?.[0]?.currency ?? 'LKR';
+    const matchingTotal = overallTotals.find((t) => t.currency === currency);
+    const openRecTotal = matchingTotal
+      ? Number(matchingTotal.openInvoicesBalance)
+      : (openInvoices.data ?? []).reduce((acc, inv) => acc + Number(computeBalanceDue(inv)), 0);
+    const openInvoiceCount = matchingTotal ? matchingTotal.openInvoiceCount : (openInvoices.data?.length ?? 0);
     return {
       currency,
       postedCount: posted.length,
       receivedTotal,
       pendingChequeCount: pendingCheques.length,
       pendingChequeTotal,
-      openInvoiceCount: openInvoices.data?.length ?? 0,
+      openInvoiceCount,
       openRecTotal,
     };
-  }, [paymentsList.data, openInvoices.data]);
+  }, [paymentsList.data, openInvoices.data, overallTotals]);
 
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ['sales'] });
@@ -625,6 +629,14 @@ export function SalesPaymentsTab() {
                       <div className="text-[11px] font-normal text-muted-foreground">
                         {t.openInvoiceCount} open invoice{t.openInvoiceCount === 1 ? '' : 's'}
                       </div>
+                      {Number(t.overpaidAmount) > 0.0001 ? (
+                        <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-medium text-warning">
+                          <StatusBadge status="overpaid" />
+                          <span>
+                            {t.currency} {formatDecimal(t.overpaidAmount)}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="py-2.5 px-3" />
                     {canManage ? <td className="py-2.5 pl-3" /> : null}

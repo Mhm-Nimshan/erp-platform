@@ -6,6 +6,7 @@ import {
   calculatePaymentSummary,
   calculateShiftCash,
   checkCashierDiscountCap,
+  computeCustomerBalances,
   fmtMoney,
   fmtRate,
 } from './sales-pos.logic';
@@ -158,6 +159,83 @@ describe('sales-pos.logic', () => {
       expect(fmtMoney(calculateCommission('10000.00', '2.5'))).toBe('250.0000');
       expect(fmtMoney(calculateCommission('1234.56', '7.5'))).toBe('92.5920');
       expect(fmtMoney(calculateCommission('1000.00', '0'))).toBe('0.0000');
+    });
+  });
+
+  describe('computeCustomerBalances', () => {
+    it('deducts total paid from total invoiced including cross-invoice overpayments', () => {
+      const res = computeCustomerBalances(
+        [
+          { id: 'c1', customerCode: 'CUST-001', name: 'Alpha', phone: null, status: 'active', currency: 'LKR', creditLimit: '50000' },
+          { id: 'c2', customerCode: 'CUST-002', name: 'Beta', phone: null, status: 'active', currency: 'LKR', creditLimit: '0' },
+        ],
+        [
+          // Alpha: overpaid inv-1 by 5000, owes 10000 on inv-2 -> net receivable 5000 (not 10000)
+          { id: 'inv-1', customerId: 'c1', currency: 'LKR', totalAmount: '10000.0000', paidAmount: '15000.0000', status: 'paid' },
+          { id: 'inv-2', customerId: 'c1', currency: 'LKR', totalAmount: '10000.0000', paidAmount: '0.0000', status: 'issued' },
+          // Beta: overpaid overall by 2000 -> receivable 0, overpaid 2000
+          { id: 'inv-3', customerId: 'c2', currency: 'LKR', totalAmount: '10000.0000', paidAmount: '12000.0000', status: 'paid' },
+        ],
+        [
+          { customerId: 'c1', salesInvoiceId: 'inv-1', amount: '15000.0000', currency: 'LKR' },
+          { customerId: 'c2', salesInvoiceId: 'inv-3', amount: '12000.0000', currency: 'LKR' },
+        ],
+        'LKR',
+      );
+
+      expect(res.customers).toHaveLength(2);
+      const alpha = res.customers.find((r) => r.customerId === 'c1')!;
+      expect(alpha.totalInvoiced).toBe('20000.0000');
+      expect(alpha.totalPaid).toBe('15000.0000');
+      expect(alpha.openInvoicesBalance).toBe('5000.0000');
+      expect(alpha.overpaidAmount).toBe('0.0000');
+      expect(alpha.netBalance).toBe('5000.0000');
+
+      const beta = res.customers.find((r) => r.customerId === 'c2')!;
+      expect(beta.totalInvoiced).toBe('10000.0000');
+      expect(beta.totalPaid).toBe('12000.0000');
+      expect(beta.openInvoicesBalance).toBe('0.0000');
+      expect(beta.overpaidAmount).toBe('2000.0000');
+      expect(beta.netBalance).toBe('-2000.0000');
+
+      expect(res.totalsByCurrency).toEqual([
+        {
+          currency: 'LKR',
+          customerCount: 2,
+          customersWithBalance: 2,
+          invoiceCount: 3,
+          openInvoiceCount: 1,
+          totalInvoiced: '30000.0000',
+          totalPaid: '27000.0000',
+          openInvoicesBalance: '5000.0000',
+          overpaidAmount: '2000.0000',
+          netBalance: '3000.0000',
+        },
+      ]);
+    });
+
+    it('reconciles posted sales_payments when invoice paidAmount is stale or zero without double counting', () => {
+      const res = computeCustomerBalances(
+        [{ id: 'c1', customerCode: 'CUST-001', name: 'Gamma', phone: null, status: 'active', currency: 'LKR', creditLimit: '0' }],
+        [
+          // inv-1 has stale paidAmount 0, but 4000 posted in sales_payments
+          { id: 'inv-1', customerId: 'c1', currency: 'LKR', totalAmount: '10000.0000', paidAmount: '0.0000', status: 'issued' },
+          // inv-2 already has paidAmount 3000 matching sales_payments -> must NOT double-count
+          { id: 'inv-2', customerId: 'c1', currency: 'LKR', totalAmount: '5000.0000', paidAmount: '3000.0000', status: 'partially_paid' },
+        ],
+        [
+          { customerId: 'c1', salesInvoiceId: 'inv-1', amount: '2500.0000', currency: 'LKR' },
+          { customerId: 'c1', salesInvoiceId: 'inv-1', amount: '1500.0000', currency: 'LKR' },
+          { customerId: 'c1', salesInvoiceId: 'inv-2', amount: '3000.0000', currency: 'LKR' },
+        ],
+        'LKR',
+      );
+
+      const gamma = res.customers[0]!;
+      expect(gamma.totalInvoiced).toBe('15000.0000');
+      expect(gamma.totalPaid).toBe('7000.0000');
+      expect(gamma.openInvoicesBalance).toBe('8000.0000');
+      expect(gamma.netBalance).toBe('8000.0000');
     });
   });
 });
