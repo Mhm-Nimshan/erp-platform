@@ -52,6 +52,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       invoiceCount: number;
       openInvoiceCount: number;
       totalInvoiced: number;
+      creditNoteCount: number;
+      totalCreditNotes: number;
       totalPaid: number;
       returnedChequeCount: number;
       returnedChequeAmount: number;
@@ -63,6 +65,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
 
   for (const r of rows) {
     const inv = Number(r.totalInvoiced) || 0;
+    const cnCount = r.creditNoteCount ?? 0;
+    const cnAmt = Number(r.totalCreditNotes) || 0;
     const paid = Number(r.totalPaid) || 0;
     const retChqCount = r.returnedChequeCount ?? 0;
     const retChqAmt = Number(r.returnedChequeAmount) || 0;
@@ -77,6 +81,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       cur.invoiceCount += r.invoiceCount;
       cur.openInvoiceCount += r.openInvoiceCount;
       cur.totalInvoiced += inv;
+      cur.creditNoteCount += cnCount;
+      cur.totalCreditNotes += cnAmt;
       cur.totalPaid += paid;
       cur.returnedChequeCount += retChqCount;
       cur.returnedChequeAmount += retChqAmt;
@@ -90,6 +96,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
         invoiceCount: r.invoiceCount,
         openInvoiceCount: r.openInvoiceCount,
         totalInvoiced: inv,
+        creditNoteCount: cnCount,
+        totalCreditNotes: cnAmt,
         totalPaid: paid,
         returnedChequeCount: retChqCount,
         returnedChequeAmount: retChqAmt,
@@ -109,6 +117,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       invoiceCount: agg.invoiceCount,
       openInvoiceCount: agg.openInvoiceCount,
       totalInvoiced: agg.totalInvoiced.toFixed(2),
+      creditNoteCount: agg.creditNoteCount,
+      totalCreditNotes: agg.totalCreditNotes.toFixed(2),
       totalPaid: agg.totalPaid.toFixed(2),
       returnedChequeCount: agg.returnedChequeCount,
       returnedChequeAmount: agg.returnedChequeAmount.toFixed(2),
@@ -552,6 +562,7 @@ export function SalesPaymentsTab() {
                 {filteredCustomerBalances.map((row) => {
                   const openBal = Number(row.openInvoicesBalance) || 0;
                   const overAmt = Number(row.overpaidAmount) || 0;
+                  const cnAmt = Number(row.totalCreditNotes) || 0;
                   const retChqAmt = Number(row.returnedChequeAmount) || 0;
                   const creditLim = Number(row.creditLimit) || 0;
                   const overLimit = creditLim > 0 && openBal > creditLim;
@@ -583,6 +594,11 @@ export function SalesPaymentsTab() {
                         {row.openInvoiceCount > 0 ? (
                           <div className="text-[11px] text-muted-foreground">
                             {row.openInvoiceCount} open invoice{row.openInvoiceCount === 1 ? '' : 's'}
+                          </div>
+                        ) : null}
+                        {cnAmt > 0.0001 ? (
+                          <div className="text-[11px] font-medium text-warning">
+                            - {formatMoney(row.totalCreditNotes, row.currency)} returns
                           </div>
                         ) : null}
                         {retChqAmt > 0.0001 ? (
@@ -661,6 +677,11 @@ export function SalesPaymentsTab() {
                       <div className="text-[11px] font-normal text-muted-foreground">
                         {t.openInvoiceCount} open invoice{t.openInvoiceCount === 1 ? '' : 's'}
                       </div>
+                      {(Number(t.totalCreditNotes) || 0) > 0.0001 ? (
+                        <div className="text-[11px] font-medium text-warning">
+                          - {formatMoney(t.totalCreditNotes, t.currency)} returns
+                        </div>
+                      ) : null}
                       {(Number(t.returnedChequeAmount) || 0) > 0.0001 ? (
                         <div className="text-[11px] font-medium text-destructive">
                           + {formatMoney(t.returnedChequeAmount, t.currency)} returned chq
