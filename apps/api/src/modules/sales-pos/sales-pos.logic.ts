@@ -326,6 +326,12 @@ export interface CustomerBalancePaymentInput {
   chequeStatus?: string | null;
 }
 
+export interface CustomerBalanceCreditNoteInput {
+  customerId: string;
+  invoiceId: string;
+  totalAmount: DecimalInput;
+}
+
 export interface CustomerBalanceRowResult {
   customerId: string;
   customerCode: string;
@@ -337,6 +343,8 @@ export interface CustomerBalanceRowResult {
   invoiceCount: number;
   openInvoiceCount: number;
   totalInvoiced: string;
+  creditNoteCount: number;
+  totalCreditNotes: string;
   totalPaid: string;
   returnedChequeCount: number;
   returnedChequeAmount: string;
@@ -352,6 +360,8 @@ export interface CustomerBalanceCurrencyTotalResult {
   invoiceCount: number;
   openInvoiceCount: number;
   totalInvoiced: string;
+  creditNoteCount: number;
+  totalCreditNotes: string;
   totalPaid: string;
   returnedChequeCount: number;
   returnedChequeAmount: string;
@@ -366,9 +376,9 @@ export interface CustomerBalanceCurrencyTotalResult {
  * Uses both `sales_invoices.paidAmount` and posted `sales_payments` (taking the
  * higher per invoice so stale `paidAmount` values never hide posted receipts,
  * plus any posted payments whose invoice is outside the invoice set).
- * Any posted cheque marked `bounced` (returned cheque) is added back to the
- * receivable balance:
- *   netBalance = totalInvoiced - totalPaid + returnedChequeAmount
+ * Deducts `sales_credit_notes` (sales returns) and adds back any posted cheque
+ * marked `bounced` (returned cheque), matching `buildCustomerStatement`:
+ *   netBalance = totalInvoiced - totalCreditNotes - totalPaid + returnedChequeAmount
  *   openInvoicesBalance (receivable balance) = max(0, netBalance)
  *   overpaidAmount = max(0, -netBalance)
  */
@@ -377,6 +387,7 @@ export function computeCustomerBalances(
   invoices: readonly CustomerBalanceInvoiceInput[],
   payments: readonly CustomerBalancePaymentInput[],
   defaultCurrency = 'LKR',
+  creditNotes: readonly CustomerBalanceCreditNoteInput[] = [],
 ): { customers: CustomerBalanceRowResult[]; totalsByCurrency: CustomerBalanceCurrencyTotalResult[] } {
   const postedPaymentsByInvoice = new Map<string, Prisma.Decimal>();
   const bouncedChequesByInvoice = new Map<string, Prisma.Decimal>();
@@ -402,6 +413,23 @@ export function computeCustomerBalances(
     }
   }
 
+  const creditNotesByInvoice = new Map<string, Prisma.Decimal>();
+  const creditNotesByCustomer = new Map<string, { count: number; amount: Prisma.Decimal }>();
+  for (const cn of creditNotes) {
+    const amt = D(cn.totalAmount);
+    if (amt.lte(ZERO)) continue;
+    const prevInv = creditNotesByInvoice.get(cn.invoiceId);
+    creditNotesByInvoice.set(cn.invoiceId, prevInv ? prevInv.add(amt) : amt);
+
+    const prevCust = creditNotesByCustomer.get(cn.customerId);
+    if (prevCust) {
+      prevCust.count += 1;
+      prevCust.amount = prevCust.amount.add(amt);
+    } else {
+      creditNotesByCustomer.set(cn.customerId, { count: 1, amount: amt });
+    }
+  }
+
   const aggByCustomer = new Map<
     string,
     {
@@ -420,8 +448,9 @@ export function computeCustomerBalances(
     const recordedPaid = D(inv.paidAmount);
     const postedPaid = postedPaymentsByInvoice.get(inv.id) ?? ZERO;
     const effectivePaid = postedPaid.gt(recordedPaid) ? postedPaid : recordedPaid;
+    const invCreditNotes = creditNotesByInvoice.get(inv.id) ?? ZERO;
     const invBounced = bouncedChequesByInvoice.get(inv.id) ?? ZERO;
-    const remaining = total.sub(effectivePaid).add(invBounced);
+    const remaining = total.sub(invCreditNotes).sub(effectivePaid).add(invBounced);
     const isOpen = (inv.status === 'issued' || inv.status === 'partially_paid' || invBounced.gt(ZERO)) && remaining.gt(ZERO);
 
     const cur = aggByCustomer.get(inv.customerId);
@@ -461,12 +490,14 @@ export function computeCustomerBalances(
 
   const rows: CustomerBalanceRowResult[] = customers.map((c) => {
     const agg = aggByCustomer.get(c.id);
+    const cnAgg = creditNotesByCustomer.get(c.id);
     const bounced = bouncedChequesByCustomer.get(c.id);
     const currency = c.currency || agg?.currency || bounced?.currency || defaultCurrency;
     const totalInvoiced = round4(agg?.totalInvoiced ?? ZERO);
+    const totalCreditNotes = round4(cnAgg?.amount ?? ZERO);
     const totalPaid = round4(agg?.totalPaid ?? ZERO);
     const returnedChequeAmount = round4(bounced?.amount ?? ZERO);
-    const netBalance = round4(totalInvoiced.sub(totalPaid).add(returnedChequeAmount));
+    const netBalance = round4(totalInvoiced.sub(totalCreditNotes).sub(totalPaid).add(returnedChequeAmount));
     const openInvoicesBalance = netBalance.gt(ZERO) ? netBalance : ZERO;
     const overpaidAmount = netBalance.lt(ZERO) ? netBalance.abs() : ZERO;
 
@@ -481,6 +512,8 @@ export function computeCustomerBalances(
       invoiceCount: agg?.invoiceCount ?? 0,
       openInvoiceCount: agg?.openInvoiceCount ?? 0,
       totalInvoiced: fmtMoney(totalInvoiced),
+      creditNoteCount: cnAgg?.count ?? 0,
+      totalCreditNotes: fmtMoney(totalCreditNotes),
       totalPaid: fmtMoney(totalPaid),
       returnedChequeCount: bounced?.count ?? 0,
       returnedChequeAmount: fmtMoney(returnedChequeAmount),
@@ -504,6 +537,8 @@ export function computeCustomerBalances(
       invoiceCount: number;
       openInvoiceCount: number;
       totalInvoiced: Prisma.Decimal;
+      creditNoteCount: number;
+      totalCreditNotes: Prisma.Decimal;
       totalPaid: Prisma.Decimal;
       returnedChequeCount: number;
       returnedChequeAmount: Prisma.Decimal;
@@ -515,6 +550,7 @@ export function computeCustomerBalances(
 
   for (const r of rows) {
     const invAmt = D(r.totalInvoiced);
+    const cnAmt = D(r.totalCreditNotes);
     const paidAmt = D(r.totalPaid);
     const retChqAmt = D(r.returnedChequeAmount);
     const openBal = D(r.openInvoicesBalance);
@@ -529,6 +565,8 @@ export function computeCustomerBalances(
       cur.invoiceCount += r.invoiceCount;
       cur.openInvoiceCount += r.openInvoiceCount;
       cur.totalInvoiced = cur.totalInvoiced.add(invAmt);
+      cur.creditNoteCount += r.creditNoteCount;
+      cur.totalCreditNotes = cur.totalCreditNotes.add(cnAmt);
       cur.totalPaid = cur.totalPaid.add(paidAmt);
       cur.returnedChequeCount += r.returnedChequeCount;
       cur.returnedChequeAmount = cur.returnedChequeAmount.add(retChqAmt);
@@ -542,6 +580,8 @@ export function computeCustomerBalances(
         invoiceCount: r.invoiceCount,
         openInvoiceCount: r.openInvoiceCount,
         totalInvoiced: invAmt,
+        creditNoteCount: r.creditNoteCount,
+        totalCreditNotes: cnAmt,
         totalPaid: paidAmt,
         returnedChequeCount: r.returnedChequeCount,
         returnedChequeAmount: retChqAmt,
@@ -561,6 +601,8 @@ export function computeCustomerBalances(
       invoiceCount: agg.invoiceCount,
       openInvoiceCount: agg.openInvoiceCount,
       totalInvoiced: fmtMoney(agg.totalInvoiced),
+      creditNoteCount: agg.creditNoteCount,
+      totalCreditNotes: fmtMoney(agg.totalCreditNotes),
       totalPaid: fmtMoney(agg.totalPaid),
       returnedChequeCount: agg.returnedChequeCount,
       returnedChequeAmount: fmtMoney(agg.returnedChequeAmount),
@@ -768,6 +810,15 @@ export function buildCustomerStatement(
 
   const events: RawLedgerEvent[] = [];
 
+  const postedAllByInvoice = new Map<string, Prisma.Decimal>();
+  for (const p of payments) {
+    if (p.status !== 'posted') continue;
+    const amt = round4(D(p.amount));
+    if (amt.lte(ZERO)) continue;
+    const prev = postedAllByInvoice.get(p.salesInvoiceId);
+    postedAllByInvoice.set(p.salesInvoiceId, prev ? prev.plus(amt) : amt);
+  }
+
   for (const inv of invoices) {
     const amt = round4(D(inv.totalAmount));
     const qty = round4(D(inv.totalQty));
@@ -785,6 +836,29 @@ export function buildCustomerStatement(
       credit: ZERO,
       invoiceNo: inv.invoiceNo,
     });
+
+    // If an invoice has paidAmount recorded directly without matching sales_payments rows
+    // (e.g. legacy/imported paid invoices), include the difference so Statement Closing Balance
+    // reconciles exactly with Customer Receivable Balances.
+    const recordedPaid = round4(D(inv.paidAmount));
+    const postedPaid = round4(postedAllByInvoice.get(inv.id) ?? ZERO);
+    if (recordedPaid.gt(postedPaid)) {
+      const unlinkedPaid = round4(recordedPaid.minus(postedPaid));
+      events.push({
+        id: `unlinked-pay:${inv.id}`,
+        type: 'payment',
+        sortOrder: 2,
+        date: inv.invoiceDate,
+        createdAt: inv.createdAt,
+        particulars: `${inv.invoiceNo} Recorded Payment`,
+        note: 'Prior / direct invoice payment',
+        qty: null,
+        rcptNo: null,
+        debit: ZERO,
+        credit: unlinkedPaid,
+        invoiceNo: inv.invoiceNo,
+      });
+    }
   }
 
   for (const cn of creditNotes) {

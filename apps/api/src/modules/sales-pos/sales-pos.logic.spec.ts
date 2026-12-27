@@ -207,6 +207,8 @@ describe('sales-pos.logic', () => {
           invoiceCount: 3,
           openInvoiceCount: 1,
           totalInvoiced: '30000.0000',
+          creditNoteCount: 0,
+          totalCreditNotes: '0.0000',
           totalPaid: '27000.0000',
           returnedChequeCount: 0,
           returnedChequeAmount: '0.0000',
@@ -283,6 +285,102 @@ describe('sales-pos.logic', () => {
 
       expect(res.totalsByCurrency[0]?.returnedChequeAmount).toBe('20000.0000');
       expect(res.totalsByCurrency[0]?.openInvoicesBalance).toBe('60000.0000');
+    });
+
+    it('deducts sales credit notes (returns) and matches buildCustomerStatement closingBalance', () => {
+      const cust = {
+        id: 'c-align',
+        customerCode: 'CUST-0010',
+        name: 'Echo Retail',
+        phone: null,
+        email: null,
+        status: 'active',
+        currency: 'LKR',
+        creditLimit: '0',
+      };
+      const invs = [
+        {
+          id: 'i1',
+          customerId: 'c-align',
+          invoiceNo: 'INV-100',
+          orderNo: null,
+          invoiceDate: '2026-03-01',
+          currency: 'LKR',
+          totalAmount: '100000',
+          paidAmount: '50000', // includes 10k direct/legacy paidAmount + 40k posted payments (of which 15k bounced)
+          status: 'partially_paid',
+          salesRepName: null,
+          totalQty: '10',
+          createdAt: '2026-03-01T08:00:00.000Z',
+        },
+      ];
+      const cns = [
+        {
+          id: 'cn1',
+          customerId: 'c-align',
+          creditNo: 'CN-100',
+          invoiceId: 'i1',
+          invoiceNo: 'INV-100',
+          creditDate: '2026-03-05',
+          reason: 'Returned goods',
+          totalAmount: '12000',
+          totalQty: '2',
+          createdAt: '2026-03-05T08:00:00.000Z',
+        },
+      ];
+      const pays = [
+        {
+          id: 'p1',
+          customerId: 'c-align',
+          paymentNo: 'RCP-100',
+          salesInvoiceId: 'i1',
+          invoiceNo: 'INV-100',
+          paymentDate: '2026-03-06',
+          amount: '25000',
+          currency: 'LKR',
+          method: 'cash',
+          reference: null,
+          bankName: null,
+          bankBranch: null,
+          chequeNo: null,
+          chequeDate: null,
+          chequeStatus: null,
+          notes: null,
+          status: 'posted',
+          createdAt: '2026-03-06T08:00:00.000Z',
+        },
+        {
+          id: 'p2',
+          customerId: 'c-align',
+          paymentNo: 'RCP-101',
+          salesInvoiceId: 'i1',
+          invoiceNo: 'INV-100',
+          paymentDate: '2026-03-07',
+          amount: '15000',
+          currency: 'LKR',
+          method: 'cheque',
+          reference: null,
+          bankName: 'BOC',
+          bankBranch: 'Main',
+          chequeNo: '111222',
+          chequeDate: '2026-03-10',
+          chequeStatus: 'bounced',
+          notes: null,
+          status: 'posted',
+          createdAt: '2026-03-07T08:00:00.000Z',
+        },
+      ];
+
+      const bal = computeCustomerBalances([cust], invs, pays, 'LKR', cns);
+      const stmt = buildCustomerStatement(cust, invs, cns, pays);
+
+      const row = bal.customers[0]!;
+      // 100,000 invoiced - 12,000 returns - 50,000 paid + 15,000 bounced cheque = 53,000
+      expect(row.totalCreditNotes).toBe('12000.0000');
+      expect(row.returnedChequeAmount).toBe('15000.0000');
+      expect(row.openInvoicesBalance).toBe('53000.0000');
+      expect(row.netBalance).toBe('53000.0000');
+      expect(stmt.closingBalance).toBe(row.netBalance);
     });
   });
 
