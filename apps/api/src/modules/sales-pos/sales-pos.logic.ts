@@ -322,6 +322,8 @@ export interface CustomerBalancePaymentInput {
   salesInvoiceId: string;
   amount: DecimalInput;
   currency: string;
+  method?: string | null;
+  chequeStatus?: string | null;
 }
 
 export interface CustomerBalanceRowResult {
@@ -336,6 +338,8 @@ export interface CustomerBalanceRowResult {
   openInvoiceCount: number;
   totalInvoiced: string;
   totalPaid: string;
+  returnedChequeCount: number;
+  returnedChequeAmount: string;
   openInvoicesBalance: string;
   overpaidAmount: string;
   netBalance: string;
@@ -349,6 +353,8 @@ export interface CustomerBalanceCurrencyTotalResult {
   openInvoiceCount: number;
   totalInvoiced: string;
   totalPaid: string;
+  returnedChequeCount: number;
+  returnedChequeAmount: string;
   openInvoicesBalance: string;
   overpaidAmount: string;
   netBalance: string;
@@ -360,9 +366,9 @@ export interface CustomerBalanceCurrencyTotalResult {
  * Uses both `sales_invoices.paidAmount` and posted `sales_payments` (taking the
  * higher per invoice so stale `paidAmount` values never hide posted receipts,
  * plus any posted payments whose invoice is outside the invoice set).
- * Deducts `totalPaid` from `totalInvoiced` at the customer level so overpayments
- * on one invoice offset open balances on other invoices for the same customer:
- *   netBalance = totalInvoiced - totalPaid
+ * Any posted cheque marked `bounced` (returned cheque) is added back to the
+ * receivable balance:
+ *   netBalance = totalInvoiced - totalPaid + returnedChequeAmount
  *   openInvoicesBalance (receivable balance) = max(0, netBalance)
  *   overpaidAmount = max(0, -netBalance)
  */
@@ -373,11 +379,27 @@ export function computeCustomerBalances(
   defaultCurrency = 'LKR',
 ): { customers: CustomerBalanceRowResult[]; totalsByCurrency: CustomerBalanceCurrencyTotalResult[] } {
   const postedPaymentsByInvoice = new Map<string, Prisma.Decimal>();
+  const bouncedChequesByInvoice = new Map<string, Prisma.Decimal>();
+  const bouncedChequesByCustomer = new Map<string, { count: number; amount: Prisma.Decimal; currency: string }>();
+
   for (const p of payments) {
     const amt = D(p.amount);
     if (amt.lte(ZERO)) continue;
     const prev = postedPaymentsByInvoice.get(p.salesInvoiceId);
     postedPaymentsByInvoice.set(p.salesInvoiceId, prev ? prev.add(amt) : amt);
+
+    if (p.method === 'cheque' && p.chequeStatus === 'bounced') {
+      const prevInv = bouncedChequesByInvoice.get(p.salesInvoiceId);
+      bouncedChequesByInvoice.set(p.salesInvoiceId, prevInv ? prevInv.add(amt) : amt);
+
+      const prevCust = bouncedChequesByCustomer.get(p.customerId);
+      if (prevCust) {
+        prevCust.count += 1;
+        prevCust.amount = prevCust.amount.add(amt);
+      } else {
+        bouncedChequesByCustomer.set(p.customerId, { count: 1, amount: amt, currency: p.currency });
+      }
+    }
   }
 
   const aggByCustomer = new Map<
@@ -398,8 +420,9 @@ export function computeCustomerBalances(
     const recordedPaid = D(inv.paidAmount);
     const postedPaid = postedPaymentsByInvoice.get(inv.id) ?? ZERO;
     const effectivePaid = postedPaid.gt(recordedPaid) ? postedPaid : recordedPaid;
-    const remaining = total.sub(effectivePaid);
-    const isOpen = (inv.status === 'issued' || inv.status === 'partially_paid') && remaining.gt(ZERO);
+    const invBounced = bouncedChequesByInvoice.get(inv.id) ?? ZERO;
+    const remaining = total.sub(effectivePaid).add(invBounced);
+    const isOpen = (inv.status === 'issued' || inv.status === 'partially_paid' || invBounced.gt(ZERO)) && remaining.gt(ZERO);
 
     const cur = aggByCustomer.get(inv.customerId);
     if (cur) {
@@ -438,10 +461,12 @@ export function computeCustomerBalances(
 
   const rows: CustomerBalanceRowResult[] = customers.map((c) => {
     const agg = aggByCustomer.get(c.id);
-    const currency = c.currency || agg?.currency || defaultCurrency;
+    const bounced = bouncedChequesByCustomer.get(c.id);
+    const currency = c.currency || agg?.currency || bounced?.currency || defaultCurrency;
     const totalInvoiced = round4(agg?.totalInvoiced ?? ZERO);
     const totalPaid = round4(agg?.totalPaid ?? ZERO);
-    const netBalance = round4(totalInvoiced.sub(totalPaid));
+    const returnedChequeAmount = round4(bounced?.amount ?? ZERO);
+    const netBalance = round4(totalInvoiced.sub(totalPaid).add(returnedChequeAmount));
     const openInvoicesBalance = netBalance.gt(ZERO) ? netBalance : ZERO;
     const overpaidAmount = netBalance.lt(ZERO) ? netBalance.abs() : ZERO;
 
@@ -457,6 +482,8 @@ export function computeCustomerBalances(
       openInvoiceCount: agg?.openInvoiceCount ?? 0,
       totalInvoiced: fmtMoney(totalInvoiced),
       totalPaid: fmtMoney(totalPaid),
+      returnedChequeCount: bounced?.count ?? 0,
+      returnedChequeAmount: fmtMoney(returnedChequeAmount),
       openInvoicesBalance: fmtMoney(openInvoicesBalance),
       overpaidAmount: fmtMoney(overpaidAmount),
       netBalance: fmtMoney(netBalance),
@@ -478,6 +505,8 @@ export function computeCustomerBalances(
       openInvoiceCount: number;
       totalInvoiced: Prisma.Decimal;
       totalPaid: Prisma.Decimal;
+      returnedChequeCount: number;
+      returnedChequeAmount: Prisma.Decimal;
       openInvoicesBalance: Prisma.Decimal;
       overpaidAmount: Prisma.Decimal;
       netBalance: Prisma.Decimal;
@@ -487,6 +516,7 @@ export function computeCustomerBalances(
   for (const r of rows) {
     const invAmt = D(r.totalInvoiced);
     const paidAmt = D(r.totalPaid);
+    const retChqAmt = D(r.returnedChequeAmount);
     const openBal = D(r.openInvoicesBalance);
     const overAmt = D(r.overpaidAmount);
     const netAmt = D(r.netBalance);
@@ -500,6 +530,8 @@ export function computeCustomerBalances(
       cur.openInvoiceCount += r.openInvoiceCount;
       cur.totalInvoiced = cur.totalInvoiced.add(invAmt);
       cur.totalPaid = cur.totalPaid.add(paidAmt);
+      cur.returnedChequeCount += r.returnedChequeCount;
+      cur.returnedChequeAmount = cur.returnedChequeAmount.add(retChqAmt);
       cur.openInvoicesBalance = cur.openInvoicesBalance.add(openBal);
       cur.overpaidAmount = cur.overpaidAmount.add(overAmt);
       cur.netBalance = cur.netBalance.add(netAmt);
@@ -511,6 +543,8 @@ export function computeCustomerBalances(
         openInvoiceCount: r.openInvoiceCount,
         totalInvoiced: invAmt,
         totalPaid: paidAmt,
+        returnedChequeCount: r.returnedChequeCount,
+        returnedChequeAmount: retChqAmt,
         openInvoicesBalance: openBal,
         overpaidAmount: overAmt,
         netBalance: netAmt,
@@ -528,6 +562,8 @@ export function computeCustomerBalances(
       openInvoiceCount: agg.openInvoiceCount,
       totalInvoiced: fmtMoney(agg.totalInvoiced),
       totalPaid: fmtMoney(agg.totalPaid),
+      returnedChequeCount: agg.returnedChequeCount,
+      returnedChequeAmount: fmtMoney(agg.returnedChequeAmount),
       openInvoicesBalance: fmtMoney(agg.openInvoicesBalance),
       overpaidAmount: fmtMoney(agg.overpaidAmount),
       netBalance: fmtMoney(agg.netBalance),
@@ -865,12 +901,17 @@ export function buildCustomerStatement(
 
   // Order Details (invoices in range)
   const paidByInvoice = new Map<string, { sum: Prisma.Decimal; count: number }>();
+  const bouncedByInvoice = new Map<string, Prisma.Decimal>();
   for (const p of payments) {
     if (p.status !== 'posted') continue;
     if (to && p.paymentDate > to) continue;
-    if (p.method === 'cheque' && p.chequeStatus === 'bounced') continue;
     const amt = round4(D(p.amount));
     if (amt.lte(ZERO)) continue;
+    if (p.method === 'cheque' && p.chequeStatus === 'bounced') {
+      const prevB = bouncedByInvoice.get(p.salesInvoiceId);
+      bouncedByInvoice.set(p.salesInvoiceId, prevB ? prevB.plus(amt) : amt);
+      continue;
+    }
     const cur = paidByInvoice.get(p.salesInvoiceId);
     if (cur) {
       cur.sum = cur.sum.plus(amt);
@@ -898,11 +939,12 @@ export function buildCustomerStatement(
       const total = round4(D(inv.totalAmount));
       const cnAmt = round4(creditByInvoice.get(inv.id) ?? ZERO);
       const postedInfo = paidByInvoice.get(inv.id);
-      const recordedPaid = round4(D(inv.paidAmount));
+      const bouncedAmt = round4(bouncedByInvoice.get(inv.id) ?? ZERO);
+      const recordedNetPaid = round4(Prisma.Decimal.max(ZERO, D(inv.paidAmount).minus(bouncedAmt)));
       const paid = postedInfo
-        ? round4(!to && recordedPaid.gt(postedInfo.sum) ? recordedPaid : postedInfo.sum)
+        ? round4(!to && recordedNetPaid.gt(postedInfo.sum) ? recordedNetPaid : postedInfo.sum)
         : !to
-          ? recordedPaid
+          ? recordedNetPaid
           : ZERO;
       const balance = round4(total.minus(cnAmt).minus(paid));
       ordersTotalBalance = round4(ordersTotalBalance.plus(balance));

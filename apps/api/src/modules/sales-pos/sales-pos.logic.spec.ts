@@ -208,6 +208,8 @@ describe('sales-pos.logic', () => {
           openInvoiceCount: 1,
           totalInvoiced: '30000.0000',
           totalPaid: '27000.0000',
+          returnedChequeCount: 0,
+          returnedChequeAmount: '0.0000',
           openInvoicesBalance: '5000.0000',
           overpaidAmount: '2000.0000',
           netBalance: '3000.0000',
@@ -237,6 +239,50 @@ describe('sales-pos.logic', () => {
       expect(gamma.totalPaid).toBe('7000.0000');
       expect(gamma.openInvoicesBalance).toBe('8000.0000');
       expect(gamma.netBalance).toBe('8000.0000');
+    });
+
+    it('adds returned (bounced) cheques back to receivable balance', () => {
+      const res = computeCustomerBalances(
+        [
+          {
+            id: 'c-chq',
+            customerCode: 'CUST-0009',
+            name: 'Delta Distributors',
+            phone: null,
+            status: 'active',
+            currency: 'LKR',
+            creditLimit: '0',
+          },
+        ],
+        [
+          {
+            id: 'inv-chq',
+            customerId: 'c-chq',
+            currency: 'LKR',
+            totalAmount: '100000',
+            paidAmount: '60000',
+            status: 'partially_paid',
+          },
+        ],
+        [
+          { customerId: 'c-chq', salesInvoiceId: 'inv-chq', amount: '40000', currency: 'LKR', method: 'cash', chequeStatus: null },
+          { customerId: 'c-chq', salesInvoiceId: 'inv-chq', amount: '20000', currency: 'LKR', method: 'cheque', chequeStatus: 'bounced' },
+        ],
+        'LKR',
+      );
+
+      const delta = res.customers[0]!;
+      expect(delta.totalInvoiced).toBe('100000.0000');
+      expect(delta.totalPaid).toBe('60000.0000');
+      expect(delta.returnedChequeCount).toBe(1);
+      expect(delta.returnedChequeAmount).toBe('20000.0000');
+      // 100,000 - 60,000 + 20,000 (bounced cheque) = 60,000 receivable balance
+      expect(delta.openInvoicesBalance).toBe('60000.0000');
+      expect(delta.netBalance).toBe('60000.0000');
+      expect(delta.openInvoiceCount).toBe(1);
+
+      expect(res.totalsByCurrency[0]?.returnedChequeAmount).toBe('20000.0000');
+      expect(res.totalsByCurrency[0]?.openInvoicesBalance).toBe('60000.0000');
     });
   });
 
@@ -380,10 +426,13 @@ describe('sales-pos.logic', () => {
       expect(stmt.returnedCheques[0]?.chequeNo).toBe('456789');
       expect(stmt.returnedChequesTotalAmount).toBe('20000.0000');
 
-      // Order Details: inv1 (100k - 40k = 60k), inv2 (50k - 5k CN - 20k recorded/15k cleared -> 30k or 25k)
+      // Order Details: inv1 (100k - 40k = 60k), inv2 (50k - 5k CN - 15k cleared = 30k; 20k bounced cheque excluded)
       expect(stmt.orders).toHaveLength(2);
       expect(stmt.orders[0]?.salesRepName).toBe('Kasun Perera');
       expect(stmt.orders[0]?.balance).toBe('60000.0000');
+      expect(stmt.orders[1]?.paid).toBe('15000.0000');
+      expect(stmt.orders[1]?.balance).toBe('30000.0000');
+      expect(stmt.ordersTotalBalance).toBe('90000.0000');
     });
 
     it('computes B/F opening balance for events before `from` and filters period up to `to`', () => {

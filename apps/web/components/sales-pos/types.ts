@@ -436,6 +436,8 @@ export interface CustomerBalanceRow {
   openInvoiceCount: number;
   totalInvoiced: string;
   totalPaid: string;
+  returnedChequeCount?: number;
+  returnedChequeAmount?: string;
   openInvoicesBalance: string;
   overpaidAmount: string;
   netBalance: string;
@@ -449,6 +451,8 @@ export interface CustomerBalanceCurrencyTotal {
   openInvoiceCount: number;
   totalInvoiced: string;
   totalPaid: string;
+  returnedChequeCount?: number;
+  returnedChequeAmount?: string;
   openInvoicesBalance: string;
   overpaidAmount: string;
   netBalance: string;

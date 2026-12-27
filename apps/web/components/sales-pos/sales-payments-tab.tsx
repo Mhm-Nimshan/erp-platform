@@ -53,6 +53,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       openInvoiceCount: number;
       totalInvoiced: number;
       totalPaid: number;
+      returnedChequeCount: number;
+      returnedChequeAmount: number;
       openInvoicesBalance: number;
       overpaidAmount: number;
       netBalance: number;
@@ -62,6 +64,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
   for (const r of rows) {
     const inv = Number(r.totalInvoiced) || 0;
     const paid = Number(r.totalPaid) || 0;
+    const retChqCount = r.returnedChequeCount ?? 0;
+    const retChqAmt = Number(r.returnedChequeAmount) || 0;
     const open = Number(r.openInvoicesBalance) || 0;
     const over = Number(r.overpaidAmount) || 0;
     const net = Number(r.netBalance) || 0;
@@ -74,6 +78,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       cur.openInvoiceCount += r.openInvoiceCount;
       cur.totalInvoiced += inv;
       cur.totalPaid += paid;
+      cur.returnedChequeCount += retChqCount;
+      cur.returnedChequeAmount += retChqAmt;
       cur.openInvoicesBalance += open;
       cur.overpaidAmount += over;
       cur.netBalance += net;
@@ -85,6 +91,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
         openInvoiceCount: r.openInvoiceCount,
         totalInvoiced: inv,
         totalPaid: paid,
+        returnedChequeCount: retChqCount,
+        returnedChequeAmount: retChqAmt,
         openInvoicesBalance: open,
         overpaidAmount: over,
         netBalance: net,
@@ -102,6 +110,8 @@ function computeFilteredCustomerTotals(rows: readonly CustomerBalanceRow[]): Cus
       openInvoiceCount: agg.openInvoiceCount,
       totalInvoiced: agg.totalInvoiced.toFixed(2),
       totalPaid: agg.totalPaid.toFixed(2),
+      returnedChequeCount: agg.returnedChequeCount,
+      returnedChequeAmount: agg.returnedChequeAmount.toFixed(2),
       openInvoicesBalance: agg.openInvoicesBalance.toFixed(2),
       overpaidAmount: agg.overpaidAmount.toFixed(2),
       netBalance: agg.netBalance.toFixed(2),
@@ -542,6 +552,7 @@ export function SalesPaymentsTab() {
                 {filteredCustomerBalances.map((row) => {
                   const openBal = Number(row.openInvoicesBalance) || 0;
                   const overAmt = Number(row.overpaidAmount) || 0;
+                  const retChqAmt = Number(row.returnedChequeAmount) || 0;
                   const creditLim = Number(row.creditLimit) || 0;
                   const overLimit = creditLim > 0 && openBal > creditLim;
                   return (
@@ -572,6 +583,11 @@ export function SalesPaymentsTab() {
                         {row.openInvoiceCount > 0 ? (
                           <div className="text-[11px] text-muted-foreground">
                             {row.openInvoiceCount} open invoice{row.openInvoiceCount === 1 ? '' : 's'}
+                          </div>
+                        ) : null}
+                        {retChqAmt > 0.0001 ? (
+                          <div className="text-[11px] font-medium text-destructive">
+                            + {formatMoney(row.returnedChequeAmount, row.currency)} returned chq
                           </div>
                         ) : null}
                         {overAmt > 0.0001 ? (
@@ -645,6 +661,11 @@ export function SalesPaymentsTab() {
                       <div className="text-[11px] font-normal text-muted-foreground">
                         {t.openInvoiceCount} open invoice{t.openInvoiceCount === 1 ? '' : 's'}
                       </div>
+                      {(Number(t.returnedChequeAmount) || 0) > 0.0001 ? (
+                        <div className="text-[11px] font-medium text-destructive">
+                          + {formatMoney(t.returnedChequeAmount, t.currency)} returned chq
+                        </div>
+                      ) : null}
                       {Number(t.overpaidAmount) > 0.0001 ? (
                         <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-medium text-warning">
                           <StatusBadge status="overpaid" />
