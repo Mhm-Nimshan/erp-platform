@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CreditCard, Pencil, Plus } from 'lucide-react';
+import { Ban, CreditCard, FileText, Pencil, Plus } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import {
@@ -24,6 +24,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { formatDate, formatMoney, humanize, todayIso } from '@/lib/utils';
+import { CustomerStatementDialog } from './customer-statement-dialog';
 import {
   SALES_CHEQUE_STATUSES,
   SALES_PAYMENT_METHODS,
@@ -113,6 +114,7 @@ export function SalesPaymentsTab() {
   const canManage = can('sales.invoices.manage');
   const qc = useQueryClient();
   const toast = useToast();
+  const [statementCustomer, setStatementCustomer] = React.useState<{ id: string; label: string } | null>(null);
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 25, sort: '-paymentDate' });
   const [search, setSearch] = React.useState('');
@@ -533,7 +535,7 @@ export function SalesPaymentsTab() {
                   <th className="py-2 px-3 text-right font-medium">Total Paid</th>
                   <th className="py-2 px-3 text-right font-medium">Receivable Balance</th>
                   <th className="py-2 px-3 text-right font-medium">Credit Limit</th>
-                  {canManage ? <th className="py-2 pl-3 text-right font-medium">Action</th> : null}
+                  <th className="py-2 pl-3 text-right font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -591,18 +593,32 @@ export function SalesPaymentsTab() {
                           <span className="text-muted-foreground">-</span>
                         )}
                       </td>
-                      {canManage ? (
-                        <td className="py-2.5 pl-3 text-right">
+                      <td className="py-2.5 pl-3 text-right">
+                        <div className="flex justify-end gap-1.5">
                           <Button
-                            variant="secondary"
+                            variant="ghost"
                             size="sm"
-                            disabled={row.openInvoiceCount === 0}
-                            onClick={() => openReceiveForCustomer(row.customerId)}
+                            onClick={() =>
+                              setStatementCustomer({
+                                id: row.customerId,
+                                label: `${row.customerCode} - ${row.name}`,
+                              })
+                            }
                           >
-                            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Receive
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" /> Statement
                           </Button>
-                        </td>
-                      ) : null}
+                          {canManage ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={row.openInvoiceCount === 0}
+                              onClick={() => openReceiveForCustomer(row.customerId)}
+                            >
+                              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Receive
+                            </Button>
+                          ) : null}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -639,7 +655,7 @@ export function SalesPaymentsTab() {
                       ) : null}
                     </td>
                     <td className="py-2.5 px-3" />
-                    {canManage ? <td className="py-2.5 pl-3" /> : null}
+                    <td className="py-2.5 pl-3" />
                   </tr>
                 ))}
               </tfoot>
@@ -928,6 +944,12 @@ export function SalesPaymentsTab() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <CustomerStatementDialog
+        customerId={statementCustomer?.id ?? null}
+        customerLabel={statementCustomer?.label}
+        onClose={() => setStatementCustomer(null)}
+      />
     </div>
   );
 }
