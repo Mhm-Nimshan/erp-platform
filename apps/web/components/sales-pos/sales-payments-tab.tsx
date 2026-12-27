@@ -23,7 +23,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   SALES_CHEQUE_STATUSES,
   SALES_PAYMENT_METHODS,
@@ -376,7 +376,7 @@ export function SalesPaymentsTab() {
         <div className="text-xs">
           <span className="font-mono font-medium">{p.invoice.invoiceNo}</span>
           <div className="text-muted-foreground">
-            Total {formatDecimal(p.invoice.totalAmount)} · Paid {formatDecimal(p.invoice.paidAmount)}
+            Total {formatMoney(p.invoice.totalAmount)} · Paid {formatMoney(p.invoice.paidAmount)}
           </div>
         </div>
       ),
@@ -415,7 +415,7 @@ export function SalesPaymentsTab() {
       className: 'text-right tabular-nums',
       cell: (p) => (
         <span className="font-mono font-medium">
-          {p.currency} {formatDecimal(p.amount)}
+          {formatMoney(p.amount, p.currency)}
         </span>
       ),
     },
@@ -459,7 +459,7 @@ export function SalesPaymentsTab() {
           <CardHeader className="pb-2">
             <CardDescription>Open Receivables</CardDescription>
             <CardTitle className="font-mono text-xl">
-              {summary.currency} {formatDecimal(summary.openRecTotal.toFixed(2))}
+              {formatMoney(summary.openRecTotal.toFixed(2), summary.currency)}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">
@@ -470,7 +470,7 @@ export function SalesPaymentsTab() {
           <CardHeader className="pb-2">
             <CardDescription>Receipts (Current Page)</CardDescription>
             <CardTitle className="font-mono text-xl">
-              {summary.currency} {formatDecimal(summary.receivedTotal.toFixed(2))}
+              {formatMoney(summary.receivedTotal.toFixed(2), summary.currency)}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">{summary.postedCount} posted receipt(s)</CardContent>
@@ -479,7 +479,7 @@ export function SalesPaymentsTab() {
           <CardHeader className="pb-2">
             <CardDescription>Pending / Deposited Cheques</CardDescription>
             <CardTitle className="font-mono text-xl">
-              {summary.currency} {formatDecimal(summary.pendingChequeTotal.toFixed(2))}
+              {formatMoney(summary.pendingChequeTotal.toFixed(2), summary.currency)}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-xs text-muted-foreground">{summary.pendingChequeCount} cheque(s) awaiting clearance</CardContent>
@@ -554,18 +554,18 @@ export function SalesPaymentsTab() {
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                         <div>
-                          {row.currency} {formatDecimal(row.totalInvoiced)}
+                          {formatMoney(row.totalInvoiced, row.currency)}
                         </div>
                         <div className="text-[11px] text-muted-foreground">
                           {row.invoiceCount} invoice{row.invoiceCount === 1 ? '' : 's'}
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-success">
-                        {row.currency} {formatDecimal(row.totalPaid)}
+                        {formatMoney(row.totalPaid, row.currency)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                         <div className={openBal > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
-                          {row.currency} {formatDecimal(row.openInvoicesBalance)}
+                          {formatMoney(row.openInvoicesBalance, row.currency)}
                         </div>
                         {row.openInvoiceCount > 0 ? (
                           <div className="text-[11px] text-muted-foreground">
@@ -576,7 +576,7 @@ export function SalesPaymentsTab() {
                           <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-medium text-warning">
                             <StatusBadge status="overpaid" />
                             <span>
-                              {row.currency} {formatDecimal(row.overpaidAmount)}
+                              {formatMoney(row.overpaidAmount, row.currency)}
                             </span>
                           </div>
                         ) : null}
@@ -584,7 +584,7 @@ export function SalesPaymentsTab() {
                       <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums">
                         {creditLim > 0 ? (
                           <span className={overLimit ? 'font-semibold text-destructive' : 'text-muted-foreground'}>
-                            {row.currency} {formatDecimal(row.creditLimit)}
+                            {formatMoney(row.creditLimit, row.currency)}
                             {overLimit ? ' (Over limit)' : ''}
                           </span>
                         ) : (
@@ -617,14 +617,14 @@ export function SalesPaymentsTab() {
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {t.currency} {formatDecimal(t.totalInvoiced)}
+                      {formatMoney(t.totalInvoiced, t.currency)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-success">
-                      {t.currency} {formatDecimal(t.totalPaid)}
+                      {formatMoney(t.totalPaid, t.currency)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <div>
-                        {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                        {formatMoney(t.openInvoicesBalance, t.currency)}
                       </div>
                       <div className="text-[11px] font-normal text-muted-foreground">
                         {t.openInvoiceCount} open invoice{t.openInvoiceCount === 1 ? '' : 's'}
@@ -633,7 +633,7 @@ export function SalesPaymentsTab() {
                         <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-medium text-warning">
                           <StatusBadge status="overpaid" />
                           <span>
-                            {t.currency} {formatDecimal(t.overpaidAmount)}
+                            {formatMoney(t.overpaidAmount, t.currency)}
                           </span>
                         </div>
                       ) : null}
@@ -769,7 +769,7 @@ export function SalesPaymentsTab() {
                 <option value="">Select issued invoice...</option>
                 {(openInvoices.data ?? []).map((inv) => (
                   <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNo} (Due {formatDate(inv.dueDate)} · Balance: {inv.currency} {formatDecimal(computeBalanceDue(inv))})
+                    {inv.invoiceNo} (Due {formatDate(inv.dueDate)} · Balance: {formatMoney(computeBalanceDue(inv), inv.currency)})
                   </option>
                 ))}
               </Select>
@@ -779,19 +779,19 @@ export function SalesPaymentsTab() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Invoice total:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(selectedInvoice.totalAmount)}
+                    {formatMoney(selectedInvoice.totalAmount, selectedInvoice.currency)}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Already received:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(selectedInvoice.paidAmount)}
+                    {formatMoney(selectedInvoice.paidAmount, selectedInvoice.currency)}
                   </span>
                 </div>
                 <div className="flex justify-between font-medium">
                   <span>Remaining receivable:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(computeBalanceDue(selectedInvoice))}
+                    {formatMoney(computeBalanceDue(selectedInvoice), selectedInvoice.currency)}
                   </span>
                 </div>
               </div>
@@ -875,7 +875,7 @@ export function SalesPaymentsTab() {
           title={editTarget ? `Update Receipt — ${editTarget.paymentNo}` : 'Update Receipt'}
           description={
             editTarget
-              ? `${editTarget.customer.name} · Invoice ${editTarget.invoice.invoiceNo} (${editTarget.currency} ${formatDecimal(editTarget.invoice.totalAmount)})`
+              ? `${editTarget.customer.name} · Invoice ${editTarget.invoice.invoiceNo} (${formatMoney(editTarget.invoice.totalAmount, editTarget.currency)})`
               : undefined
           }
         >

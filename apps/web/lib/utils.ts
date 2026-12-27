@@ -12,6 +12,20 @@ export function formatDecimal(v: string | null | undefined): string {
   return v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v;
 }
 
+/** Formats a decimal/numeric monetary amount with thousands separators and at least 2 decimal places ("3218162.25" -> "3,218,162.25"). */
+export function formatMoney(value: string | number | null | undefined, currency?: string): string {
+  if (value === null || value === undefined || value === '') return '-';
+  const str = String(value).trim();
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(str);
+  if (!match) return currency ? `${currency} ${str}` : str;
+  const [, sign, intPart = '0', rawFrac = ''] = match;
+  const trimmedFrac = rawFrac.replace(/0+$/, '');
+  const frac = trimmedFrac.length <= 2 ? rawFrac.slice(0, 2).padEnd(2, '0') : trimmedFrac.slice(0, 4);
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const formatted = `${sign}${grouped}.${frac}`;
+  return currency ? `${currency} ${formatted}` : formatted;
+}
+
 export function formatDate(v: string | null | undefined): string {
   if (!v) return '-';
   const d = v.length === 10 ? new Date(`${v}T00:00:00`) : new Date(v);
