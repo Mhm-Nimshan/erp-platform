@@ -246,12 +246,11 @@ export function CustomerStatementDialog({ customerId, customerLabel, onClose }: 
   const [fromDate, setFromDate] = React.useState('');
   const [toDate, setToDate] = React.useState('');
 
-  React.useEffect(() => {
-    if (customerId) {
-      setFromDate('');
-      setToDate('');
-    }
-  }, [customerId]);
+  const handleClose = () => {
+    setFromDate('');
+    setToDate('');
+    onClose();
+  };
 
   const dateInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
@@ -316,7 +315,7 @@ export function CustomerStatementDialog({ customerId, customerLabel, onClose }: 
   };
 
   return (
-    <Dialog open={Boolean(customerId)} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={Boolean(customerId)} onOpenChange={(o) => !o && handleClose()}>
       <DialogContent
         className="max-w-6xl"
         title="Customer Statement"
@@ -697,7 +696,7 @@ export function CustomerStatementDialog({ customerId, customerLabel, onClose }: 
         ) : null}
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={handleClose}>
             Close
           </Button>
         </DialogFooter>

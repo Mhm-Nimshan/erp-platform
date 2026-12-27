@@ -946,6 +946,7 @@ export function SalesPaymentsTab() {
       </Dialog>
 
       <CustomerStatementDialog
+        key={statementCustomer?.id ?? 'closed'}
         customerId={statementCustomer?.id ?? null}
         customerLabel={statementCustomer?.label}
         onClose={() => setStatementCustomer(null)}
