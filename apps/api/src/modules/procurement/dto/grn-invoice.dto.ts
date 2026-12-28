@@ -17,7 +17,9 @@ import {
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 import {
+  CHEQUE_SOURCES,
   CHEQUE_STATUSES,
+  ChequeSource,
   ChequeStatus,
   CURRENCY_RE,
   DATE_RE,
@@ -297,11 +299,20 @@ export class ListPurchaseReturnsDto extends PageQueryDto {
 // ------------------------------------------------------------------ Supplier Payments
 
 export class SupplierPaymentChequeItemDto {
-  @IsString() @Matches(DECIMAL_4, { message: 'amount must be a positive decimal (up to 4 decimals)' })
-  amount!: string;
+  @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'amount must be a positive decimal (up to 4 decimals)' })
+  amount?: string;
 
-  @IsString() @IsNotEmpty() @MaxLength(60)
-  chequeNo!: string;
+  @IsOptional() @IsIn(CHEQUE_SOURCES)
+  chequeSource?: ChequeSource;
+
+  @IsOptional() @IsUUID()
+  partyChequeSalesPaymentId?: string;
+
+  @IsOptional() @IsUUID()
+  partyChequeId?: string;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  chequeNo?: string;
 
   @IsOptional() @IsString() @Matches(DATE_RE, { message: 'chequeDate must be YYYY-MM-DD' })
   chequeDate?: string;
@@ -349,6 +360,15 @@ export class CreateSupplierPaymentDto {
 
   @IsOptional() @IsString() @MaxLength(120)
   bankBranch?: string;
+
+  @IsOptional() @IsIn(CHEQUE_SOURCES)
+  chequeSource?: ChequeSource;
+
+  @IsOptional() @IsUUID()
+  partyChequeSalesPaymentId?: string;
+
+  @IsOptional() @IsUUID()
+  partyChequeId?: string;
 
   @IsOptional() @IsString() @MaxLength(60)
   chequeNo?: string;
@@ -427,4 +447,15 @@ export class ListSupplierPaymentsDto extends PageQueryDto {
 
   @IsOptional() @IsIn(CHEQUE_STATUSES)
   chequeStatus?: ChequeStatus;
+
+  @IsOptional() @IsIn(CHEQUE_SOURCES)
+  chequeSource?: ChequeSource;
+}
+
+export class ListPartyChequesDto {
+  @IsOptional() @IsString() @MaxLength(120)
+  q?: string;
+
+  @IsOptional() @IsString() @Matches(CURRENCY_RE, { message: 'currency must be a 3-letter ISO code' })
+  currency?: string;
 }

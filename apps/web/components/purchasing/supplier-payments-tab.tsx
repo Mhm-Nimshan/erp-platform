@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CreditCard, Pencil, Plus } from 'lucide-react';
+import { ArrowRightLeft, Ban, CreditCard, Pencil, Plus, Users } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import {
@@ -9,14 +9,16 @@ import {
   ChequeListEditor,
   emptyPaymentInstrument,
   makeChequeDraft,
+  makePartyChequeDraft,
   PaymentInstrumentFields,
   sumChequeDrafts,
   toChequesPayload,
+  type AvailablePartyCheque,
   type ChequeDraft,
   type PaymentInstrumentValue,
 } from '@/components/finance/payment-instrument-fields';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, FormError } from '@/components/ui/form';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
@@ -25,9 +27,11 @@ import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api'
 import { useSession } from '@/lib/session';
 import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
 import {
+  CHEQUE_SOURCES,
   CHEQUE_STATUSES,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
+  type ChequeStatus,
   type PaymentMethod,
   type SupplierBalanceCurrencyTotal,
   type SupplierBalanceRow,
@@ -35,6 +39,11 @@ import {
   type SupplierInvoice,
   type SupplierPayment,
 } from './types';
+
+interface PartyChequesResponse {
+  items: AvailablePartyCheque[];
+  totalsByCurrency: { currency: string; count: number; totalAmount: string }[];
+}
 
 function computeFilteredTotals(rows: readonly SupplierBalanceRow[]): SupplierBalanceCurrencyTotal[] {
   const byCurrency = new Map<
@@ -94,6 +103,8 @@ export function SupplierPaymentsTab() {
   const [statusFilter, setStatusFilter] = React.useState('');
   const [methodFilter, setMethodFilter] = React.useState('');
   const [chequeStatusFilter, setChequeStatusFilter] = React.useState('');
+  const [chequeSourceFilter, setChequeSourceFilter] = React.useState('');
+  const [partyChequeSearch, setPartyChequeSearch] = React.useState('');
 
   // --- Vendor balances table filters ---
   const [balanceSearch, setBalanceSearch] = React.useState('');
@@ -123,7 +134,7 @@ export function SupplierPaymentsTab() {
   const [editError, setEditError] = React.useState<string | null>(null);
 
   const paymentsList = useQuery({
-    queryKey: ['procurement', 'payments', query, search, vendorFilter, statusFilter, methodFilter, chequeStatusFilter],
+    queryKey: ['procurement', 'payments', query, search, vendorFilter, statusFilter, methodFilter, chequeStatusFilter, chequeSourceFilter],
     queryFn: () =>
       apiRequest<SupplierPayment[], PageMeta>('/procurement/payments', {
         query: {
@@ -135,10 +146,40 @@ export function SupplierPaymentsTab() {
           status: statusFilter || undefined,
           method: methodFilter || undefined,
           chequeStatus: chequeStatusFilter || undefined,
+          chequeSource: chequeSourceFilter || undefined,
         },
       }),
     placeholderData: (prev) => prev,
   });
+
+  const partyChequesQuery = useQuery({
+    queryKey: ['procurement', 'party-cheques'],
+    queryFn: () => api.get<PartyChequesResponse>('/procurement/payments/party-cheques'),
+  });
+
+  const availablePartyCheques = React.useMemo(
+    () => partyChequesQuery.data?.data.items ?? [],
+    [partyChequesQuery.data],
+  );
+
+  const partyChequeTotals = React.useMemo(
+    () => partyChequesQuery.data?.data.totalsByCurrency ?? [],
+    [partyChequesQuery.data],
+  );
+
+  const filteredPartyCheques = React.useMemo(() => {
+    const q = partyChequeSearch.trim().toLowerCase();
+    if (!q) return availablePartyCheques;
+    return availablePartyCheques.filter(
+      (pc) =>
+        pc.chequeNo.toLowerCase().includes(q) ||
+        pc.drawerName.toLowerCase().includes(q) ||
+        (pc.bankName ?? '').toLowerCase().includes(q) ||
+        (pc.bankBranch ?? '').toLowerCase().includes(q) ||
+        (pc.invoiceNo ?? '').toLowerCase().includes(q) ||
+        (pc.referenceNo ?? '').toLowerCase().includes(q),
+    );
+  }, [availablePartyCheques, partyChequeSearch]);
 
   const balancesQuery = useQuery({
     queryKey: ['procurement', 'suppliers', 'balances'],
@@ -206,19 +247,26 @@ export function SupplierPaymentsTab() {
 
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ['procurement'] });
+    void qc.invalidateQueries({ queryKey: ['sales'] });
+    void qc.invalidateQueries({ queryKey: ['banking'] });
+    void qc.invalidateQueries({ queryKey: ['finance'] });
   };
 
-  const openRecordDialog = (preselectedVendorId = '') => {
+  const openRecordDialog = (preselectedVendorId = '', preselectedPartyCheque?: AvailablePartyCheque) => {
     const today = todayIso();
     setFormError(null);
     setVendorId(preselectedVendorId);
     setPaymentDate(today);
-    setMethod('bank_transfer');
+    setMethod(preselectedPartyCheque ? 'cheque' : 'bank_transfer');
     setReference('');
     setInstrument(emptyPaymentInstrument(today));
     setNotes('');
 
-    if (preselectedVendorId) {
+    if (preselectedPartyCheque) {
+      setInvoiceId('');
+      setAmount(preselectedPartyCheque.amount);
+      setCheques([makePartyChequeDraft(preselectedPartyCheque)]);
+    } else if (preselectedVendorId) {
       const matchingInvoices = (openInvoices.data ?? []).filter((inv) => inv.supplierId === preselectedVendorId);
       if (matchingInvoices.length === 1) {
         const only = matchingInvoices[0]!;
@@ -241,19 +289,28 @@ export function SupplierPaymentsTab() {
   const handleVendorChange = (nextVendorId: string) => {
     setVendorId(nextVendorId);
     setInvoiceId('');
-    setAmount('');
-    setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+    // Preserve any already-selected party cheques when picking a vendor
+    const hasParty = cheques.some((c) => c.chequeSource === 'party' && c.partyChequeKey);
+    if (!hasParty) {
+      setAmount('');
+      setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+    }
   };
 
   const handleInvoiceChange = (id: string) => {
     setInvoiceId(id);
     const inv = vendorOpenInvoices.find((x) => x.id === id);
+    const hasParty = cheques.some((c) => c.chequeSource === 'party' && c.partyChequeKey);
     if (inv) {
       setAmount(inv.balanceDue);
-      setCheques([makeChequeDraft({ amount: inv.balanceDue, chequeDate: paymentDate })]);
+      if (!hasParty) {
+        setCheques([makeChequeDraft({ amount: inv.balanceDue, chequeDate: paymentDate })]);
+      }
     } else {
       setAmount('');
-      setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+      if (!hasParty) {
+        setCheques([makeChequeDraft({ chequeDate: paymentDate })]);
+      }
     }
   };
 
@@ -294,6 +351,15 @@ export function SupplierPaymentsTab() {
   const updatePayment = useMutation({
     mutationFn: () => {
       if (!editTarget) throw new Error('No payment selected');
+      if (editTarget.chequeSource === 'party') {
+        return api.patch<SupplierPayment>(`/procurement/payments/${editTarget.id}`, {
+          version: editTarget.version,
+          paymentDate: editDate || undefined,
+          reference: editRef.trim() || null,
+          chequeStatus: editInstrument.chequeStatus || 'endorsed',
+          notes: editNotes.trim() || null,
+        });
+      }
       return api.patch<SupplierPayment>(`/procurement/payments/${editTarget.id}`, {
         version: editTarget.version,
         amount: editAmount.trim(),
@@ -370,6 +436,8 @@ export function SupplierPaymentsTab() {
           chequeNo={p.chequeNo}
           chequeDate={p.chequeDate}
           chequeStatus={p.chequeStatus}
+          chequeSource={p.chequeSource}
+          partyDrawerName={p.partyDrawerName}
           bankName={p.bankName}
           bankBranch={p.bankBranch}
           reference={p.reference}
@@ -417,7 +485,7 @@ export function SupplierPaymentsTab() {
   return (
     <div className="space-y-6">
       {/* Payable Totals Summary Cards */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Total Opening Balances</CardDescription>
@@ -481,7 +549,127 @@ export function SupplierPaymentsTab() {
             Opening balances plus open supplier invoices
           </CardContent>
         </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Undeposited Party Cheques</CardDescription>
+            <CardTitle className="font-mono text-xl tabular-nums">
+              {partyChequeTotals.length === 0 ? (
+                '0.00'
+              ) : (
+                <div className="space-y-0.5">
+                  {partyChequeTotals.map((t) => (
+                    <div key={t.currency}>
+                      {t.currency} {formatDecimal(t.totalAmount)}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-xs text-muted-foreground">
+            {availablePartyCheques.length} customer cheque{availablePartyCheques.length === 1 ? '' : 's'} in hand ready to pay vendors
+          </CardContent>
+        </Card>
       </div>
+
+      {/* Undeposited Customer Party Cheques Available to Endorse */}
+      <Card>
+        <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-primary" aria-hidden="true" />
+              Undeposited Party Cheques (In Hand)
+            </CardTitle>
+            <CardDescription>
+              Received customer cheques that have not been deposited yet. Endorse any cheque directly to pay a vendor.
+            </CardDescription>
+          </div>
+          {availablePartyCheques.length > 0 ? (
+            <Input
+              aria-label="Search undeposited party cheques"
+              className="w-60"
+              placeholder="Search cheque #, customer, bank..."
+              value={partyChequeSearch}
+              onChange={(e) => setPartyChequeSearch(e.target.value)}
+            />
+          ) : null}
+        </CardHeader>
+        <div className="overflow-x-auto px-5 pb-5">
+          {partyChequesQuery.isLoading ? (
+            <p className="py-5 text-center text-sm text-muted-foreground">Loading undeposited customer cheques...</p>
+          ) : partyChequesQuery.error ? (
+            <div className="flex items-center justify-between rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <span>{errorMessage(partyChequesQuery.error)}</span>
+              <Button variant="secondary" size="sm" onClick={() => void partyChequesQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : availablePartyCheques.length === 0 ? (
+            <p className="py-5 text-center text-sm text-muted-foreground">
+              No undeposited customer cheques in hand. When a customer pays by cheque and it has not been deposited, it will appear here.
+            </p>
+          ) : filteredPartyCheques.length === 0 ? (
+            <p className="py-5 text-center text-sm text-muted-foreground">No party cheques match your search.</p>
+          ) : (
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="py-2 pr-3 font-medium">Cheque #</th>
+                  <th className="py-2 px-3 font-medium">Cheque Date</th>
+                  <th className="py-2 px-3 font-medium">Customer (Drawer)</th>
+                  <th className="py-2 px-3 font-medium">Bank / Branch</th>
+                  <th className="py-2 px-3 text-right font-medium">Amount</th>
+                  {canManage ? <th className="py-2 pl-3 text-right font-medium">Action</th> : null}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredPartyCheques.map((pc) => (
+                  <tr key={pc.key} className="hover:bg-muted/30">
+                    <td className="py-2.5 pr-3">
+                      <div className="flex items-center gap-1.5 font-mono text-xs font-semibold">
+                        <span>#{pc.chequeNo}</span>
+                        {pc.isPostDated ? <Badge tone="warning">PDC</Badge> : null}
+                      </div>
+                      {pc.referenceNo || pc.invoiceNo ? (
+                        <div className="text-[11px] text-muted-foreground">
+                          {pc.referenceNo ?? ''}
+                          {pc.invoiceNo ? ` · Inv ${pc.invoiceNo}` : ''}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs">
+                      <div className="font-medium">{formatDate(pc.chequeDate)}</div>
+                      <div className="text-[11px] text-muted-foreground">Recd {formatDate(pc.receivedDate)}</div>
+                    </td>
+                    <td className="py-2.5 px-3 text-xs">
+                      <div className="font-medium text-foreground">{pc.drawerName}</div>
+                      {pc.drawerCode ? <div className="font-mono text-[11px] text-muted-foreground">{pc.drawerCode}</div> : null}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-muted-foreground">
+                      {pc.bankName ?? '—'}
+                      {pc.bankBranch ? ` · ${pc.bankBranch}` : ''}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
+                      {pc.currency} {formatDecimal(pc.amount)}
+                    </td>
+                    {canManage ? (
+                      <td className="py-2.5 pl-3 text-right">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openRecordDialog('', pc)}
+                        >
+                          <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" /> Pay Vendor
+                        </Button>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
 
       {/* Vendor Balances Breakdown */}
       <Card>
@@ -697,6 +885,22 @@ export function SupplierPaymentsTab() {
                 </option>
               ))}
             </Select>
+            <Select
+              aria-label="Filter by cheque source"
+              className="w-40"
+              value={chequeSourceFilter}
+              onChange={(e) => {
+                setChequeSourceFilter(e.target.value);
+                setQuery((q) => ({ ...q, page: 1 }));
+              }}
+            >
+              <option value="">All cheque types</option>
+              {CHEQUE_SOURCES.map((s) => (
+                <option key={s} value={s}>
+                  {s === 'own' ? 'Own Cheque' : 'Party Cheque'}
+                </option>
+              ))}
+            </Select>
           </div>
           <DataTable<SupplierPayment>
             caption="Supplier payments"
@@ -857,6 +1061,8 @@ export function SupplierPaymentsTab() {
                 currency={selectedInvoice?.currency}
                 maxBalance={selectedInvoice ? Number(selectedInvoice.balanceDue) : null}
                 defaultDate={paymentDate}
+                enablePartyCheques
+                partyCheques={availablePartyCheques}
               />
             ) : (
               <PaymentInstrumentFields
@@ -901,33 +1107,81 @@ export function SupplierPaymentsTab() {
             }}
           >
             <FormError message={editError} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Amount" htmlFor="espay-amount" required>
-                <Input id="espay-amount" required placeholder="0.00" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} />
-              </Field>
-              <Field label="Payment date" htmlFor="espay-date" required>
-                <Input id="espay-date" type="date" required value={editDate} onChange={(e) => setEditDate(e.target.value)} />
-              </Field>
-              <Field label="Payment method" htmlFor="espay-method" required>
-                <Select id="espay-method" required value={editMethod} onChange={(e) => setEditMethod(e.target.value as PaymentMethod)}>
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {humanize(m)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Reference" htmlFor="espay-ref">
-                <Input id="espay-ref" placeholder="Voucher / transfer ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} />
-              </Field>
-            </div>
-            <PaymentInstrumentFields
-              idPrefix="espay"
-              method={editMethod}
-              value={editInstrument}
-              onChange={setEditInstrument}
-              direction="payable"
-            />
+            {editTarget?.chequeSource === 'party' ? (
+              <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/[0.04] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <ArrowRightLeft className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>Endorsed Party Cheque #{editTarget.chequeNo}</span>
+                    <Badge tone="info">Party</Badge>
+                  </div>
+                  <span className="font-mono font-semibold">
+                    {editTarget.currency} {formatDecimal(editTarget.amount)}
+                  </span>
+                </div>
+                <div className="text-muted-foreground">
+                  Customer: <strong className="font-medium text-foreground">{editTarget.partyDrawerName ?? 'Customer'}</strong>
+                  {editTarget.bankName ? ` · ${editTarget.bankName}` : ''}
+                  {editTarget.bankBranch ? ` (${editTarget.bankBranch})` : ''}
+                  {editTarget.chequeDate ? ` · Due ${formatDate(editTarget.chequeDate)}` : ''}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Physical party cheque details are locked. Void this payment to release the customer cheque back to in-hand status.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3 pt-1">
+                  <Field label="Payment date" htmlFor="espay-date" required>
+                    <Input id="espay-date" type="date" required value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+                  </Field>
+                  <Field label="Cheque status" htmlFor="espay-party-status" required>
+                    <Select
+                      id="espay-party-status"
+                      required
+                      value={editInstrument.chequeStatus || 'endorsed'}
+                      onChange={(e) =>
+                        setEditInstrument({ ...editInstrument, chequeStatus: e.target.value as ChequeStatus })
+                      }
+                    >
+                      <option value="endorsed">Endorsed</option>
+                      <option value="cleared">Cleared</option>
+                      <option value="bounced">Bounced</option>
+                    </Select>
+                  </Field>
+                  <Field label="Reference" htmlFor="espay-ref">
+                    <Input id="espay-ref" placeholder="Voucher / ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} />
+                  </Field>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Amount" htmlFor="espay-amount" required>
+                    <Input id="espay-amount" required placeholder="0.00" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} />
+                  </Field>
+                  <Field label="Payment date" htmlFor="espay-date" required>
+                    <Input id="espay-date" type="date" required value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+                  </Field>
+                  <Field label="Payment method" htmlFor="espay-method" required>
+                    <Select id="espay-method" required value={editMethod} onChange={(e) => setEditMethod(e.target.value as PaymentMethod)}>
+                      {PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {humanize(m)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Reference" htmlFor="espay-ref">
+                    <Input id="espay-ref" placeholder="Voucher / transfer ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} />
+                  </Field>
+                </div>
+                <PaymentInstrumentFields
+                  idPrefix="espay"
+                  method={editMethod}
+                  value={editInstrument}
+                  onChange={setEditInstrument}
+                  direction="payable"
+                />
+              </>
+            )}
             <Field label="Notes" htmlFor="espay-notes">
               <Textarea id="espay-notes" rows={2} placeholder="Optional payment notes" value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
             </Field>

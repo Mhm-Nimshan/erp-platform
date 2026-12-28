@@ -142,10 +142,40 @@ const partialInvoices = [
   },
 ];
 
-function buildRoutes() {
+const partyChequesPayload = {
+  items: [
+    {
+      key: 'sales_payment:sp-chq-1',
+      sourceType: 'sales_payment',
+      salesPaymentId: 'sp-chq-1',
+      finChequeId: null,
+      chequeNo: '778899',
+      chequeDate: '2026-03-15',
+      receivedDate: '2026-02-20',
+      amount: '400.0000',
+      currency: 'USD',
+      bankName: 'Commercial Bank',
+      bankBranch: 'Colombo Main',
+      drawerName: 'Gamma Traders',
+      drawerCode: 'CUST-009',
+      drawerId: 'cust-9',
+      referenceNo: 'RCPT-001',
+      invoiceNo: 'INV-009',
+      isPostDated: false,
+    },
+  ],
+  totalsByCurrency: [{ currency: 'USD', count: 1, totalAmount: '400.0000' }],
+};
+
+function buildRoutes(onCreatePayment?: (body: unknown) => void) {
   return routeFetch({
+    'GET /api/v1/procurement/payments/party-cheques': () => envelope(partyChequesPayload),
     'GET /api/v1/procurement/payments': () =>
       envelope([], { meta: { page: 1, pageSize: 25, total: 0, totalPages: 1 } }),
+    'POST /api/v1/procurement/payments': ({ init }) => {
+      onCreatePayment?.(init.body ? JSON.parse(String(init.body)) : null);
+      return envelope({ id: 'pay-1', paymentNo: 'SPAY-001' });
+    },
     'GET /api/v1/procurement/suppliers/balances': () => envelope(balancesPayload),
     'GET /api/v1/procurement/invoices': ({ url }) => {
       if (url.includes('status=partially_paid')) {
@@ -216,5 +246,47 @@ describe('SupplierPaymentsTab', () => {
     expect(betaOptions.some((t) => t.includes('SINV-003'))).toBe(true);
     expect(betaOptions.some((t) => t.includes('SINV-001'))).toBe(false);
     expect(within(dialog).getByText('USD 650')).toBeInTheDocument();
+  });
+
+  it('shows undeposited customer party cheques in hand and lets user endorse one to pay a vendor', async () => {
+    let submitted: unknown = null;
+    vi.stubGlobal('fetch', buildRoutes((b) => { submitted = b; }).fn);
+    const user = userEvent.setup();
+    renderWithProviders(<SupplierPaymentsTab />);
+
+    // Undeposited party cheque appears in the Vendors payment area
+    await waitFor(() => {
+      expect(screen.getByText('Gamma Traders')).toBeInTheDocument();
+    });
+    expect(screen.getByText('#778899')).toBeInTheDocument();
+
+    // Click "Pay Vendor" directly from the undeposited party cheque row
+    await user.click(screen.getByRole('button', { name: /Pay Vendor/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    // Cheque method and party cheque should be pre-selected
+    expect(within(dialog).getByLabelText(/Payment method/i)).toHaveValue('cheque');
+    expect(within(dialog).getByLabelText(/Total cheque amount/i)).toHaveValue('400.00');
+
+    // Pick Beta Logistics and its USD 400 invoice, then submit
+    await user.selectOptions(within(dialog).getByLabelText(/Vendor \/ Supplier/i), 'sup-2');
+    await user.selectOptions(within(dialog).getByLabelText(/Supplier invoice/i), 'inv-3');
+    await user.click(within(dialog).getByRole('button', { name: /Record payment/i }));
+
+    await waitFor(() => {
+      expect(submitted).not.toBeNull();
+    });
+    expect(submitted).toMatchObject({
+      supplierInvoiceId: 'inv-3',
+      method: 'cheque',
+      cheques: [
+        expect.objectContaining({
+          chequeSource: 'party',
+          partyChequeSalesPaymentId: 'sp-chq-1',
+          chequeNo: '778899',
+          chequeStatus: 'endorsed',
+        }),
+      ],
+    });
   });
 });

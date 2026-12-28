@@ -101,7 +101,7 @@ export class InlineAllocationDto {
   amount!: string;
 }
 
-export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'endorsed'] as const;
 export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
 
 export class CreatePaymentDto {

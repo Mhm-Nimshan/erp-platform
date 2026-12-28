@@ -42,8 +42,11 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_STATUSES = ['posted', 'voided'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
-export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'endorsed'] as const;
 export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
+
+export const CHEQUE_SOURCES = ['own', 'party'] as const;
+export type ChequeSource = (typeof CHEQUE_SOURCES)[number];
 
 export const MATCH_STATUSES = ['matched', 'variance_warning', 'mismatch', 'not_applicable'] as const;
 export type MatchStatus = (typeof MATCH_STATUSES)[number];
@@ -371,6 +374,10 @@ export interface SupplierPayment {
   chequeNo: string | null;
   chequeDate: string | null;
   chequeStatus: ChequeStatus | null;
+  chequeSource: ChequeSource | null;
+  partyChequeSalesPaymentId: string | null;
+  partyChequeId: string | null;
+  partyDrawerName: string | null;
   notes: string | null;
   status: PaymentStatus;
   voidedAt: string | null;

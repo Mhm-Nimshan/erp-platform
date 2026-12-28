@@ -28,6 +28,9 @@ describe('sri-lanka-banks & banking helpers', () => {
     expect(canTransitionCheque('incoming', 'deposited', 'cleared')).toBe(true);
     expect(canTransitionCheque('incoming', 'deposited', 'bounced')).toBe(true);
     expect(canTransitionCheque('incoming', 'bounced', 'deposited')).toBe(true); // re-present
+    expect(canTransitionCheque('incoming', 'endorsed', 'cleared')).toBe(true);
+    expect(canTransitionCheque('incoming', 'endorsed', 'bounced')).toBe(true);
+    expect(canTransitionCheque('incoming', 'endorsed', 'deposited')).toBe(false);
     expect(canTransitionCheque('incoming', 'cancelled', 'deposited')).toBe(false);
     expect(canTransitionCheque('incoming', 'pending', 'stopped')).toBe(false);
 

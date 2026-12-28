@@ -12,6 +12,7 @@ import {
   CreateSupplierPaymentDto,
   GrnActionDto,
   ListGrnsDto,
+  ListPartyChequesDto,
   ListPurchaseReturnsDto,
   ListSupplierInvoicesDto,
   ListSupplierPaymentsDto,
@@ -197,6 +198,11 @@ export class GrnInvoicesController {
   @Get('payments') @RequirePermissions('procurement.view')
   listPayments(@CurrentContext() ctx: RequestContext, @Query() q: ListSupplierPaymentsDto) {
     return this.service.listPayments(ctx, q);
+  }
+
+  @Get('payments/party-cheques') @RequirePermissions('procurement.view')
+  listAvailablePartyCheques(@CurrentContext() ctx: RequestContext, @Query() q: ListPartyChequesDto) {
+    return this.service.listAvailablePartyCheques(ctx, q);
   }
 
   @Get('payments/:id') @RequirePermissions('procurement.view')

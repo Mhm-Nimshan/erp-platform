@@ -2649,7 +2649,7 @@ model FinPayment {
   bankBranch     String?         @map("bank_branch") @db.VarChar(255)
   chequeNo       String?         @map("cheque_no") @db.VarChar(255)
   chequeDate     DateTime?       @map("cheque_date") @db.Date
-  /// pending | deposited | cleared | bounced | cancelled
+  /// pending | deposited | cleared | bounced | cancelled | endorsed
   chequeStatus   String?         @map("cheque_status") @db.VarChar(255)
   cashAccountId  String          @map("cash_account_id") @db.Char(36)
   status         String          @default("posted") @db.VarChar(255) // posted | void
@@ -2793,16 +2793,20 @@ model FinCheque {
   drawerBranchName  String?              @map("drawer_branch_name") @db.VarChar(255)
   drawerBranchCode  String?              @map("drawer_branch_code") @db.VarChar(16)
   drawerAccountNo   String?              @map("drawer_account_no") @db.VarChar(64)
-  /// pending | deposited | cleared | bounced | cancelled | stopped
-  status            String               @default("pending") @db.VarChar(32)
-  depositDate       DateTime?            @map("deposit_date") @db.Date
-  depositSlipNo     String?              @map("deposit_slip_no") @db.VarChar(120)
-  clearedDate       DateTime?            @map("cleared_date") @db.Date
-  bouncedDate       DateTime?            @map("bounced_date") @db.Date
-  bounceReason      String?              @map("bounce_reason") @db.VarChar(255)
-  returnCharges     Decimal              @default(0) @map("return_charges") @db.Decimal(19, 4)
-  cancelledDate     DateTime?            @map("cancelled_date") @db.Date
-  cancelReason      String?              @map("cancel_reason") @db.VarChar(255)
+  /// pending | deposited | cleared | bounced | cancelled | stopped | endorsed
+  status               String               @default("pending") @db.VarChar(32)
+  depositDate          DateTime?            @map("deposit_date") @db.Date
+  depositSlipNo        String?              @map("deposit_slip_no") @db.VarChar(120)
+  clearedDate          DateTime?            @map("cleared_date") @db.Date
+  bouncedDate          DateTime?            @map("bounced_date") @db.Date
+  bounceReason         String?              @map("bounce_reason") @db.VarChar(255)
+  returnCharges        Decimal              @default(0) @map("return_charges") @db.Decimal(19, 4)
+  cancelledDate        DateTime?            @map("cancelled_date") @db.Date
+  cancelReason         String?              @map("cancel_reason") @db.VarChar(255)
+  endorsedToSupplierId String?              @map("endorsed_to_supplier_id") @db.Char(36)
+  endorsedToName       String?              @map("endorsed_to_name") @db.VarChar(255)
+  endorsedDate         DateTime?            @map("endorsed_date") @db.Date
+  endorsedPaymentId    String?              @map("endorsed_payment_id") @db.Char(36)
   counterAccountId  String?              @map("counter_account_id") @db.Char(36)
   journalEntryId    String?              @map("journal_entry_id") @db.Char(36)
   reversalJournalId String?              @map("reversal_journal_id") @db.Char(36)
@@ -3617,25 +3621,32 @@ model SupplierPayment {
   bankAccountId     String?         @map("bank_account_id") @db.Char(36)
   bankName          String?         @map("bank_name") @db.VarChar(255)
   bankBranch        String?         @map("bank_branch") @db.VarChar(255)
-  chequeNo          String?         @map("cheque_no") @db.VarChar(255)
-  chequeDate        DateTime?       @map("cheque_date") @db.Date
-  /// pending | deposited | cleared | bounced | cancelled
-  chequeStatus      String?         @map("cheque_status") @db.VarChar(255)
-  notes             String?         @db.Text
+  chequeNo                  String?         @map("cheque_no") @db.VarChar(255)
+  chequeDate                DateTime?       @map("cheque_date") @db.Date
+  /// pending | deposited | cleared | bounced | cancelled | endorsed
+  chequeStatus              String?         @map("cheque_status") @db.VarChar(255)
+  /// own | party
+  chequeSource              String?         @map("cheque_source") @db.VarChar(32)
+  partyChequeSalesPaymentId String?         @map("party_cheque_sales_payment_id") @db.Char(36)
+  partyChequeId             String?         @map("party_cheque_id") @db.Char(36)
+  partyDrawerName           String?         @map("party_drawer_name") @db.VarChar(255)
+  notes                     String?         @db.Text
   /// posted | voided
-  status            String          @default("posted") @db.VarChar(255)
-  voidedAt          DateTime?       @map("voided_at")
-  version           Int             @default(1)
-  createdBy         String          @map("created_by") @db.Char(36)
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
-  supplier          Supplier        @relation(fields: [supplierId], references: [id], onUpdate: NoAction)
-  invoice           SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id], onUpdate: NoAction)
+  status                    String          @default("posted") @db.VarChar(255)
+  voidedAt                  DateTime?       @map("voided_at")
+  version                   Int             @default(1)
+  createdBy                 String          @map("created_by") @db.Char(36)
+  createdAt                 DateTime        @default(now()) @map("created_at")
+  updatedAt                 DateTime        @updatedAt @map("updated_at")
+  supplier                  Supplier        @relation(fields: [supplierId], references: [id], onUpdate: NoAction)
+  invoice                   SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id], onUpdate: NoAction)
 
   @@unique([companyId, paymentNo])
   @@index([companyId, status])
   @@index([supplierInvoiceId])
   @@index([supplierId])
+  @@index([companyId, partyChequeSalesPaymentId])
+  @@index([companyId, partyChequeId])
   @@map("supplier_payments")
 }
 
@@ -3881,10 +3892,12 @@ model SalesPayment {
   bankAccountId  String?      @map("bank_account_id") @db.Char(36)
   bankName       String?      @map("bank_name") @db.VarChar(255)
   bankBranch     String?      @map("bank_branch") @db.VarChar(255)
-  chequeNo       String?      @map("cheque_no") @db.VarChar(255)
-  chequeDate     DateTime?    @map("cheque_date") @db.Date
-  /// pending | deposited | cleared | bounced | cancelled
-  chequeStatus   String?      @map("cheque_status") @db.VarChar(255)
+  chequeNo               String?      @map("cheque_no") @db.VarChar(255)
+  chequeDate             DateTime?    @map("cheque_date") @db.Date
+  /// pending | deposited | cleared | bounced | cancelled | endorsed
+  chequeStatus           String?      @map("cheque_status") @db.VarChar(255)
+  endorsedToSupplierId   String?      @map("endorsed_to_supplier_id") @db.Char(36)
+  endorsedToSupplierName String?      @map("endorsed_to_supplier_name") @db.VarChar(255)
   notes          String?      @db.Text
   /// posted | voided
   status         String       @default("posted") @db.VarChar(255)

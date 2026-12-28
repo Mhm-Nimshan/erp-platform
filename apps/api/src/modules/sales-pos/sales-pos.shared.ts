@@ -46,7 +46,7 @@ export type SalesPaymentMethod = (typeof SALES_PAYMENT_METHODS)[number];
 export const SALES_PAYMENT_STATUSES = ['posted', 'voided'] as const;
 export type SalesPaymentStatus = (typeof SALES_PAYMENT_STATUSES)[number];
 
-export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'endorsed'] as const;
 export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
 
 export const POS_SHIFT_STATUSES = ['open', 'closed', 'reconciled'] as const;

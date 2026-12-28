@@ -115,6 +115,10 @@ const chequeView = (c: ChequeRow) => ({
   returnCharges: money(c.returnCharges),
   cancelledDate: isoDate(c.cancelledDate),
   cancelReason: c.cancelReason,
+  endorsedToSupplierId: c.endorsedToSupplierId,
+  endorsedToName: c.endorsedToName,
+  endorsedDate: isoDate(c.endorsedDate),
+  endorsedPaymentId: c.endorsedPaymentId,
   counterAccountId: c.counterAccountId,
   journalEntryId: c.journalEntryId,
   reversalJournalId: c.reversalJournalId,
@@ -882,7 +886,7 @@ export class BankingService {
       const bankAccountId = dto.bankAccountId ?? before.bankAccountId;
       const counterAccountId = dto.counterAccountId !== undefined ? dto.counterAccountId : before.counterAccountId;
 
-      if ((to === 'deposited' || to === 'cleared') && !bankAccountId) {
+      if ((to === 'deposited' || to === 'cleared') && !bankAccountId && from !== 'endorsed') {
         throw invalid('bankAccountId', 'Select a company bank account before depositing or clearing');
       }
 
@@ -935,9 +939,12 @@ export class BankingService {
         });
       }
 
-      if (to === 'cleared' && bank) {
+      if (to === 'cleared') {
         updateData.clearedDate = actionDate;
-        if (!before.depositDate && direction === 'incoming') {
+      }
+
+      if (to === 'cleared' && bank) {
+        if (!before.depositDate && direction === 'incoming' && from !== 'endorsed') {
           updateData.depositDate = actionDate;
         }
 
@@ -1095,6 +1102,15 @@ export class BankingService {
 
       await this.syncChequeStatusToSourceInTx(tx, ctx.companyId, before.sourceType, before.sourceId, to, bankAccountId);
 
+      // If this incoming cheque was endorsed to a supplier payment, keep that supplier payment's chequeStatus in sync
+      if (before.endorsedPaymentId) {
+        const mapped = to === 'stopped' ? 'cancelled' : to;
+        await tx.supplierPayment.updateMany({
+          where: { id: before.endorsedPaymentId, companyId: ctx.companyId },
+          data: { chequeStatus: mapped },
+        });
+      }
+
       const view = chequeView(after);
       await this.audit.recordInTx(
         tx,
@@ -1165,6 +1181,8 @@ export class BankingService {
             drawerBankName: sp.bankName,
             drawerBranchName: sp.bankBranch,
             status: sp.chequeStatus ?? 'pending',
+            endorsedToSupplierId: sp.endorsedToSupplierId,
+            endorsedToName: sp.endorsedToSupplierName,
             sourceType: 'sales_payment',
             sourceId: sp.id,
             memo: `Synced from ${sp.paymentNo} (${sp.invoice.invoiceNo})`,
@@ -1175,6 +1193,8 @@ export class BankingService {
       }
 
       for (const pp of supplierPays) {
+        // Party cheques are endorsed customer cheques (incoming), not company-issued outgoing cheques
+        if (pp.chequeSource === 'party') continue;
         if (!pp.chequeNo || seen.has(`supplier_payment:${pp.id}`)) continue;
         const chqDate = pp.chequeDate ?? pp.paymentDate;
         const ref = (await this.sequences.next(tx, ctx.companyId, 'cheque', pp.paymentDate)).formatted;
