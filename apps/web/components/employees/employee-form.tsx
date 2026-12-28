@@ -15,6 +15,7 @@ import type { UserRow } from '@/lib/types';
 import { useBranchChoices, useDepartments, useDesignations, useTeams } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { EmployeeDetail } from '@/lib/types';
+import { useUnsavedChanges } from '@/lib/use-unsaved-changes';
 import { humanize, todayIso } from '@/lib/utils';
 
 export const EMPLOYMENT_TYPES = ['permanent', 'contract', 'probation', 'intern', 'part_time'] as const;
@@ -107,10 +108,12 @@ export function EmployeeForm({ employee, onSaved }: { employee?: EmployeeDetail;
   const initial = React.useMemo(() => toDefaults(employee), [employee]);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [stale, setStale] = React.useState(false);
-  const { register, handleSubmit, control, setError, reset, setValue, formState: { errors, isSubmitting } } = useForm<EmployeeValues>({
+  const { register, handleSubmit, control, setError, reset, setValue, formState: { errors, isSubmitting, isDirty } } = useForm<EmployeeValues>({
     resolver: zodResolver(employeeSchema),
     defaultValues: initial,
   });
+
+  useUnsavedChanges(isDirty && !isSubmitting);
 
   const departmentId = useWatch({ control, name: 'departmentId' });
   const departments = useDepartments();

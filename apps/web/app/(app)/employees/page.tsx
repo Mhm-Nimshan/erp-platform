@@ -82,6 +82,7 @@ function EmployeesList() {
         error={list.error}
         onRetry={() => void list.refetch()}
         rowKey={(e) => e.id}
+        exportFilename="employees"
         emptyTitle="No employees match"
         emptyDescription="Try clearing a filter or searching for something else."
       />

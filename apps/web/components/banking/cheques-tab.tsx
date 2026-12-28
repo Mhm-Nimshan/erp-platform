@@ -557,6 +557,7 @@ export function ChequesTab({ direction }: { direction: 'incoming' | 'outgoing' }
             onRetry={() => void chequesQ.refetch()}
             rowKey={(c) => c.id}
             caption={isIncoming ? 'Incoming Cheques' : 'Outgoing Cheques'}
+            exportFilename={isIncoming ? 'incoming-cheques' : 'outgoing-cheques'}
             emptyTitle={isIncoming ? 'No received cheques' : 'No issued cheques'}
             emptyDescription={
               isIncoming

@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 export interface TabDef {
   id: string;
   label: string;
+  badge?: string | number;
 }
 
 /** Accessible tab list with arrow key navigation. Panels are rendered by the caller (role=tabpanel via `panelProps`). */
@@ -24,7 +25,7 @@ export function Tabs({ tabs, value, onChange, label }: { tabs: TabDef[]; value: 
     refs.current[t.id]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="mb-4 flex gap-1 overflow-x-auto border-b border-border">
+    <div role="tablist" aria-label={label} className="no-print mb-5 flex gap-1 overflow-x-auto border-b border-border">
       {tabs.map((t, i) => {
         const selected = t.id === value;
         return (
@@ -41,9 +42,24 @@ export function Tabs({ tabs, value, onChange, label }: { tabs: TabDef[]; value: 
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t.id)}
             onKeyDown={(e) => onKey(e, i)}
-            className={cn('-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium', selected ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
+            className={cn(
+              '-mb-px inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors',
+              selected
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
+            )}
           >
-            {t.label}
+            <span>{t.label}</span>
+            {t.badge !== undefined ? (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.25 text-[11px] font-semibold tabular-nums',
+                  selected ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                )}
+              >
+                {t.badge}
+              </span>
+            ) : null}
           </button>
         );
       })}

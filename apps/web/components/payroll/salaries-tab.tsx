@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import * as React from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { Button } from '@/components/ui/button';
@@ -268,7 +268,7 @@ function AssignSalaryDialog({
   const [error, setError] = React.useState<string | null>(null);
   const activeStructures = structures.filter((s) => s.isActive);
 
-  const { register, watch, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<EmpSalaryValues>({
+  const { register, control, handleSubmit, setError: setField, formState: { errors, isSubmitting } } = useForm<EmpSalaryValues>({
     resolver: zodResolver(empSalarySchema),
     defaultValues: {
       employeeId: employees[0]?.id ?? '',
@@ -287,8 +287,8 @@ function AssignSalaryDialog({
     },
   });
 
-  const payType = watch('payType');
-  const epfEnabled = watch('epfEnabled');
+  const payType = useWatch({ control, name: 'payType' });
+  const epfEnabled = useWatch({ control, name: 'epfEnabled' });
 
   const submit = handleSubmit(async (v) => {
     setError(null);

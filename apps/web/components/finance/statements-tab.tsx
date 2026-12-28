@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Printer, RefreshCw } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -98,19 +98,25 @@ export function StatementsTab() {
   return (
     <div className="space-y-4">
       {/* Statement switcher & filters */}
-      <Card>
+      <Card className="no-print">
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {STATEMENTS.map((s) => (
-              <Button
-                key={s.id}
-                size="sm"
-                variant={kind === s.id ? 'default' : 'secondary'}
-                onClick={() => setKind(s.id)}
-              >
-                {s.label}
-              </Button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {STATEMENTS.map((s) => (
+                <Button
+                  key={s.id}
+                  size="sm"
+                  variant={kind === s.id ? 'default' : 'secondary'}
+                  onClick={() => setKind(s.id)}
+                >
+                  {s.label}
+                </Button>
+              ))}
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => window.print()}>
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              Print / PDF
+            </Button>
           </div>
 
           {kind !== 'ageing' ? (
