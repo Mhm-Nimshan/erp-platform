@@ -184,7 +184,7 @@ function UsersList() {
           <Select aria-label="Filter by role" className="sm:w-48" value={t.filters.roleId} onChange={(e) => t.setFilter('roleId', e.target.value)}><option value="">All roles</option>{roles.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
           <Select aria-label="Filter by status" className="sm:w-40" value={t.filters.status} onChange={(e) => t.setFilter('status', e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="disabled">Disabled</option></Select>
         </div>
-        <DataTable caption="Users" columns={columns} rows={list.data?.data} meta={list.data?.meta} query={t.query} onQueryChange={t.setQuery} loading={list.isFetching} error={list.error} onRetry={() => void list.refetch()} rowKey={(u) => u.id} emptyTitle="No users match" />
+        <DataTable caption="Users" columns={columns} rows={list.data?.data} meta={list.data?.meta} query={t.query} onQueryChange={t.setQuery} loading={list.isFetching} error={list.error} onRetry={() => void list.refetch()} rowKey={(u) => u.id} exportFilename="users" emptyTitle="No users match" />
       </Card>
       <CreateUserDialog open={creating} onOpenChange={setCreating} />
       {managing ? <ManageDialog user={managing} open onOpenChange={(o) => !o && setManaging(null)} /> : null}
