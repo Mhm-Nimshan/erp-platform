@@ -23,7 +23,7 @@ export type SalesPaymentMethod = (typeof SALES_PAYMENT_METHODS)[number];
 export const SALES_PAYMENT_STATUSES = ['posted', 'voided'] as const;
 export type SalesPaymentStatus = (typeof SALES_PAYMENT_STATUSES)[number];
 
-export const SALES_CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'] as const;
+export const SALES_CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'endorsed'] as const;
 export type SalesChequeStatus = (typeof SALES_CHEQUE_STATUSES)[number];
 
 export interface InventoryWarehouse {
@@ -415,6 +415,8 @@ export interface SalesPayment {
   chequeNo: string | null;
   chequeDate: string | null;
   chequeStatus: SalesChequeStatus | null;
+  endorsedToSupplierId?: string | null;
+  endorsedToSupplierName?: string | null;
   notes: string | null;
   status: SalesPaymentStatus;
   voidedAt: string | null;

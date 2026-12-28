@@ -100,7 +100,7 @@ export interface ChequeRecord {
   drawerBranchName: string | null;
   drawerBranchCode: string | null;
   drawerAccountNo: string | null;
-  status: 'pending' | 'deposited' | 'cleared' | 'bounced' | 'cancelled' | 'stopped';
+  status: 'pending' | 'deposited' | 'cleared' | 'bounced' | 'cancelled' | 'stopped' | 'endorsed';
   depositDate: string | null;
   depositSlipNo: string | null;
   clearedDate: string | null;
@@ -109,6 +109,10 @@ export interface ChequeRecord {
   returnCharges: string;
   cancelledDate: string | null;
   cancelReason: string | null;
+  endorsedToSupplierId?: string | null;
+  endorsedToName?: string | null;
+  endorsedDate?: string | null;
+  endorsedPaymentId?: string | null;
   counterAccountId: string | null;
   journalEntryId: string | null;
   reversalJournalId: string | null;
@@ -223,6 +227,7 @@ export function chequeTone(status: string): 'success' | 'warning' | 'danger' | '
     case 'cleared':
       return 'success';
     case 'deposited':
+    case 'endorsed':
       return 'info';
     case 'pending':
       return 'warning';

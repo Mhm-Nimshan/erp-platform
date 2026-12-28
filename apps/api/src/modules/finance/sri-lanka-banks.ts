@@ -66,7 +66,7 @@ export type BankAccountType = (typeof BANK_ACCOUNT_TYPES)[number];
 export const CHEQUE_DIRECTIONS = ['incoming', 'outgoing'] as const;
 export type ChequeDirection = (typeof CHEQUE_DIRECTIONS)[number];
 
-export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'stopped'] as const;
+export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'stopped', 'endorsed'] as const;
 export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
 
 export const CHEQUE_CROSSING_TYPES = ['account_payee', 'not_negotiable', 'general', 'open'] as const;
@@ -156,6 +156,7 @@ export function canTransitionCheque(
       deposited: ['cleared', 'bounced', 'cancelled'],
       bounced: ['deposited', 'cancelled'], // re-presentation is common in SL banking
       cleared: ['bounced'], // late return
+      endorsed: ['cleared', 'bounced'], // endorsed to vendor; can clear or bounce
       cancelled: [],
       stopped: [],
     };
@@ -167,6 +168,7 @@ export function canTransitionCheque(
     deposited: ['cleared', 'bounced', 'stopped'],
     bounced: ['cleared', 'cancelled'],
     cleared: ['bounced'],
+    endorsed: ['cleared', 'bounced', 'cancelled'],
     stopped: ['cancelled'],
     cancelled: [],
   };

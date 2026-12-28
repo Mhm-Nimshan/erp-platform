@@ -424,6 +424,7 @@ export function SalesPaymentsTab() {
           chequeNo={p.chequeNo}
           chequeDate={p.chequeDate}
           chequeStatus={p.chequeStatus}
+          endorsedToSupplierName={p.endorsedToSupplierName}
           bankName={p.bankName}
           bankBranch={p.bankBranch}
           reference={p.reference}
@@ -446,22 +447,34 @@ export function SalesPaymentsTab() {
       key: 'actions',
       header: 'Actions',
       className: 'text-right',
-      cell: (p) =>
-        p.status === 'posted' && canManage ? (
+      cell: (p) => {
+        if (p.status !== 'posted' || !canManage) return null;
+        const isEndorsed = p.method === 'cheque' && p.chequeStatus === 'endorsed';
+        const endorsedTitle = `Endorsed to ${p.endorsedToSupplierName ?? 'a vendor'} — void the vendor payment first`;
+        return (
           <div className="flex justify-end gap-1">
-            <Button variant="secondary" size="sm" onClick={() => openEditDialog(p)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isEndorsed}
+              title={isEndorsed ? endorsedTitle : undefined}
+              onClick={() => openEditDialog(p)}
+            >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
             </Button>
             <Button
               variant="ghost"
               size="sm"
+              disabled={isEndorsed}
+              title={isEndorsed ? endorsedTitle : undefined}
               loading={voidPayment.isPending}
               onClick={() => voidPayment.mutate({ id: p.id, version: p.version })}
             >
               <Ban className="h-3.5 w-3.5 text-destructive" aria-hidden="true" /> Void
             </Button>
           </div>
-        ) : null,
+        );
+      },
     },
   ];
 

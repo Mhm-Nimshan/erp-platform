@@ -351,6 +351,12 @@ export function ChequesTab({ direction }: { direction: 'incoming' | 'outgoing' }
                   {c.depositSlipNo ? ` (Slip ${c.depositSlipNo})` : ''}
                 </div>
               ) : null}
+              {c.endorsedToName ? (
+                <div className="text-[11px] font-medium text-primary">
+                  Endorsed → {c.endorsedToName}
+                  {c.endorsedDate ? ` (${formatDate(c.endorsedDate)})` : ''}
+                </div>
+              ) : null}
             </>
           ) : (
             <div>
@@ -395,12 +401,12 @@ export function ChequesTab({ direction }: { direction: 'incoming' | 'outgoing' }
               Deposit
             </Button>
           ) : null}
-          {c.status === 'deposited' || c.status === 'pending' ? (
+          {c.status === 'deposited' || c.status === 'pending' || c.status === 'endorsed' ? (
             <Button size="sm" variant="ghost" onClick={() => openTransition(c, 'cleared')} title="Mark cleared">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
             </Button>
           ) : null}
-          {c.status === 'deposited' || c.status === 'cleared' || (!isIncoming && c.status === 'pending') ? (
+          {c.status === 'deposited' || c.status === 'cleared' || c.status === 'endorsed' || (!isIncoming && c.status === 'pending') ? (
             <Button size="sm" variant="ghost" onClick={() => openTransition(c, 'bounced')} title="Mark bounced / returned">
               <RotateCcw className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
             </Button>
@@ -520,6 +526,7 @@ export function ChequesTab({ direction }: { direction: 'incoming' | 'outgoing' }
             <option value="">All statuses</option>
             <option value="pending">Pending</option>
             <option value="deposited">Deposited</option>
+            {isIncoming ? <option value="endorsed">Endorsed (Party)</option> : null}
             <option value="cleared">Cleared</option>
             <option value="bounced">Bounced / Returned</option>
             {!isIncoming ? <option value="stopped">Stopped</option> : null}
@@ -819,7 +826,9 @@ export function ChequesTab({ direction }: { direction: 'incoming' | 'outgoing' }
             <Field label="Action date" htmlFor="tr-date" required>
               <Input id="tr-date" type="date" required value={tDate} onChange={(e) => setTDate(e.target.value)} />
             </Field>
-            {transTarget && (transTarget.status === 'deposited' || transTarget.status === 'cleared') ? (
+            {transTarget &&
+            (transTarget.status === 'deposited' ||
+              (transTarget.status === 'cleared' && transTarget.cheque.status !== 'endorsed')) ? (
               <Field label="Company bank account" htmlFor="tr-ba" required>
                 <Select id="tr-ba" required value={tBankId} onChange={(e) => setTBankId(e.target.value)}>
                   <option value="">Select bank account...</option>

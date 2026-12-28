@@ -2003,6 +2003,8 @@ export class SalesService {
       chequeNo: p.chequeNo,
       chequeDate: isoDate(p.chequeDate),
       chequeStatus: p.chequeStatus,
+      endorsedToSupplierId: p.endorsedToSupplierId,
+      endorsedToSupplierName: p.endorsedToSupplierName,
       notes: p.notes,
       status: p.status,
       voidedAt: p.voidedAt,
@@ -2302,6 +2304,13 @@ export class SalesService {
       if (existing.status !== 'posted') {
         throw new BusinessRuleException('INVALID_STATE', `Only posted payments can be updated (current: ${existing.status})`, 409);
       }
+      if (existing.method === 'cheque' && existing.chequeStatus === 'endorsed') {
+        throw new BusinessRuleException(
+          'CHEQUE_ENDORSED',
+          `This cheque was endorsed to ${existing.endorsedToSupplierName ?? 'a vendor'}. Void the vendor payment first before editing this receipt.`,
+          409,
+        );
+      }
 
       const inv = await tx.salesInvoice.findFirstOrThrow({
         where: { id: existing.salesInvoiceId, companyId: ctx.companyId },
@@ -2398,6 +2407,13 @@ export class SalesService {
       if (dto.version !== undefined && payment.version !== dto.version) throw versionMismatch();
       if (payment.status !== 'posted') {
         throw new BusinessRuleException('INVALID_STATE', `Only posted payments can be voided (current: ${payment.status})`, 409);
+      }
+      if (payment.method === 'cheque' && payment.chequeStatus === 'endorsed') {
+        throw new BusinessRuleException(
+          'CHEQUE_ENDORSED',
+          `This cheque was endorsed to ${payment.endorsedToSupplierName ?? 'a vendor'}. Void the vendor payment first before voiding this receipt.`,
+          409,
+        );
       }
 
       const inv = await tx.salesInvoice.findFirstOrThrow({

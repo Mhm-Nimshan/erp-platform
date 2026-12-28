@@ -20,6 +20,7 @@ import {
   GrnActionDto,
   GrnLineDto,
   ListGrnsDto,
+  ListPartyChequesDto,
   ListPurchaseReturnsDto,
   ListSupplierInvoicesDto,
   ListSupplierPaymentsDto,
@@ -221,6 +222,10 @@ function paymentView(p: PaymentRow) {
     chequeNo: p.chequeNo,
     chequeDate: isoDate(p.chequeDate),
     chequeStatus: p.chequeStatus,
+    chequeSource: p.chequeSource,
+    partyChequeSalesPaymentId: p.partyChequeSalesPaymentId,
+    partyChequeId: p.partyChequeId,
+    partyDrawerName: p.partyDrawerName,
     notes: p.notes,
     status: p.status,
     voidedAt: p.voidedAt,
@@ -1748,12 +1753,14 @@ export class GrnInvoicesService {
         ...(q.method ? { method: q.method } : {}),
         ...(q.status ? { status: q.status } : {}),
         ...(q.chequeStatus ? { chequeStatus: q.chequeStatus } : {}),
+        ...(q.chequeSource ? { chequeSource: q.chequeSource } : {}),
         ...(q.q
           ? {
               OR: [
                 { paymentNo: { contains: q.q } },
                 { chequeNo: { contains: q.q } },
                 { bankName: { contains: q.q } },
+                { partyDrawerName: { contains: q.q } },
                 { reference: { contains: q.q } },
               ],
             }
@@ -1772,6 +1779,192 @@ export class GrnInvoicesService {
     });
   }
 
+  /**
+   * Lists undeposited ("pending" / in-hand) customer/incoming cheques available to endorse as party cheques
+   * when paying vendors. Combines posted SalesPayment cheques and manual/synced FinCheque incoming records,
+   * deduplicating synced records and excluding any cheque already endorsed to a posted supplier payment.
+   */
+  async listAvailablePartyCheques(ctx: RequestContext, q: ListPartyChequesDto) {
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const todayStr = await companyToday(tx, ctx.companyId);
+      const today = parseDate(todayStr, 'today');
+
+      const [salesCheques, finCheques, usedSupplierPayments] = await Promise.all([
+        tx.salesPayment.findMany({
+          where: {
+            companyId: ctx.companyId,
+            ...branchScope(ctx),
+            method: 'cheque',
+            status: 'posted',
+            chequeStatus: 'pending',
+            ...(q.currency ? { currency: q.currency.toUpperCase() } : {}),
+          },
+          include: {
+            invoice: { select: { id: true, invoiceNo: true } },
+          },
+          orderBy: [{ chequeDate: 'asc' }, { paymentDate: 'asc' }],
+        }),
+        tx.finCheque.findMany({
+          where: {
+            companyId: ctx.companyId,
+            direction: 'incoming',
+            status: 'pending',
+            ...(q.currency ? { currency: q.currency.toUpperCase() } : {}),
+          },
+          orderBy: [{ chequeDate: 'asc' }, { issueDate: 'asc' }],
+        }),
+        tx.supplierPayment.findMany({
+          where: {
+            companyId: ctx.companyId,
+            status: 'posted',
+            chequeSource: 'party',
+          },
+          select: { partyChequeSalesPaymentId: true, partyChequeId: true },
+        }),
+      ]);
+
+      const usedSalesPaymentIds = new Set(
+        usedSupplierPayments.map((u) => u.partyChequeSalesPaymentId).filter((v): v is string => Boolean(v)),
+      );
+      const usedFinChequeIds = new Set(
+        usedSupplierPayments.map((u) => u.partyChequeId).filter((v): v is string => Boolean(v)),
+      );
+
+      // Map synced FinCheque rows by salesPaymentId so we deduplicate and link both records.
+      const finBySalesPaymentId = new Map<string, (typeof finCheques)[number]>();
+      for (const fc of finCheques) {
+        if (fc.sourceType === 'sales_payment' && fc.sourceId) {
+          finBySalesPaymentId.set(fc.sourceId, fc);
+        }
+      }
+
+      const customerIds = [...new Set(salesCheques.map((p) => p.customerId))];
+      const customers =
+        customerIds.length > 0
+          ? await tx.crmCustomer.findMany({
+              where: { companyId: ctx.companyId, id: { in: customerIds } },
+              select: { id: true, customerCode: true, name: true },
+            })
+          : [];
+      const customerMap = new Map(customers.map((c) => [c.id, c]));
+
+      type PartyChequeItem = {
+        key: string;
+        sourceType: 'sales_payment' | 'fin_cheque';
+        salesPaymentId: string | null;
+        finChequeId: string | null;
+        chequeNo: string;
+        chequeDate: string;
+        receivedDate: string;
+        amount: string;
+        currency: string;
+        bankName: string | null;
+        bankBranch: string | null;
+        drawerName: string;
+        drawerCode: string | null;
+        drawerId: string | null;
+        referenceNo: string | null;
+        invoiceNo: string | null;
+        isPostDated: boolean;
+      };
+
+      const items: PartyChequeItem[] = [];
+      const seenFinChequeIds = new Set<string>();
+
+      for (const sp of salesCheques) {
+        if (!sp.chequeNo || usedSalesPaymentIds.has(sp.id)) continue;
+        const linkedFc = finBySalesPaymentId.get(sp.id);
+        if (linkedFc && usedFinChequeIds.has(linkedFc.id)) continue;
+        if (linkedFc) seenFinChequeIds.add(linkedFc.id);
+
+        const cust = customerMap.get(sp.customerId);
+        const chqDate = sp.chequeDate ?? sp.paymentDate;
+        items.push({
+          key: `sales_payment:${sp.id}`,
+          sourceType: 'sales_payment',
+          salesPaymentId: sp.id,
+          finChequeId: linkedFc?.id ?? null,
+          chequeNo: sp.chequeNo,
+          chequeDate: isoDate(chqDate)!,
+          receivedDate: isoDate(sp.paymentDate)!,
+          amount: fmtMoney(sp.amount),
+          currency: sp.currency,
+          bankName: sp.bankName,
+          bankBranch: sp.bankBranch,
+          drawerName: cust?.name ?? 'Customer',
+          drawerCode: cust?.customerCode ?? null,
+          drawerId: sp.customerId,
+          referenceNo: sp.paymentNo,
+          invoiceNo: sp.invoice.invoiceNo,
+          isPostDated: chqDate > today,
+        });
+      }
+
+      for (const fc of finCheques) {
+        if (seenFinChequeIds.has(fc.id) || usedFinChequeIds.has(fc.id)) continue;
+        // Skip sales_payment-sourced FinCheques whose SalesPayment was already deposited/voided/filtered out
+        if (fc.sourceType === 'sales_payment' && fc.sourceId) continue;
+        items.push({
+          key: `fin_cheque:${fc.id}`,
+          sourceType: 'fin_cheque',
+          salesPaymentId: null,
+          finChequeId: fc.id,
+          chequeNo: fc.chequeNo,
+          chequeDate: isoDate(fc.chequeDate)!,
+          receivedDate: isoDate(fc.issueDate)!,
+          amount: fmtMoney(fc.amount),
+          currency: fc.currency,
+          bankName: fc.drawerBankName,
+          bankBranch: fc.drawerBranchName,
+          drawerName: fc.payeeName,
+          drawerCode: null,
+          drawerId: fc.partyId,
+          referenceNo: fc.chequeRef,
+          invoiceNo: null,
+          isPostDated: fc.chequeDate > today,
+        });
+      }
+
+      const term = q.q?.trim().toLowerCase() ?? '';
+      const filtered = term
+        ? items.filter(
+            (i) =>
+              i.chequeNo.toLowerCase().includes(term) ||
+              i.drawerName.toLowerCase().includes(term) ||
+              (i.drawerCode ?? '').toLowerCase().includes(term) ||
+              (i.bankName ?? '').toLowerCase().includes(term) ||
+              (i.bankBranch ?? '').toLowerCase().includes(term) ||
+              (i.referenceNo ?? '').toLowerCase().includes(term) ||
+              (i.invoiceNo ?? '').toLowerCase().includes(term),
+          )
+        : items;
+
+      filtered.sort((a, b) => a.chequeDate.localeCompare(b.chequeDate) || a.chequeNo.localeCompare(b.chequeNo));
+
+      const totalsMap = new Map<string, { count: number; totalAmount: Prisma.Decimal }>();
+      for (const item of filtered) {
+        const cur = totalsMap.get(item.currency);
+        const amt = D(item.amount);
+        if (cur) {
+          cur.count += 1;
+          cur.totalAmount = cur.totalAmount.add(amt);
+        } else {
+          totalsMap.set(item.currency, { count: 1, totalAmount: amt });
+        }
+      }
+
+      const totalsByCurrency = [...totalsMap.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, agg]) => ({
+          currency,
+          count: agg.count,
+          totalAmount: fmtMoney(agg.totalAmount),
+        }));
+
+      return { items: filtered, totalsByCurrency };
+    });
+  }
+
   async getPayment(ctx: RequestContext, id: string) {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const row = await tx.supplierPayment.findFirst({
@@ -1787,7 +1980,7 @@ export class GrnInvoicesService {
     const hasChequesBatch = dto.method === 'cheque' && Array.isArray(dto.cheques) && dto.cheques.length > 0;
 
     type PreparedItem = {
-      amount: Prisma.Decimal;
+      amount: Prisma.Decimal | null;
       reference: string | null;
       notes: string | null;
       bankAccountId: string | null;
@@ -1796,43 +1989,99 @@ export class GrnInvoicesService {
       chequeNo: string | null;
       chequeDate: Date | null;
       chequeStatus: string | null;
+      chequeSource: 'own' | 'party' | null;
+      partyChequeSalesPaymentId: string | null;
+      partyChequeId: string | null;
     };
 
     const rawItems: PreparedItem[] = [];
     if (hasChequesBatch) {
       for (const [idx, chq] of dto.cheques!.entries()) {
-        const amt = D(chq.amount);
-        if (amt.lte(ZERO)) throw invalid(`cheques.${idx}.amount`, 'must be greater than zero');
+        const partySalesId = chq.partyChequeSalesPaymentId ?? null;
+        const partyFinId = chq.partyChequeId ?? null;
+        const inferredSource: 'own' | 'party' =
+          chq.chequeSource ?? (partySalesId || partyFinId ? 'party' : 'own');
+
+        let amt: Prisma.Decimal | null = null;
+        if (chq.amount !== undefined && chq.amount !== '') {
+          amt = D(chq.amount);
+          if (amt.lte(ZERO)) throw invalid(`cheques.${idx}.amount`, 'must be greater than zero');
+        } else if (inferredSource === 'own') {
+          throw invalid(`cheques.${idx}.amount`, 'amount is required');
+        }
+
+        if (inferredSource === 'party' && !partySalesId && !partyFinId) {
+          throw invalid(`cheques.${idx}.partyChequeSalesPaymentId`, 'Select a customer party cheque');
+        }
+
         rawItems.push({
           amount: amt,
           reference: chq.reference?.trim() || dto.reference?.trim() || null,
           notes: chq.notes?.trim() || dto.notes?.trim() || null,
-          bankAccountId: chq.bankAccountId ?? dto.bankAccountId ?? null,
+          bankAccountId: inferredSource === 'party' ? null : (chq.bankAccountId ?? dto.bankAccountId ?? null),
           bankName: chq.bankName ?? dto.bankName ?? null,
           bankBranch: chq.bankBranch ?? dto.bankBranch ?? null,
           chequeNo: chq.chequeNo ?? null,
           chequeDate: chq.chequeDate ? parseDate(chq.chequeDate, `cheques.${idx}.chequeDate`) : null,
           chequeStatus: chq.chequeStatus ?? dto.chequeStatus ?? null,
+          chequeSource: inferredSource,
+          partyChequeSalesPaymentId: partySalesId,
+          partyChequeId: partyFinId,
         });
       }
     } else {
-      if (!dto.amount) throw invalid('amount', 'amount is required');
-      const amt = D(dto.amount);
-      if (amt.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+      const partySalesId = dto.method === 'cheque' ? (dto.partyChequeSalesPaymentId ?? null) : null;
+      const partyFinId = dto.method === 'cheque' ? (dto.partyChequeId ?? null) : null;
+      const inferredSource: 'own' | 'party' | null =
+        dto.method === 'cheque'
+          ? (dto.chequeSource ?? (partySalesId || partyFinId ? 'party' : 'own'))
+          : null;
+
+      let amt: Prisma.Decimal | null = null;
+      if (dto.amount !== undefined && dto.amount !== '') {
+        amt = D(dto.amount);
+        if (amt.lte(ZERO)) throw invalid('amount', 'must be greater than zero');
+      } else if (inferredSource !== 'party') {
+        throw invalid('amount', 'amount is required');
+      }
+
+      if (inferredSource === 'party' && !partySalesId && !partyFinId) {
+        throw invalid('partyChequeSalesPaymentId', 'Select a customer party cheque');
+      }
+
       rawItems.push({
         amount: amt,
         reference: dto.reference?.trim() || null,
         notes: dto.notes?.trim() || null,
-        bankAccountId: dto.bankAccountId ?? null,
+        bankAccountId: inferredSource === 'party' ? null : (dto.bankAccountId ?? null),
         bankName: dto.bankName ?? null,
         bankBranch: dto.bankBranch ?? null,
         chequeNo: dto.chequeNo ?? null,
         chequeDate: dto.chequeDate ? parseDate(dto.chequeDate, 'chequeDate') : null,
         chequeStatus: dto.chequeStatus ?? null,
+        chequeSource: inferredSource,
+        partyChequeSalesPaymentId: partySalesId,
+        partyChequeId: partyFinId,
       });
     }
 
-    const totalAmount = rawItems.reduce((acc, item) => acc.add(item.amount), ZERO);
+    // Prevent using the same party cheque twice in a single batch
+    const seenBatchSalesIds = new Set<string>();
+    const seenBatchFinIds = new Set<string>();
+    for (const [idx, item] of rawItems.entries()) {
+      if (item.partyChequeSalesPaymentId) {
+        if (seenBatchSalesIds.has(item.partyChequeSalesPaymentId)) {
+          throw invalid(`cheques.${idx}.partyChequeSalesPaymentId`, 'Duplicate party cheque selected in the same payment');
+        }
+        seenBatchSalesIds.add(item.partyChequeSalesPaymentId);
+      }
+      if (item.partyChequeId) {
+        if (seenBatchFinIds.has(item.partyChequeId)) {
+          throw invalid(`cheques.${idx}.partyChequeId`, 'Duplicate party cheque selected in the same payment');
+        }
+        seenBatchFinIds.add(item.partyChequeId);
+      }
+    }
 
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const prelim = await tx.supplierInvoice.findFirst({
@@ -1860,21 +2109,196 @@ export class GrnInvoicesService {
         ? parseDate(dto.paymentDate, 'paymentDate')
         : parseDate(await companyToday(tx, ctx.companyId), 'paymentDate');
 
-      const resolvedItems = [];
+      type ResolvedPaymentItem = {
+        amount: Prisma.Decimal;
+        reference: string | null;
+        notes: string | null;
+        chequeSource: 'own' | 'party' | null;
+        partyChequeSalesPaymentId: string | null;
+        partyChequeId: string | null;
+        partyDrawerName: string | null;
+        instrument: {
+          bankAccountId: string | null;
+          bankName: string | null;
+          bankBranch: string | null;
+          chequeNo: string | null;
+          chequeDate: Date | null;
+          chequeStatus: string | null;
+        };
+      };
+
+      const resolvedItems: ResolvedPaymentItem[] = [];
       for (const item of rawItems) {
-        const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
-          method: dto.method,
-          paymentDate,
-          bankAccountId: item.bankAccountId,
-          bankName: item.bankName,
-          bankBranch: item.bankBranch,
-          chequeNo: item.chequeNo,
-          chequeDate: item.chequeDate,
-          chequeStatus: item.chequeStatus,
-        });
-        resolvedItems.push({ ...item, instrument });
+        if (dto.method === 'cheque' && item.chequeSource === 'party') {
+          let linkedSalesPaymentId = item.partyChequeSalesPaymentId;
+          let linkedFinChequeId = item.partyChequeId;
+          let faceAmount: Prisma.Decimal;
+          let currency: string;
+          let chequeNo: string;
+          let chequeDate: Date;
+          let bankName: string | null;
+          let bankBranch: string | null;
+          let drawerName: string;
+
+          if (linkedSalesPaymentId) {
+            await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${linkedSalesPaymentId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+            const sp = await tx.salesPayment.findFirst({
+              where: { id: linkedSalesPaymentId, companyId: ctx.companyId },
+            });
+            if (!sp || !isBranchInScope(ctx, sp.branchId)) {
+              throw new BusinessRuleException('PARTY_CHEQUE_NOT_FOUND', 'Selected customer party cheque was not found', 404);
+            }
+            if (sp.method !== 'cheque' || sp.status !== 'posted' || sp.chequeStatus !== 'pending') {
+              throw new BusinessRuleException(
+                'PARTY_CHEQUE_UNAVAILABLE',
+                `Customer cheque #${sp.chequeNo ?? ''} is no longer undeposited/available (status: ${sp.status === 'voided' ? 'voided' : (sp.chequeStatus ?? 'unknown')})`,
+                409,
+              );
+            }
+            const alreadyUsed = await tx.supplierPayment.findFirst({
+              where: { companyId: ctx.companyId, status: 'posted', partyChequeSalesPaymentId: sp.id },
+              select: { paymentNo: true },
+            });
+            if (alreadyUsed) {
+              throw new BusinessRuleException(
+                'PARTY_CHEQUE_ALREADY_USED',
+                `Customer cheque #${sp.chequeNo ?? ''} was already endorsed in payment ${alreadyUsed.paymentNo}`,
+                409,
+              );
+            }
+            if (!sp.chequeNo) {
+              throw new BusinessRuleException('PARTY_CHEQUE_INVALID', 'Selected customer cheque is missing a cheque number', 422);
+            }
+            const cust = await tx.crmCustomer.findFirst({
+              where: { id: sp.customerId, companyId: ctx.companyId },
+              select: { name: true },
+            });
+            faceAmount = D(sp.amount);
+            currency = sp.currency;
+            chequeNo = sp.chequeNo;
+            chequeDate = sp.chequeDate ?? sp.paymentDate;
+            bankName = sp.bankName;
+            bankBranch = sp.bankBranch;
+            drawerName = cust?.name ?? 'Customer';
+
+            // Find synced FinCheque if any
+            if (!linkedFinChequeId) {
+              const syncedFc = await tx.finCheque.findFirst({
+                where: { companyId: ctx.companyId, sourceType: 'sales_payment', sourceId: sp.id },
+                select: { id: true },
+              });
+              linkedFinChequeId = syncedFc?.id ?? null;
+            }
+            if (linkedFinChequeId) {
+              await tx.$queryRaw`SELECT id FROM fin_cheques WHERE id = ${linkedFinChequeId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+              const fc = await tx.finCheque.findFirst({ where: { id: linkedFinChequeId, companyId: ctx.companyId } });
+              if (fc && fc.status !== 'pending') {
+                throw new BusinessRuleException(
+                  'PARTY_CHEQUE_UNAVAILABLE',
+                  `Cheque #${fc.chequeNo} is already ${fc.status} in the banking register and cannot be endorsed`,
+                  409,
+                );
+              }
+            }
+          } else {
+            // FinCheque-only incoming cheque
+            await tx.$queryRaw`SELECT id FROM fin_cheques WHERE id = ${linkedFinChequeId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+            const fc = await tx.finCheque.findFirst({
+              where: { id: linkedFinChequeId!, companyId: ctx.companyId },
+            });
+            if (!fc) {
+              throw new BusinessRuleException('PARTY_CHEQUE_NOT_FOUND', 'Selected incoming party cheque was not found', 404);
+            }
+            if (fc.direction !== 'incoming' || fc.status !== 'pending') {
+              throw new BusinessRuleException(
+                'PARTY_CHEQUE_UNAVAILABLE',
+                `Cheque #${fc.chequeNo} is not an undeposited incoming cheque (status: ${fc.status})`,
+                409,
+              );
+            }
+            const alreadyUsed = await tx.supplierPayment.findFirst({
+              where: { companyId: ctx.companyId, status: 'posted', partyChequeId: fc.id },
+              select: { paymentNo: true },
+            });
+            if (alreadyUsed) {
+              throw new BusinessRuleException(
+                'PARTY_CHEQUE_ALREADY_USED',
+                `Cheque #${fc.chequeNo} was already endorsed in payment ${alreadyUsed.paymentNo}`,
+                409,
+              );
+            }
+            faceAmount = D(fc.amount);
+            currency = fc.currency;
+            chequeNo = fc.chequeNo;
+            chequeDate = fc.chequeDate;
+            bankName = fc.drawerBankName;
+            bankBranch = fc.drawerBranchName;
+            drawerName = fc.payeeName;
+
+            if (fc.sourceType === 'sales_payment' && fc.sourceId) {
+              linkedSalesPaymentId = fc.sourceId;
+              await tx.$queryRaw`SELECT id FROM sales_payments WHERE id = ${linkedSalesPaymentId} AND company_id = ${ctx.companyId} FOR UPDATE`;
+            }
+          }
+
+          if (currency !== inv.currency) {
+            throw new BusinessRuleException(
+              'CURRENCY_MISMATCH',
+              `Party cheque #${chequeNo} currency (${currency}) does not match supplier invoice currency (${inv.currency})`,
+              422,
+            );
+          }
+
+          if (item.amount !== null && !item.amount.eq(faceAmount)) {
+            throw new BusinessRuleException(
+              'PARTY_CHEQUE_AMOUNT_MISMATCH',
+              `Party cheque #${chequeNo} must be applied for its exact face value (${currency} ${fmtMoney(faceAmount)})`,
+              422,
+            );
+          }
+
+          resolvedItems.push({
+            amount: faceAmount,
+            reference: item.reference,
+            notes: item.notes,
+            chequeSource: 'party',
+            partyChequeSalesPaymentId: linkedSalesPaymentId,
+            partyChequeId: linkedFinChequeId,
+            partyDrawerName: drawerName,
+            instrument: {
+              bankAccountId: null,
+              bankName,
+              bankBranch,
+              chequeNo,
+              chequeDate,
+              chequeStatus: item.chequeStatus || 'endorsed',
+            },
+          });
+        } else {
+          const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
+            method: dto.method,
+            paymentDate,
+            bankAccountId: item.bankAccountId,
+            bankName: item.bankName,
+            bankBranch: item.bankBranch,
+            chequeNo: item.chequeNo,
+            chequeDate: item.chequeDate,
+            chequeStatus: item.chequeStatus,
+          });
+          resolvedItems.push({
+            amount: item.amount!,
+            reference: item.reference,
+            notes: item.notes,
+            chequeSource: dto.method === 'cheque' ? 'own' : null,
+            partyChequeSalesPaymentId: null,
+            partyChequeId: null,
+            partyDrawerName: null,
+            instrument,
+          });
+        }
       }
 
+      const totalAmount = resolvedItems.reduce((acc, item) => acc.add(item.amount), ZERO);
       const newPaid = D(inv.paidAmount).add(totalAmount);
       const nextStatus = newPaid.gte(D(inv.totalAmount)) ? 'paid' : 'partially_paid';
 
@@ -1908,12 +2332,44 @@ export class GrnInvoicesService {
             chequeNo: item.instrument.chequeNo,
             chequeDate: item.instrument.chequeDate,
             chequeStatus: item.instrument.chequeStatus,
+            chequeSource: item.chequeSource,
+            partyChequeSalesPaymentId: item.partyChequeSalesPaymentId,
+            partyChequeId: item.partyChequeId,
+            partyDrawerName: item.partyDrawerName,
             notes: item.notes,
             status: 'posted',
             createdBy: ctx.userId,
           },
           include: paymentInclude,
         });
+
+        // Mark linked customer/incoming party cheque as endorsed to this vendor
+        if (item.chequeSource === 'party') {
+          if (item.partyChequeSalesPaymentId) {
+            await tx.salesPayment.update({
+              where: { id: item.partyChequeSalesPaymentId },
+              data: {
+                chequeStatus: 'endorsed',
+                endorsedToSupplierId: inv.supplierId,
+                endorsedToSupplierName: inv.supplier.name,
+                version: { increment: 1 },
+              },
+            });
+          }
+          if (item.partyChequeId) {
+            await tx.finCheque.update({
+              where: { id: item.partyChequeId },
+              data: {
+                status: 'endorsed',
+                endorsedToSupplierId: inv.supplierId,
+                endorsedToName: inv.supplier.name,
+                endorsedDate: paymentDate,
+                endorsedPaymentId: created.id,
+                version: { increment: 1 },
+              },
+            });
+          }
+        }
 
         await this.outbox.publishInTx(tx, {
           companyId: ctx.companyId,
@@ -1937,6 +2393,8 @@ export class GrnInvoicesService {
             chequeNo: created.chequeNo,
             chequeDate: isoDate(created.chequeDate),
             chequeStatus: created.chequeStatus,
+            chequeSource: created.chequeSource,
+            partyDrawerName: created.partyDrawerName,
             invoiceStatusAfter: nextStatus,
           },
         });
@@ -1959,6 +2417,8 @@ export class GrnInvoicesService {
               chequeNo: created.chequeNo,
               chequeDate: isoDate(created.chequeDate),
               chequeStatus: created.chequeStatus,
+              chequeSource: created.chequeSource,
+              partyDrawerName: created.partyDrawerName,
               invoiceStatus: nextStatus,
               paidAmount: fmtMoney(newPaid),
             },
@@ -2009,16 +2469,50 @@ export class GrnInvoicesService {
       const finalPaymentDate = parsedPayDate ?? existing.paymentDate;
       const finalMethod = dto.method ?? existing.method;
 
-      const instrument = await this.resolvePaymentInstrument(tx, ctx.companyId, {
-        method: finalMethod,
-        paymentDate: finalPaymentDate,
-        bankAccountId: dto.bankAccountId !== undefined ? dto.bankAccountId : existing.bankAccountId,
-        bankName: dto.bankName !== undefined ? dto.bankName : existing.bankName,
-        bankBranch: dto.bankBranch !== undefined ? dto.bankBranch : existing.bankBranch,
-        chequeNo: dto.chequeNo !== undefined ? dto.chequeNo : existing.chequeNo,
-        chequeDate: parsedChequeDate !== undefined ? parsedChequeDate : existing.chequeDate,
-        chequeStatus: dto.chequeStatus !== undefined ? dto.chequeStatus : existing.chequeStatus,
-      });
+      if (existing.chequeSource === 'party') {
+        if (finalMethod !== 'cheque') {
+          throw new BusinessRuleException(
+            'PARTY_CHEQUE_IMMUTABLE',
+            'Cannot change payment method on an endorsed party cheque. Void this payment to release the customer cheque first.',
+            422,
+          );
+        }
+        if (!finalAmount.eq(D(existing.amount))) {
+          throw new BusinessRuleException(
+            'PARTY_CHEQUE_IMMUTABLE',
+            'Cannot change the amount of an endorsed party cheque. Void this payment to release the customer cheque first.',
+            422,
+          );
+        }
+        if (dto.chequeNo !== undefined && (dto.chequeNo?.trim() || null) !== existing.chequeNo) {
+          throw new BusinessRuleException(
+            'PARTY_CHEQUE_IMMUTABLE',
+            'Cannot change the cheque number of an endorsed party cheque. Void and re-record instead.',
+            422,
+          );
+        }
+      }
+
+      const instrument =
+        existing.chequeSource === 'party'
+          ? {
+              bankAccountId: null,
+              bankName: existing.bankName,
+              bankBranch: existing.bankBranch,
+              chequeNo: existing.chequeNo,
+              chequeDate: existing.chequeDate,
+              chequeStatus: dto.chequeStatus !== undefined ? (dto.chequeStatus || 'endorsed') : existing.chequeStatus,
+            }
+          : await this.resolvePaymentInstrument(tx, ctx.companyId, {
+              method: finalMethod,
+              paymentDate: finalPaymentDate,
+              bankAccountId: dto.bankAccountId !== undefined ? dto.bankAccountId : existing.bankAccountId,
+              bankName: dto.bankName !== undefined ? dto.bankName : existing.bankName,
+              bankBranch: dto.bankBranch !== undefined ? dto.bankBranch : existing.bankBranch,
+              chequeNo: dto.chequeNo !== undefined ? dto.chequeNo : existing.chequeNo,
+              chequeDate: parsedChequeDate !== undefined ? parsedChequeDate : existing.chequeDate,
+              chequeStatus: dto.chequeStatus !== undefined ? dto.chequeStatus : existing.chequeStatus,
+            });
 
       let newPaid = D(inv.paidAmount);
       let nextInvStatus = inv.status;
@@ -2037,6 +2531,9 @@ export class GrnInvoicesService {
         });
       }
 
+      const nextChequeSource =
+        finalMethod === 'cheque' ? (existing.chequeSource ?? 'own') : null;
+
       const updated = await tx.supplierPayment.update({
         where: { id: existing.id },
         data: {
@@ -2051,10 +2548,28 @@ export class GrnInvoicesService {
           chequeNo: instrument.chequeNo,
           chequeDate: instrument.chequeDate,
           chequeStatus: instrument.chequeStatus,
+          chequeSource: nextChequeSource,
           version: { increment: 1 },
         },
         include: paymentInclude,
       });
+
+      // Sync party cheque status changes (e.g. cleared / bounced) back to the linked SalesPayment & FinCheque
+      if (existing.chequeSource === 'party' && instrument.chequeStatus && instrument.chequeStatus !== existing.chequeStatus) {
+        const syncedStatus = instrument.chequeStatus === 'pending' ? 'endorsed' : instrument.chequeStatus;
+        if (existing.partyChequeSalesPaymentId) {
+          await tx.salesPayment.updateMany({
+            where: { id: existing.partyChequeSalesPaymentId, companyId: ctx.companyId },
+            data: { chequeStatus: syncedStatus, version: { increment: 1 } },
+          });
+        }
+        if (existing.partyChequeId) {
+          await tx.finCheque.updateMany({
+            where: { id: existing.partyChequeId, companyId: ctx.companyId },
+            data: { status: syncedStatus, version: { increment: 1 } },
+          });
+        }
+      }
 
       await this.audit.recordInTx(
         tx,
@@ -2119,6 +2634,43 @@ export class GrnInvoicesService {
         include: paymentInclude,
       });
 
+      // Release endorsed party cheque back to undeposited ("pending") so it can be deposited or re-endorsed
+      if (payment.chequeSource === 'party') {
+        if (payment.partyChequeSalesPaymentId) {
+          await tx.salesPayment.updateMany({
+            where: {
+              id: payment.partyChequeSalesPaymentId,
+              companyId: ctx.companyId,
+              status: 'posted',
+              chequeStatus: { in: ['endorsed', 'bounced', 'cleared'] },
+            },
+            data: {
+              chequeStatus: 'pending',
+              endorsedToSupplierId: null,
+              endorsedToSupplierName: null,
+              version: { increment: 1 },
+            },
+          });
+        }
+        if (payment.partyChequeId) {
+          await tx.finCheque.updateMany({
+            where: {
+              id: payment.partyChequeId,
+              companyId: ctx.companyId,
+              status: { in: ['endorsed', 'bounced', 'cleared'] },
+            },
+            data: {
+              status: 'pending',
+              endorsedToSupplierId: null,
+              endorsedToName: null,
+              endorsedDate: null,
+              endorsedPaymentId: null,
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+
       await this.audit.recordInTx(
         tx,
         auditEntry(ctx, meta, {
@@ -2132,6 +2684,7 @@ export class GrnInvoicesService {
             reason: dto.reason?.trim() || null,
             invoiceStatus: nextStatus,
             paidAmount: fmtMoney(newPaid),
+            partyChequeReleased: payment.chequeSource === 'party',
           },
         }),
       );
