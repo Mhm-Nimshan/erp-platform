@@ -13,7 +13,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   PO_STATUSES,
   formatPurchasingVariantLabel,
@@ -174,7 +174,7 @@ export function PurchaseOrdersTab() {
       sortKey: 'totalAmount',
       cell: (po) => (
         <span className="font-mono">
-          {po.currency} {formatDecimal(po.totalAmount)}
+          {po.currency} {formatMoney(po.totalAmount)}
         </span>
       ),
     },
@@ -354,7 +354,7 @@ export function PurchaseOrdersTab() {
                     <option value="">Select approved requisition...</option>
                     {(approvedReqs.data?.data ?? []).map((r) => (
                       <option key={r.id} value={r.id}>
-                        {r.reqNo} ({r.lines.length} lines · est. {formatDecimal(r.estimatedTotal)})
+                        {r.reqNo} ({r.lines.length} lines · est. {formatMoney(r.estimatedTotal)})
                       </option>
                     ))}
                   </Select>
@@ -480,9 +480,9 @@ export function PurchaseOrdersTab() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <StatusBadge status={detailPo.status} />
                 <div className="font-mono text-sm">
-                  Subtotal: {detailPo.currency} {formatDecimal(detailPo.subtotal)} · Tax: {formatDecimal(detailPo.taxAmount)} ·{' '}
+                  Subtotal: {detailPo.currency} {formatMoney(detailPo.subtotal)} · Tax: {formatMoney(detailPo.taxAmount)} ·{' '}
                   <strong>
-                    Total: {detailPo.currency} {formatDecimal(detailPo.totalAmount)}
+                    Total: {detailPo.currency} {formatMoney(detailPo.totalAmount)}
                   </strong>
                 </div>
               </div>
@@ -517,8 +517,8 @@ export function PurchaseOrdersTab() {
                           <td className="px-2.5 py-2 font-mono">{formatDecimal(l.qtyOrdered)}</td>
                           <td className="px-2.5 py-2 font-mono">{formatDecimal(l.qtyReceived)}</td>
                           <td className="px-2.5 py-2 font-mono">{formatDecimal(l.qtyInvoiced)}</td>
-                          <td className="px-2.5 py-2 font-mono">{formatDecimal(l.unitCost)}</td>
-                          <td className="px-2.5 py-2 text-right font-mono">{formatDecimal(l.lineTotal)}</td>
+                          <td className="px-2.5 py-2 font-mono">{formatMoney(l.unitCost)}</td>
+                          <td className="px-2.5 py-2 text-right font-mono">{formatMoney(l.lineTotal)}</td>
                         </tr>
                       );
                     })}

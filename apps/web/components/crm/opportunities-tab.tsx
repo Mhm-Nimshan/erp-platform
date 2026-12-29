@@ -13,7 +13,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal } from '@/lib/utils';
+import { formatDate, formatMoney } from '@/lib/utils';
 import type { CrmCustomerBrief, CrmForecast, CrmOpportunity, CrmPipeline, CrmPipelineReport } from './types';
 
 function CreateOpportunityDialog({
@@ -276,7 +276,7 @@ function CloseOppDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={outcome === 'win' ? `Win opportunity — ${opp.name}` : `Lose opportunity — ${opp.name}`}
-        description={`Deal value: ${formatDecimal(opp.value)} ${opp.currency}`}
+        description={`Deal value: ${formatMoney(opp.value)} ${opp.currency}`}
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="grid gap-3">
           <Field label={outcome === 'win' ? 'Closing note' : 'Loss reason'} htmlFor="close-opp-txt" required={outcome === 'lose'}>
@@ -391,10 +391,10 @@ export function OpportunitiesTab() {
       cell: (o) => (
         <div className="font-mono text-xs">
           <p className="font-medium">
-            {formatDecimal(o.value)} {o.currency}
+            {formatMoney(o.value)} {o.currency}
           </p>
           <p className="text-muted-foreground">
-            Wtd {formatDecimal(o.weightedValue)} ({o.probability}%)
+            Wtd {formatMoney(o.weightedValue)} ({o.probability}%)
           </p>
         </div>
       ),
@@ -446,7 +446,7 @@ export function OpportunitiesTab() {
           <CardContent>
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Open deals</p>
             {forecast.isPending ? <Skeleton className="mt-2 h-7 w-20" /> : <p className="mt-1 text-2xl font-semibold">{forecast.data?.count ?? 0}</p>}
-            <p className="mt-1 text-xs text-muted-foreground">Total value {formatDecimal(forecast.data?.value ?? '0')}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Total value {formatMoney(forecast.data?.value ?? '0')}</p>
           </CardContent>
         </Card>
         <Card>
@@ -455,7 +455,7 @@ export function OpportunitiesTab() {
             {forecast.isPending ? (
               <Skeleton className="mt-2 h-7 w-28" />
             ) : (
-              <p className="mt-1 font-mono text-xl font-semibold text-primary">{formatDecimal(forecast.data?.weightedValue ?? '0')}</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-primary">{formatMoney(forecast.data?.weightedValue ?? '0')}</p>
             )}
             <p className="mt-1 text-xs text-muted-foreground">{forecast.data?.byMonth.length ?? 0} forecast buckets</p>
           </CardContent>
@@ -463,7 +463,7 @@ export function OpportunitiesTab() {
         <Card>
           <CardContent>
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Won deals</p>
-            {report.isPending ? <Skeleton className="mt-2 h-7 w-24" /> : <p className="mt-1 font-mono text-xl font-semibold text-success">{formatDecimal(report.data?.won.value ?? '0')}</p>}
+            {report.isPending ? <Skeleton className="mt-2 h-7 w-24" /> : <p className="mt-1 font-mono text-xl font-semibold text-success">{formatMoney(report.data?.won.value ?? '0')}</p>}
             <p className="mt-1 text-xs text-muted-foreground">
               {report.data?.won.count ?? 0} won · {report.data?.lost.count ?? 0} lost
             </p>
@@ -500,9 +500,9 @@ export function OpportunitiesTab() {
                     <span className="text-sm font-medium">{s.name}</span>
                     <Badge tone="neutral">{s.probability}%</Badge>
                   </div>
-                  <p className="mt-2 font-mono text-sm font-semibold">{formatDecimal(s.value)}</p>
+                  <p className="mt-2 font-mono text-sm font-semibold">{formatMoney(s.value)}</p>
                   <p className="text-xs text-muted-foreground">
-                    {s.count} open · weighted {formatDecimal(s.weightedValue)}
+                    {s.count} open · weighted {formatMoney(s.weightedValue)}
                   </p>
                 </div>
               ))}

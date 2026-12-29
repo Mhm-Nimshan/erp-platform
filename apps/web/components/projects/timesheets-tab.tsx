@@ -12,7 +12,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   TIMESHEET_STATUSES,
   useEmployeesLookup,
@@ -477,7 +477,7 @@ export function TimesheetsTab() {
                         </td>
                         <td className="px-2.5 py-2 font-mono">{formatDecimal(en.hours)} h</td>
                         <td className="px-2.5 py-2">{en.isBillable ? 'Yes' : 'No'}</td>
-                        <td className="px-2.5 py-2 font-mono">{en.costAmount ? formatDecimal(en.costAmount) : '-'}</td>
+                        <td className="px-2.5 py-2 font-mono">{en.costAmount ? formatMoney(en.costAmount) : '-'}</td>
                       </tr>
                     ))}
                   </tbody>

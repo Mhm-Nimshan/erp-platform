@@ -556,7 +556,7 @@ export function AgeingReportPanel({
             <div className="grid gap-3 sm:grid-cols-2">
               {payMethod === 'cheque' ? (
                 <Field label="Total cheque amount" htmlFor="age-pay-amount">
-                  <Input id="age-pay-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(payCheques).toFixed(2)} />
+                  <Input id="age-pay-amount" readOnly className="bg-muted/40 font-mono" value={formatMoney(sumChequeDrafts(payCheques))} />
                 </Field>
               ) : (
                 <Field label="Amount" htmlFor="age-pay-amount" required>

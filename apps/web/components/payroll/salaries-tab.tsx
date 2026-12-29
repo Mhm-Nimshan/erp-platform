@@ -489,7 +489,7 @@ export function SalariesTab() {
         ) : (
           <div className="flex flex-wrap gap-1">
             {s.lines.map((l) => (
-              <Badge key={l.id}>{l.component.code}: {l.amount}</Badge>
+              <Badge key={l.id}>{l.component.code}: {formatMoney(l.amount)}</Badge>
             ))}
           </div>
         ),

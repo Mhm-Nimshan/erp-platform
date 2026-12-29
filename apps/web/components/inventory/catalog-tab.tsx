@@ -13,7 +13,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDecimal } from '@/lib/utils';
+import { formatMoney } from '@/lib/utils';
 import {
   formatProductType,
   useInventoryCategories,
@@ -429,8 +429,8 @@ export function CatalogTab() {
     },
     { key: 'unit', header: 'Unit', cell: (p) => p.unit.code },
     { key: 'tracked', header: 'Tracking', cell: (p) => (p.isStockTracked ? <Badge tone="info">Stocked</Badge> : <Badge>Service</Badge>) },
-    { key: 'cost', header: 'Cost', cell: (p) => <span className="font-mono">{formatDecimal(p.costPrice)}</span> },
-    { key: 'sell', header: 'Selling', cell: (p) => <span className="font-mono">{formatDecimal(p.sellingPrice)}</span> },
+    { key: 'cost', header: 'Cost', cell: (p) => <span className="font-mono">{formatMoney(p.costPrice)}</span> },
+    { key: 'sell', header: 'Selling', cell: (p) => <span className="font-mono">{formatMoney(p.sellingPrice)}</span> },
     {
       key: 'variants',
       header: 'Variants',
@@ -546,8 +546,8 @@ export function CatalogTab() {
                 </p>
               </div>
               <div className="font-mono text-xs">
-                Cost: <strong>{formatDecimal(barcodeResult.variant.effectiveCostPrice)}</strong> · Sell:{' '}
-                <strong>{formatDecimal(barcodeResult.variant.effectiveSellingPrice)}</strong>
+                Cost: <strong>{formatMoney(barcodeResult.variant.effectiveCostPrice)}</strong> · Sell:{' '}
+                <strong>{formatMoney(barcodeResult.variant.effectiveSellingPrice)}</strong>
               </div>
             </div>
           ) : null}
@@ -789,7 +789,7 @@ export function CatalogTab() {
                         {v.isDefault ? <Badge tone="info" className="ml-2">Default</Badge> : null}
                       </div>
                       <span className="font-mono text-xs text-muted-foreground">
-                        Cost {formatDecimal(v.effectiveCostPrice ?? v.costPrice)} · Sell {formatDecimal(v.effectiveSellingPrice ?? v.sellingPrice)}
+                        Cost {formatMoney(v.effectiveCostPrice ?? v.costPrice)} · Sell {formatMoney(v.effectiveSellingPrice ?? v.sellingPrice)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -24,7 +24,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   SALES_PAYMENT_METHODS,
   type InventoryWarehouse,
@@ -138,7 +138,7 @@ function CreateInvoiceDialog({
                 <option value="">Select confirmed/delivered order...</option>
                 {invoiceableOrders.map((o) => (
                   <option key={o.id} value={o.id}>
-                    {o.orderNo} — {formatDecimal(o.totalAmount)} {o.currency} ({o.status})
+                    {o.orderNo} — {formatMoney(o.totalAmount)} {o.currency} ({o.status})
                   </option>
                 ))}
               </Select>
@@ -336,7 +336,7 @@ function CreateCreditNoteDialog({
                 <div>
                   <p className="font-medium">{l.description}</p>
                   <p className="text-muted-foreground">
-                    Billed {formatDecimal(l.qty)} @ {formatDecimal(l.unitPrice)}
+                    Billed {formatDecimal(l.qty)} @ {formatMoney(l.unitPrice)}
                   </p>
                 </div>
                 <Input
@@ -549,15 +549,15 @@ export function BillingTab() {
         return (
           <div className="font-mono text-xs">
             <p className="font-semibold">
-              {formatDecimal(i.totalAmount)} {i.currency}
+              {formatMoney(i.totalAmount)} {i.currency}
             </p>
             {isOverpaid ? (
               <p className="font-medium text-warning">
-                Paid {formatDecimal(i.paidAmount)} · Overpaid {formatDecimal(i.overpaidAmount ?? overpaidAmt.toFixed(2))}
+                Paid {formatMoney(i.paidAmount)} · Overpaid {formatMoney(i.overpaidAmount ?? overpaidAmt.toFixed(2))}
               </p>
             ) : (
               <p className="text-muted-foreground">
-                Paid {formatDecimal(i.paidAmount)} · Bal {formatDecimal(bal)}
+                Paid {formatMoney(i.paidAmount)} · Bal {formatMoney(bal)}
               </p>
             )}
           </div>
@@ -645,7 +645,7 @@ export function BillingTab() {
       header: 'Amount',
       sortKey: 'totalAmount',
       className: 'text-right',
-      cell: (c) => <span className="font-mono text-xs font-semibold">{formatDecimal(c.totalAmount)}</span>,
+      cell: (c) => <span className="font-mono text-xs font-semibold">{formatMoney(c.totalAmount)}</span>,
     },
   ];
 
@@ -817,31 +817,31 @@ export function BillingTab() {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Subtotal</p>
-                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.subtotal)}</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatMoney(detailInv.subtotal)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Tax</p>
-                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.taxAmount)}</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatMoney(detailInv.taxAmount)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Total</p>
-                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(detailInv.totalAmount)}</p>
+                    <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatMoney(detailInv.totalAmount)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Paid</p>
-                    <p className="font-mono text-xs font-semibold text-success">{detailInv.currency} {formatDecimal(detailInv.paidAmount)}</p>
+                    <p className="font-mono text-xs font-semibold text-success">{detailInv.currency} {formatMoney(detailInv.paidAmount)}</p>
                   </div>
                   {isOverpaid ? (
                     <div className="rounded-md border border-warning/40 bg-warning/10 p-2.5">
                       <p className="text-[11px] uppercase text-warning">Overpaid</p>
                       <p className="font-mono text-xs font-semibold text-warning">
-                        {detailInv.currency} {formatDecimal(detailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
+                        {detailInv.currency} {formatMoney(detailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
                       </p>
                     </div>
                   ) : (
                     <div className="rounded-md border border-border p-2.5">
                       <p className="text-[11px] uppercase text-muted-foreground">Balance Due</p>
-                      <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatDecimal(balAmt.toFixed(2))}</p>
+                      <p className="font-mono text-xs font-semibold">{detailInv.currency} {formatMoney(balAmt.toFixed(2))}</p>
                     </div>
                   )}
                 </div>
@@ -865,9 +865,9 @@ export function BillingTab() {
                           <tr key={l.id} className="border-b border-border last:border-0">
                             <td className="px-2 py-2 font-medium">{l.description}</td>
                             <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.qty)}</td>
-                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.unitPrice)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatMoney(l.unitPrice)}</td>
                             <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.taxRate)}%</td>
-                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(l.lineTotal)}</td>
+                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatMoney(l.lineTotal)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -901,7 +901,7 @@ export function BillingTab() {
                               <td className="px-2 py-2">{humanize(p.method)}</td>
                               <td className="px-2 py-2 font-mono">{p.reference || p.chequeNo || '-'}</td>
                               <td className="px-2 py-2 text-right font-mono font-medium">
-                                {p.currency} {formatDecimal(p.amount)}
+                                {p.currency} {formatMoney(p.amount)}
                               </td>
                               <td className="px-2 py-2"><StatusBadge status={p.status} /></td>
                             </tr>
@@ -938,7 +938,7 @@ export function BillingTab() {
                               <td className="px-2 py-2 font-mono">{cn.creditNo}</td>
                               <td className="px-2 py-2">{formatDate(cn.creditDate)}</td>
                               <td className="px-2 py-2">{cn.reason}</td>
-                              <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(cn.totalAmount)}</td>
+                              <td className="px-2 py-2 text-right font-mono font-semibold">{formatMoney(cn.totalAmount)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -959,7 +959,7 @@ export function BillingTab() {
           title={payInv ? `Receive Payment — ${payInv.invoiceNo}` : 'Receive Payment'}
           description={
             payInv
-              ? `Remaining receivable: ${payInv.currency} ${formatDecimal(payInv.balanceDue ?? Math.max(0, Number(payInv.totalAmount) - Number(payInv.paidAmount)).toFixed(2))}`
+              ? `Remaining receivable: ${payInv.currency} ${formatMoney(payInv.balanceDue ?? Math.max(0, Number(payInv.totalAmount) - Number(payInv.paidAmount)).toFixed(2))}`
               : undefined
           }
         >
@@ -974,7 +974,7 @@ export function BillingTab() {
             <div className="grid gap-3 sm:grid-cols-2">
               {payMethod === 'cheque' ? (
                 <Field label="Total cheque amount" htmlFor="sinv-pay-amount">
-                  <Input id="sinv-pay-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(payCheques).toFixed(2)} />
+                  <Input id="sinv-pay-amount" readOnly className="bg-muted/40 font-mono" value={formatMoney(sumChequeDrafts(payCheques))} />
                 </Field>
               ) : (
                 <Field label="Amount received" htmlFor="sinv-pay-amount" required>

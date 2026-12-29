@@ -13,7 +13,7 @@ import { Input, Select } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDateTime, formatDecimal, humanize } from '@/lib/utils';
+import { formatDateTime, formatDecimal, formatMoney, humanize } from '@/lib/utils';
 import {
   ALL_MOVEMENTS,
   INBOUND_MOVEMENTS,
@@ -208,7 +208,7 @@ export function StockValuationTab() {
     },
     { key: 'reserved', header: 'Reserved', sortKey: 'qtyReserved', cell: (r) => <span className="font-mono">{formatDecimal(r.qtyReserved)}</span> },
     { key: 'avail', header: 'Available', cell: (r) => <span className="font-mono font-medium">{formatDecimal(r.qtyAvailable)}</span> },
-    { key: 'avg', header: 'Avg cost', sortKey: 'avgCost', cell: (r) => <span className="font-mono">{formatDecimal(r.avgCost)}</span> },
+    { key: 'avg', header: 'Avg cost', sortKey: 'avgCost', cell: (r) => <span className="font-mono">{formatMoney(r.avgCost)}</span> },
   ];
 
   const ledgerColumns: Column<StockLedgerRow>[] = [
@@ -226,7 +226,7 @@ export function StockValuationTab() {
         </span>
       ),
     },
-    { key: 'cost', header: 'Unit cost', cell: (l) => <span className="font-mono">{formatDecimal(l.unitCost)}</span> },
+    { key: 'cost', header: 'Unit cost', cell: (l) => <span className="font-mono">{formatMoney(l.unitCost)}</span> },
     { key: 'after', header: 'Balance after', cell: (l) => <span className="font-mono">{formatDecimal(l.balanceAfter)}</span> },
     { key: 'ref', header: 'Reference', cell: (l) => <span className="font-mono text-xs text-muted-foreground">{l.refNo ?? `${l.refType}:${l.refId.slice(0, 8)}`}</span> },
   ];
@@ -275,7 +275,7 @@ export function StockValuationTab() {
         <Card>
           <CardContent className="pt-4">
             <p className="text-xs font-medium uppercase text-muted-foreground">Total Stock Value</p>
-            {valuation.isLoading ? <Skeleton className="mt-2 h-7 w-28" /> : <p className="mt-1 font-mono text-2xl font-semibold">{formatDecimal(valuation.data?.totalValue ?? '0')}</p>}
+            {valuation.isLoading ? <Skeleton className="mt-2 h-7 w-28" /> : <p className="mt-1 font-mono text-2xl font-semibold">{formatMoney(valuation.data?.totalValue ?? '0')}</p>}
             <p className="mt-1 text-xs text-muted-foreground">Weighted-average valuation</p>
           </CardContent>
         </Card>

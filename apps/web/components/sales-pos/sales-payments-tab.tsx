@@ -870,7 +870,7 @@ export function SalesPaymentsTab() {
             <div className="grid gap-3 sm:grid-cols-2">
               {method === 'cheque' ? (
                 <Field label="Total cheque amount" htmlFor="rcp-amount">
-                  <Input id="rcp-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(cheques).toFixed(2)} />
+                  <Input id="rcp-amount" readOnly className="bg-muted/40 font-mono" value={formatMoney(sumChequeDrafts(cheques))} />
                 </Field>
               ) : (
                 <Field label="Amount received" htmlFor="rcp-amount" required>

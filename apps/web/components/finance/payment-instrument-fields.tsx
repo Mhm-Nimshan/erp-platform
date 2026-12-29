@@ -9,7 +9,7 @@ import { Field } from '@/components/ui/form';
 import { Input, Select } from '@/components/ui/input';
 import { listOf } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatMoney, humanize, todayIso } from '@/lib/utils';
 import type { BankAccount } from './types';
 
 export const CHEQUE_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled', 'endorsed'] as const;
@@ -555,7 +555,7 @@ export function ChequeListEditor({
                           selectedPartyKeys.has(pc.key) && chq.partyChequeKey !== pc.key;
                         return (
                           <option key={pc.key} value={pc.key} disabled={takenElsewhere}>
-                            #{pc.chequeNo} · {pc.drawerName} · {pc.currency} {formatDecimal(pc.amount)} ·{' '}
+                            #{pc.chequeNo} · {pc.drawerName} · {pc.currency} {formatMoney(pc.amount)} ·{' '}
                             {formatDate(pc.chequeDate)}
                             {pc.bankName ? ` (${pc.bankName})` : ''}
                             {takenElsewhere ? ' [Already selected]' : ''}
@@ -575,7 +575,7 @@ export function ChequeListEditor({
                           {selectedParty.isPostDated ? <Badge tone="warning">PDC</Badge> : null}
                         </div>
                         <span className="font-mono font-semibold text-foreground">
-                          {selectedParty.currency} {formatDecimal(selectedParty.amount)}
+                          {selectedParty.currency} {formatMoney(selectedParty.amount)}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
@@ -706,12 +706,12 @@ export function ChequeListEditor({
         <div className="flex items-center gap-2">
           <span className={`font-mono font-semibold ${exceeds ? 'text-destructive' : ''}`}>
             {currency ? `${currency} ` : ''}
-            {formatDecimal(total.toFixed(2))}
+            {formatMoney(total)}
           </span>
           {exceeds && maxBalance !== undefined && maxBalance !== null ? (
             <span className="text-warning">
               (overpaid by {currency ? `${currency} ` : ''}
-              {formatDecimal((total - maxBalance).toFixed(2))})
+              {formatMoney(total - maxBalance)})
             </span>
           ) : null}
         </div>

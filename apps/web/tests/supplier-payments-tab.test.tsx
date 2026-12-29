@@ -199,12 +199,12 @@ describe('SupplierPaymentsTab', () => {
 
     expect(screen.getByText('Beta Logistics')).toBeInTheDocument();
     // Grand totals in KPI cards and footer
-    expect(screen.getAllByText('USD 750').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText('USD 1700').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText('USD 2450').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('USD 750.00').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('USD 1,700.00').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('USD 2,450.00').length).toBeGreaterThanOrEqual(2);
     // Individual vendor total balances
-    expect(screen.getByText('USD 1800')).toBeInTheDocument();
-    expect(screen.getByText('USD 650')).toBeInTheDocument();
+    expect(screen.getByText('USD 1,800.00')).toBeInTheDocument();
+    expect(screen.getByText('USD 650.00')).toBeInTheDocument();
   });
 
   it('filters supplier invoices by selected vendor and shows vendor opening & total balance in Record Supplier Payment', async () => {
@@ -230,9 +230,9 @@ describe('SupplierPaymentsTab', () => {
 
     // Vendor balance summary appears inside dialog
     expect(within(dialog).getByText(/Vendor total balance:/i)).toBeInTheDocument();
-    expect(within(dialog).getByText('USD 500')).toBeInTheDocument();
-    expect(within(dialog).getByText('USD 1300')).toBeInTheDocument();
-    expect(within(dialog).getByText('USD 1800')).toBeInTheDocument();
+    expect(within(dialog).getByText('USD 500.00')).toBeInTheDocument();
+    expect(within(dialog).getByText('USD 1,300.00')).toBeInTheDocument();
+    expect(within(dialog).getByText('USD 1,800.00')).toBeInTheDocument();
 
     // Only Acme Supplies invoices are shown (SINV-001 and SINV-002, not Beta's SINV-003)
     const acmeOptions = within(invoiceSelect).getAllByRole('option').map((o) => o.textContent ?? '');
@@ -245,7 +245,7 @@ describe('SupplierPaymentsTab', () => {
     const betaOptions = within(invoiceSelect).getAllByRole('option').map((o) => o.textContent ?? '');
     expect(betaOptions.some((t) => t.includes('SINV-003'))).toBe(true);
     expect(betaOptions.some((t) => t.includes('SINV-001'))).toBe(false);
-    expect(within(dialog).getByText('USD 650')).toBeInTheDocument();
+    expect(within(dialog).getByText('USD 650.00')).toBeInTheDocument();
   });
 
   it('shows undeposited customer party cheques in hand and lets user endorse one to pay a vendor', async () => {

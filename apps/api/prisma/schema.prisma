@@ -4194,25 +4194,37 @@ model ReportExecution {
 // ============================================================================
 
 model BillOfMaterial {
-  id                String        @id @default(uuid(7)) @db.Char(36)
-  companyId         String        @map("company_id") @db.Char(36)
-  code              String        @db.VarChar(255)
-  name              String        @db.VarChar(255)
-  finishedVariantId String        @map("finished_variant_id") @db.Char(36)
+  id                 String        @id @default(uuid(7)) @db.Char(36)
+  companyId          String        @map("company_id") @db.Char(36)
+  code               String        @db.VarChar(255)
+  name               String        @db.VarChar(255)
+  finishedVariantId  String        @map("finished_variant_id") @db.Char(36)
   /// Units of finished product produced per standard batch (default 1).
-  outputQty         Decimal       @default(1) @map("output_qty") @db.Decimal(19, 4)
+  outputQty          Decimal       @default(1) @map("output_qty") @db.Decimal(19, 4)
   /// percent | fixed (profit margin added on top of total manufacturing cost)
-  marginType        String        @default("percent") @map("margin_type") @db.VarChar(255)
-  marginValue       Decimal       @default(0) @map("margin_value") @db.Decimal(19, 4)
-  isActive          Boolean       @default(true) @map("is_active")
-  notes             String?       @db.Text
-  version           Int           @default(1)
-  createdBy         String        @map("created_by") @db.Char(36)
-  createdAt         DateTime      @default(now()) @map("created_at")
-  updatedAt         DateTime      @updatedAt @map("updated_at")
-  lines             BomLine[]
-  costItems         BomCostItem[]
-  workOrders        WorkOrder[]
+  marginType         String        @default("percent") @map("margin_type") @db.VarChar(255)
+  marginValue        Decimal       @default(0) @map("margin_value") @db.Decimal(19, 4)
+  /// Dynamic BOM version & sofa configuration support
+  versionNumber      Int           @default(1) @map("version_number")
+  parentBomId        String?       @map("parent_bom_id") @db.Char(36)
+  /// draft | pending_approval | approved | superseded
+  approvalStatus     String        @default("approved") @map("approval_status") @db.VarChar(255)
+  /// e.g. 3+1+1, 3+2+1, L-SHAPE, 1-SEATER
+  configurationCode  String?       @map("configuration_code") @db.VarChar(255)
+  setEquivalent      Decimal       @default(1) @map("set_equivalent") @db.Decimal(9, 4)
+  workflowTemplateId String?       @map("workflow_template_id") @db.Char(36)
+  effectiveFrom      DateTime?     @map("effective_from") @db.Date
+  effectiveTo        DateTime?     @map("effective_to") @db.Date
+  customFieldsJson   Json?         @map("custom_fields_json")
+  isActive           Boolean       @default(true) @map("is_active")
+  notes              String?       @db.Text
+  version            Int           @default(1)
+  createdBy          String        @map("created_by") @db.Char(36)
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  lines              BomLine[]
+  costItems          BomCostItem[]
+  workOrders         WorkOrder[]
 
   @@unique([companyId, code])
   @@index([companyId, finishedVariantId])
@@ -4220,14 +4232,19 @@ model BillOfMaterial {
 }
 
 model BomLine {
-  id                 String         @id @default(uuid(7)) @db.Char(36)
-  companyId          String         @map("company_id") @db.Char(36)
-  bomId              String         @map("bom_id") @db.Char(36)
-  componentVariantId String         @map("component_variant_id") @db.Char(36)
-  qtyRequired        Decimal        @map("qty_required") @db.Decimal(19, 4)
-  scrapPercent       Decimal        @default(0) @map("scrap_percent") @db.Decimal(9, 6)
-  notes              String?        @db.Text
-  bom                BillOfMaterial @relation(fields: [bomId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                   String         @id @default(uuid(7)) @db.Char(36)
+  companyId            String         @map("company_id") @db.Char(36)
+  bomId                String         @map("bom_id") @db.Char(36)
+  componentVariantId   String         @map("component_variant_id") @db.Char(36)
+  materialGroupId      String?        @map("material_group_id") @db.Char(36)
+  /// timber | foam | fabric | leather | springs | nails | glue | accessories | other
+  categoryTag          String?        @map("category_tag") @db.VarChar(255)
+  isCustomerSelectable Boolean        @default(false) @map("is_customer_selectable")
+  allowOverride        Boolean        @default(true) @map("allow_override")
+  qtyRequired          Decimal        @map("qty_required") @db.Decimal(19, 4)
+  scrapPercent         Decimal        @default(0) @map("scrap_percent") @db.Decimal(9, 6)
+  notes                String?        @db.Text
+  bom                  BillOfMaterial @relation(fields: [bomId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([bomId, componentVariantId])
   @@index([bomId])
@@ -4251,60 +4268,99 @@ model BomCostItem {
 }
 
 model WorkOrder {
-  id                     String                  @id @default(uuid(7)) @db.Char(36)
-  companyId              String                  @map("company_id") @db.Char(36)
-  branchId               String?                 @map("branch_id") @db.Char(36)
-  workOrderNo            String                  @map("work_order_no") @db.VarChar(255)
-  bomId                  String                  @map("bom_id") @db.Char(36)
-  finishedVariantId      String                  @map("finished_variant_id") @db.Char(36)
-  sourceWarehouseId      String                  @map("source_warehouse_id") @db.Char(36)
-  destinationWarehouseId String                  @map("destination_warehouse_id") @db.Char(36)
-  plannedQty             Decimal                 @map("planned_qty") @db.Decimal(19, 4)
-  producedQty            Decimal                 @default(0) @map("produced_qty") @db.Decimal(19, 4)
-  scrapQty               Decimal                 @default(0) @map("scrap_qty") @db.Decimal(19, 4)
-  /// draft | released | in_progress | completed | cancelled
-  status                 String                  @default("draft") @db.VarChar(255)
-  materialsIssued        Boolean                 @default(false) @map("materials_issued")
+  id                     String                   @id @default(uuid(7)) @db.Char(36)
+  companyId              String                   @map("company_id") @db.Char(36)
+  branchId               String?                  @map("branch_id") @db.Char(36)
+  originBranchId         String?                  @map("origin_branch_id") @db.Char(36)
+  customerId             String?                  @map("customer_id") @db.Char(36)
+  salesOrderId           String?                  @map("sales_order_id") @db.Char(36)
+  salesOrderLineId       String?                  @map("sales_order_line_id") @db.Char(36)
+  workOrderNo            String                   @map("work_order_no") @db.VarChar(255)
+  bomId                  String                   @map("bom_id") @db.Char(36)
+  finishedVariantId      String                   @map("finished_variant_id") @db.Char(36)
+  sourceWarehouseId      String                   @map("source_warehouse_id") @db.Char(36)
+  destinationWarehouseId String                   @map("destination_warehouse_id") @db.Char(36)
+  productConfiguration   String?                  @map("product_configuration") @db.VarChar(255)
+  selectedMaterialsJson  Json?                    @map("selected_materials_json")
+  customDimensionsJson   Json?                    @map("custom_dimensions_json")
+  specialInstructions    String?                  @map("special_instructions") @db.Text
+  requiredDeliveryDate   DateTime?                @map("required_delivery_date") @db.Date
+  /// low | normal | high | urgent
+  priority               String                   @default("normal") @db.VarChar(255)
+  scheduledDate          DateTime?                @map("scheduled_date") @db.Date
+  scheduledEndDate       DateTime?                @map("scheduled_end_date") @db.Date
+  parentWorkOrderId      String?                  @map("parent_work_order_id") @db.Char(36)
+  workflowTemplateId     String?                  @map("workflow_template_id") @db.Char(36)
+  /// draft | pending_approval | approved | rejected
+  approvalStatus         String                   @default("approved") @map("approval_status") @db.VarChar(255)
+  qrCode                 String?                  @map("qr_code") @db.VarChar(255)
+  plannedQty             Decimal                  @map("planned_qty") @db.Decimal(19, 4)
+  producedQty            Decimal                  @default(0) @map("produced_qty") @db.Decimal(19, 4)
+  scrapQty               Decimal                  @default(0) @map("scrap_qty") @db.Decimal(19, 4)
+  /// Configurable status (default 15 statuses: draft, submitted, approved, scheduled, awaiting_materials, ready_for_production, in_progress, partially_completed, on_hold, quality_inspection, rework_required, completed, ready_for_dispatch, dispatched, cancelled)
+  status                 String                   @default("draft") @db.VarChar(255)
+  materialsIssued        Boolean                  @default(false) @map("materials_issued")
   /// percent | fixed
-  marginType             String                  @default("percent") @map("margin_type") @db.VarChar(255)
-  marginValue            Decimal                 @default(0) @map("margin_value") @db.Decimal(19, 4)
-  materialCost           Decimal                 @default(0) @map("material_cost") @db.Decimal(19, 4)
-  additionalCost         Decimal                 @default(0) @map("additional_cost") @db.Decimal(19, 4)
-  totalManufacturingCost Decimal                 @default(0) @map("total_manufacturing_cost") @db.Decimal(19, 4)
-  unitManufacturingCost  Decimal                 @default(0) @map("unit_manufacturing_cost") @db.Decimal(19, 4)
-  unitMargin             Decimal                 @default(0) @map("unit_margin") @db.Decimal(19, 4)
-  unitSellingPrice       Decimal                 @default(0) @map("unit_selling_price") @db.Decimal(19, 4)
-  plannedStartDate       DateTime?               @map("planned_start_date") @db.Date
-  plannedEndDate         DateTime?               @map("planned_end_date") @db.Date
-  startedAt              DateTime?               @map("started_at")
-  completedAt            DateTime?               @map("completed_at")
-  batchNo                String?                 @map("batch_no") @db.VarChar(255)
-  expiryDate             DateTime?               @map("expiry_date") @db.Date
-  notes                  String?                 @db.Text
-  version                Int                     @default(1)
-  createdBy              String                  @map("created_by") @db.Char(36)
-  createdAt              DateTime                @default(now()) @map("created_at")
-  updatedAt              DateTime                @updatedAt @map("updated_at")
-  bom                    BillOfMaterial          @relation(fields: [bomId], references: [id], onUpdate: NoAction)
+  marginType             String                   @default("percent") @map("margin_type") @db.VarChar(255)
+  marginValue            Decimal                  @default(0) @map("margin_value") @db.Decimal(19, 4)
+  materialCost           Decimal                  @default(0) @map("material_cost") @db.Decimal(19, 4)
+  additionalCost         Decimal                  @default(0) @map("additional_cost") @db.Decimal(19, 4)
+  reworkCost             Decimal                  @default(0) @map("rework_cost") @db.Decimal(19, 4)
+  wastageCost            Decimal                  @default(0) @map("wastage_cost") @db.Decimal(19, 4)
+  incentiveCost          Decimal                  @default(0) @map("incentive_cost") @db.Decimal(19, 4)
+  totalManufacturingCost Decimal                  @default(0) @map("total_manufacturing_cost") @db.Decimal(19, 4)
+  unitManufacturingCost  Decimal                  @default(0) @map("unit_manufacturing_cost") @db.Decimal(19, 4)
+  unitMargin             Decimal                  @default(0) @map("unit_margin") @db.Decimal(19, 4)
+  unitSellingPrice       Decimal                  @default(0) @map("unit_selling_price") @db.Decimal(19, 4)
+  plannedStartDate       DateTime?                @map("planned_start_date") @db.Date
+  plannedEndDate         DateTime?                @map("planned_end_date") @db.Date
+  startedAt              DateTime?                @map("started_at")
+  completedAt            DateTime?                @map("completed_at")
+  batchNo                String?                  @map("batch_no") @db.VarChar(255)
+  expiryDate             DateTime?                @map("expiry_date") @db.Date
+  customFieldsJson       Json?                    @map("custom_fields_json")
+  notes                  String?                  @db.Text
+  version                Int                      @default(1)
+  createdBy              String                   @map("created_by") @db.Char(36)
+  createdAt              DateTime                 @default(now()) @map("created_at")
+  updatedAt              DateTime                 @updatedAt @map("updated_at")
+  bom                    BillOfMaterial           @relation(fields: [bomId], references: [id], onUpdate: NoAction)
   materials              WorkOrderMaterial[]
   costs                  WorkOrderCost[]
   transfers              ManufacturingTransfer[]
+  stages                 WorkOrderStage[]
+  statusHistory          WorkOrderStatusHistory[]
+  assignments            WorkOrderAssignment[]
+  progressLogs           WorkOrderProgressLog[]
+  qcInspections          QcInspection[]
+  reworkOrders           ReworkOrder[]
+  finishedGoodsBatches   FinishedGoodsBatch[]
 
   @@unique([companyId, workOrderNo])
   @@index([companyId, status])
+  @@index([companyId, scheduledDate])
+  @@index([companyId, originBranchId])
   @@map("work_orders")
 }
 
 model WorkOrderMaterial {
-  id                 String    @id @default(uuid(7)) @db.Char(36)
-  companyId          String    @map("company_id") @db.Char(36)
-  workOrderId        String    @map("work_order_id") @db.Char(36)
-  componentVariantId String    @map("component_variant_id") @db.Char(36)
-  plannedQty         Decimal   @map("planned_qty") @db.Decimal(19, 4)
-  issuedQty          Decimal   @default(0) @map("issued_qty") @db.Decimal(19, 4)
-  actualUnitCost     Decimal   @default(0) @map("actual_unit_cost") @db.Decimal(19, 4)
-  totalCost          Decimal   @default(0) @map("total_cost") @db.Decimal(19, 4)
-  workOrder          WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                       String    @id @default(uuid(7)) @db.Char(36)
+  companyId                String    @map("company_id") @db.Char(36)
+  workOrderId              String    @map("work_order_id") @db.Char(36)
+  componentVariantId       String    @map("component_variant_id") @db.Char(36)
+  materialGroupId          String?   @map("material_group_id") @db.Char(36)
+  allocatedLotId           String?   @map("allocated_lot_id") @db.Char(36)
+  reservationId            String?   @map("reservation_id") @db.Char(36)
+  substitutedFromVariantId String?   @map("substituted_from_variant_id") @db.Char(36)
+  plannedQty               Decimal   @map("planned_qty") @db.Decimal(19, 4)
+  issuedQty                Decimal   @default(0) @map("issued_qty") @db.Decimal(19, 4)
+  returnedQty              Decimal   @default(0) @map("returned_qty") @db.Decimal(19, 4)
+  wastageQty               Decimal   @default(0) @map("wastage_qty") @db.Decimal(19, 4)
+  shortageQty              Decimal   @default(0) @map("shortage_qty") @db.Decimal(19, 4)
+  actualUnitCost           Decimal   @default(0) @map("actual_unit_cost") @db.Decimal(19, 4)
+  totalCost                Decimal   @default(0) @map("total_cost") @db.Decimal(19, 4)
+  overrideNotes            String?   @map("override_notes") @db.Text
+  workOrder                WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([workOrderId, componentVariantId])
   @@index([workOrderId])
@@ -4369,6 +4425,640 @@ model ManufacturingTransfer {
   @@index([companyId, status])
   @@index([workOrderId])
   @@map("manufacturing_transfers")
+}
+
+// ============================================================================
+// Enterprise Furniture Manufacturing — Phase 1: Material Consolidation, FIFO & Configurable Settings
+// ============================================================================
+
+/// Consolidated raw material group (e.g. "Timber 2x2") grouping multiple supplier-specific ProductVariants.
+model MaterialGroup {
+  id              String                   @id @default(uuid(7)) @db.Char(36)
+  companyId       String                   @map("company_id") @db.Char(36)
+  code            String                   @db.VarChar(255)
+  name            String                   @db.VarChar(255)
+  categoryId      String?                  @map("category_id") @db.Char(36)
+  subcategoryName String?                  @map("subcategory_name") @db.VarChar(255)
+  /// Optional structured dimensions e.g. { "width": 2, "height": 2, "length": 12, "unit": "inch" }
+  dimensionsJson  Json?                    @map("dimensions_json")
+  baseUnitId      String                   @map("base_unit_id") @db.Char(36)
+  /// fifo | weighted_avg
+  valuationMethod String                   @default("fifo") @map("valuation_method") @db.VarChar(255)
+  /// Optional admin grouping/merging rules metadata
+  mergeRuleJson   Json?                    @map("merge_rule_json")
+  isActive        Boolean                  @default(true) @map("is_active")
+  notes           String?                  @db.Text
+  version         Int                      @default(1)
+  createdBy       String                   @map("created_by") @db.Char(36)
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
+  members         MaterialGroupMember[]
+  sourceRules     MaterialConversionRule[] @relation("ConvRuleSourceGroup")
+  targetRules     MaterialConversionRule[] @relation("ConvRuleTargetGroup")
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@index([companyId, categoryId])
+  @@map("material_groups")
+}
+
+/// Maps individual purchased ProductVariants into a consolidated MaterialGroup with unit conversion factor.
+model MaterialGroupMember {
+  id               String        @id @default(uuid(7)) @db.Char(36)
+  companyId        String        @map("company_id") @db.Char(36)
+  materialGroupId  String        @map("material_group_id") @db.Char(36)
+  variantId        String        @map("variant_id") @db.Char(36)
+  /// 1 member variant unit = conversionFactor * group base unit
+  conversionFactor Decimal       @default(1) @map("conversion_factor") @db.Decimal(19, 6)
+  isActive         Boolean       @default(true) @map("is_active")
+  notes            String?       @db.Text
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  materialGroup    MaterialGroup @relation(fields: [materialGroupId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, materialGroupId, variantId])
+  @@index([companyId, variantId])
+  @@map("material_group_members")
+}
+
+/// Admin-defined compatible conversion rules (e.g. Timber 4x2 -> Timber 2x2) with yield & max wastage guardrails.
+model MaterialConversionRule {
+  id              String               @id @default(uuid(7)) @db.Char(36)
+  companyId       String               @map("company_id") @db.Char(36)
+  code            String               @db.VarChar(255)
+  name            String               @db.VarChar(255)
+  sourceGroupId   String?              @map("source_group_id") @db.Char(36)
+  sourceVariantId String?              @map("source_variant_id") @db.Char(36)
+  targetGroupId   String?              @map("target_group_id") @db.Char(36)
+  targetVariantId String?              @map("target_variant_id") @db.Char(36)
+  /// Expected output units per 1 input unit
+  yieldFactor     Decimal              @default(1) @map("yield_factor") @db.Decimal(19, 6)
+  maxWastagePct   Decimal              @default(10) @map("max_wastage_pct") @db.Decimal(9, 6)
+  isActive        Boolean              @default(true) @map("is_active")
+  notes           String?              @db.Text
+  version         Int                  @default(1)
+  createdBy       String               @map("created_by") @db.Char(36)
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
+  sourceGroup     MaterialGroup?       @relation("ConvRuleSourceGroup", fields: [sourceGroupId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  targetGroup     MaterialGroup?       @relation("ConvRuleTargetGroup", fields: [targetGroupId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  conversions     MaterialConversion[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("material_conversion_rules")
+}
+
+/// Physical raw material conversion transaction recording input, output, and wastage via StockLedger.
+model MaterialConversion {
+  id               String                   @id @default(uuid(7)) @db.Char(36)
+  companyId        String                   @map("company_id") @db.Char(36)
+  conversionNo     String                   @map("conversion_no") @db.VarChar(255)
+  warehouseId      String                   @map("warehouse_id") @db.Char(36)
+  ruleId           String?                  @map("rule_id") @db.Char(36)
+  conversionDate   DateTime                 @map("conversion_date") @db.Date
+  /// draft | posted | cancelled
+  status           String                   @default("draft") @db.VarChar(255)
+  totalInputCost   Decimal                  @default(0) @map("total_input_cost") @db.Decimal(19, 4)
+  totalOutputCost  Decimal                  @default(0) @map("total_output_cost") @db.Decimal(19, 4)
+  totalWastageCost Decimal                  @default(0) @map("total_wastage_cost") @db.Decimal(19, 4)
+  notes            String?                  @db.Text
+  version          Int                      @default(1)
+  createdBy        String                   @map("created_by") @db.Char(36)
+  postedAt         DateTime?                @map("posted_at")
+  createdAt        DateTime                 @default(now()) @map("created_at")
+  updatedAt        DateTime                 @updatedAt @map("updated_at")
+  rule             MaterialConversionRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  lines            MaterialConversionLine[]
+
+  @@unique([companyId, conversionNo])
+  @@index([companyId, status])
+  @@index([companyId, warehouseId])
+  @@map("material_conversions")
+}
+
+model MaterialConversionLine {
+  id           String             @id @default(uuid(7)) @db.Char(36)
+  companyId    String             @map("company_id") @db.Char(36)
+  conversionId String             @map("conversion_id") @db.Char(36)
+  /// input | output | wastage
+  direction    String             @db.VarChar(255)
+  variantId    String             @map("variant_id") @db.Char(36)
+  qty          Decimal            @db.Decimal(19, 4)
+  unitCost     Decimal            @default(0) @map("unit_cost") @db.Decimal(19, 4)
+  totalCost    Decimal            @default(0) @map("total_cost") @db.Decimal(19, 4)
+  notes        String?            @db.Text
+  conversion   MaterialConversion @relation(fields: [conversionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([conversionId])
+  @@index([companyId, variantId])
+  @@map("material_conversion_lines")
+}
+
+/// FIFO inventory cost layer & batch/lot traceability record populated on stock receipts.
+model StockFifoLayer {
+  id                String    @id @default(uuid(7)) @db.Char(36)
+  companyId         String    @map("company_id") @db.Char(36)
+  lotNo             String    @map("lot_no") @db.VarChar(255)
+  serialNo          String?   @map("serial_no") @db.VarChar(255)
+  variantId         String    @map("variant_id") @db.Char(36)
+  warehouseId       String    @map("warehouse_id") @db.Char(36)
+  supplierId        String?   @map("supplier_id") @db.Char(36)
+  grnId             String?   @map("grn_id") @db.Char(36)
+  purchaseInvoiceId String?   @map("purchase_invoice_id") @db.Char(36)
+  refType           String    @map("ref_type") @db.VarChar(255)
+  refId             String    @map("ref_id") @db.Char(36)
+  refNo             String?   @map("ref_no") @db.VarChar(255)
+  unitCost          Decimal   @map("unit_cost") @db.Decimal(19, 4)
+  qtyReceived       Decimal   @map("qty_received") @db.Decimal(19, 4)
+  qtyRemaining      Decimal   @map("qty_remaining") @db.Decimal(19, 4)
+  receivedAt        DateTime  @default(now()) @map("received_at")
+  expiryDate        DateTime? @map("expiry_date") @db.Date
+  /// open | depleted | closed
+  status            String    @default("open") @db.VarChar(255)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([companyId, variantId, warehouseId, status, receivedAt])
+  @@index([companyId, lotNo])
+  @@index([companyId, supplierId])
+  @@map("stock_fifo_layers")
+}
+
+/// Admin-configurable manufacturing department (e.g. Timber & Frame, Foam, Cutting, Sewing, Upholstery, Finishing, QC, Packing).
+model MfgDepartment {
+  id                String     @id @default(uuid(7)) @db.Char(36)
+  companyId         String     @map("company_id") @db.Char(36)
+  code              String     @db.VarChar(255)
+  name              String     @db.VarChar(255)
+  description       String?    @db.Text
+  sortOrder         Int        @default(0) @map("sort_order")
+  dailyCapacitySets Decimal    @default(0) @map("daily_capacity_sets") @db.Decimal(19, 4)
+  isActive          Boolean    @default(true) @map("is_active")
+  version           Int        @default(1)
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+  stages            MfgStage[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive, sortOrder])
+  @@map("mfg_departments")
+}
+
+/// Admin-configurable production stage belonging to a manufacturing department.
+model MfgStage {
+  id                     String                     @id @default(uuid(7)) @db.Char(36)
+  companyId              String                     @map("company_id") @db.Char(36)
+  departmentId           String                     @map("department_id") @db.Char(36)
+  code                   String                     @db.VarChar(255)
+  name                   String                     @db.VarChar(255)
+  description            String?                    @db.Text
+  defaultDurationMinutes Int                        @default(60) @map("default_duration_minutes")
+  requiresQc             Boolean                    @default(false) @map("requires_qc")
+  sortOrder              Int                        @default(0) @map("sort_order")
+  isActive               Boolean                    @default(true) @map("is_active")
+  version                Int                        @default(1)
+  createdAt              DateTime                   @default(now()) @map("created_at")
+  updatedAt              DateTime                   @updatedAt @map("updated_at")
+  department             MfgDepartment              @relation(fields: [departmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  templateStages         MfgWorkflowTemplateStage[]
+
+  @@unique([companyId, code])
+  @@index([companyId, departmentId, sortOrder])
+  @@map("mfg_stages")
+}
+
+/// Configurable product manufacturing routing template supporting sequential & parallel stages.
+model MfgWorkflowTemplate {
+  id                String                     @id @default(uuid(7)) @db.Char(36)
+  companyId         String                     @map("company_id") @db.Char(36)
+  code              String                     @db.VarChar(255)
+  name              String                     @db.VarChar(255)
+  description       String?                    @db.Text
+  productCategoryId String?                    @map("product_category_id") @db.Char(36)
+  isDefault         Boolean                    @default(false) @map("is_default")
+  isActive          Boolean                    @default(true) @map("is_active")
+  version           Int                        @default(1)
+  createdAt         DateTime                   @default(now()) @map("created_at")
+  updatedAt         DateTime                   @updatedAt @map("updated_at")
+  stages            MfgWorkflowTemplateStage[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("mfg_workflow_templates")
+}
+
+model MfgWorkflowTemplateStage {
+  id                    String              @id @default(uuid(7)) @db.Char(36)
+  companyId             String              @map("company_id") @db.Char(36)
+  templateId            String              @map("template_id") @db.Char(36)
+  stageId               String              @map("stage_id") @db.Char(36)
+  sequenceOrder         Int                 @default(0) @map("sequence_order")
+  /// JSON array of MfgStage IDs that must complete before this stage can start (empty = can run in parallel at start)
+  dependsOnStageIdsJson Json?               @map("depends_on_stage_ids_json")
+  targetQtyMultiplier   Decimal             @default(1) @map("target_qty_multiplier") @db.Decimal(9, 4)
+  estimatedMinutes      Int                 @default(60) @map("estimated_minutes")
+  template              MfgWorkflowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  stage                 MfgStage            @relation(fields: [stageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, templateId, stageId])
+  @@index([templateId, sequenceOrder])
+  @@map("mfg_workflow_template_stages")
+}
+
+/// Admin-configurable manufacturing order status catalog and allowed transitions.
+model MfgStatusConfig {
+  id                   String   @id @default(uuid(7)) @db.Char(36)
+  companyId            String   @map("company_id") @db.Char(36)
+  code                 String   @db.VarChar(255)
+  label                String   @db.VarChar(255)
+  /// neutral | info | success | warning | danger
+  colorTone            String   @default("neutral") @map("color_tone") @db.VarChar(255)
+  sortOrder            Int      @default(0) @map("sort_order")
+  /// JSON array of allowed next status codes
+  allowedNextCodesJson Json?    @map("allowed_next_codes_json")
+  isTerminal           Boolean  @default(false) @map("is_terminal")
+  isSystem             Boolean  @default(false) @map("is_system")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, code])
+  @@index([companyId, sortOrder])
+  @@map("mfg_status_configs")
+}
+
+/// Admin-configurable custom fields for manufacturing entities (work_order | bom | material_group).
+model MfgCustomField {
+  id          String   @id @default(uuid(7)) @db.Char(36)
+  companyId   String   @map("company_id") @db.Char(36)
+  /// work_order | bom | material_group
+  entityType  String   @map("entity_type") @db.VarChar(255)
+  fieldKey    String   @map("field_key") @db.VarChar(255)
+  label       String   @db.VarChar(255)
+  /// text | number | decimal | date | select | boolean
+  fieldType   String   @default("text") @map("field_type") @db.VarChar(255)
+  optionsJson Json?    @map("options_json")
+  isRequired  Boolean  @default(false) @map("is_required")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, entityType, fieldKey])
+  @@index([companyId, entityType, sortOrder])
+  @@map("mfg_custom_fields")
+}
+
+/// Effective-dated configuration version & audit snapshot for Manufacturing Settings.
+model MfgConfigVersion {
+  id            String   @id @default(uuid(7)) @db.Char(36)
+  companyId     String   @map("company_id") @db.Char(36)
+  entityType    String   @map("entity_type") @db.VarChar(255)
+  entityId      String   @map("entity_id") @db.Char(36)
+  versionNumber Int      @map("version_number")
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  snapshotJson  Json     @map("snapshot_json")
+  changedBy     String   @map("changed_by") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([companyId, entityType, entityId, versionNumber])
+  @@map("mfg_config_versions")
+}
+
+// ============================================================================
+// Enterprise Furniture Manufacturing — Phases 2-6: Stages, Planning, Teams,
+// Shop Floor, QC/Rework, Finished Goods Batches, Targets & Payroll Incentives
+// ============================================================================
+
+model WorkOrderStatusHistory {
+  id               String    @id @default(uuid(7)) @db.Char(36)
+  companyId        String    @map("company_id") @db.Char(36)
+  workOrderId      String    @map("work_order_id") @db.Char(36)
+  workOrderStageId String?   @map("work_order_stage_id") @db.Char(36)
+  fromStatus       String?   @map("from_status") @db.VarChar(255)
+  toStatus         String    @map("to_status") @db.VarChar(255)
+  changedBy        String    @map("changed_by") @db.Char(36)
+  comment          String?   @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at")
+  workOrder        WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, workOrderId, createdAt])
+  @@map("work_order_status_history")
+}
+
+model WorkOrderStage {
+  id                 String                 @id @default(uuid(7)) @db.Char(36)
+  companyId          String                 @map("company_id") @db.Char(36)
+  workOrderId        String                 @map("work_order_id") @db.Char(36)
+  stageId            String                 @map("stage_id") @db.Char(36)
+  departmentId       String                 @map("department_id") @db.Char(36)
+  sequenceOrder      Int                    @default(0) @map("sequence_order")
+  dependsOnIdsJson   Json?                  @map("depends_on_ids_json")
+  /// pending | ready | in_progress | paused | qc_pending | rework | completed | cancelled
+  status             String                 @default("pending") @db.VarChar(255)
+  targetQty          Decimal                @default(1) @map("target_qty") @db.Decimal(19, 4)
+  completedQty       Decimal                @default(0) @map("completed_qty") @db.Decimal(19, 4)
+  approvedQty        Decimal                @default(0) @map("approved_qty") @db.Decimal(19, 4)
+  rejectedQty        Decimal                @default(0) @map("rejected_qty") @db.Decimal(19, 4)
+  plannedStart       DateTime?              @map("planned_start")
+  plannedEnd         DateTime?              @map("planned_end")
+  startedAt          DateTime?              @map("started_at")
+  completedAt        DateTime?              @map("completed_at")
+  pausedAt           DateTime?              @map("paused_at")
+  totalPausedSeconds Int                    @default(0) @map("total_paused_seconds")
+  version            Int                    @default(1)
+  createdAt          DateTime               @default(now()) @map("created_at")
+  updatedAt          DateTime               @updatedAt @map("updated_at")
+  workOrder          WorkOrder              @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  assignments        WorkOrderAssignment[]
+  progressLogs       WorkOrderProgressLog[]
+
+  @@index([companyId, workOrderId, sequenceOrder])
+  @@index([companyId, departmentId, status])
+  @@map("work_order_stages")
+}
+
+model MfgCapacityCalendar {
+  id           String   @id @default(uuid(7)) @db.Char(36)
+  companyId    String   @map("company_id") @db.Char(36)
+  departmentId String?  @map("department_id") @db.Char(36)
+  date         DateTime @db.Date
+  maxSets      Decimal  @default(10) @map("max_sets") @db.Decimal(19, 4)
+  maxHours     Decimal  @default(80) @map("max_hours") @db.Decimal(19, 4)
+  notes        String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([companyId, date, departmentId])
+  @@map("mfg_capacity_calendar")
+}
+
+model MfgTeam {
+  id               String          @id @default(uuid(7)) @db.Char(36)
+  companyId        String          @map("company_id") @db.Char(36)
+  departmentId     String          @map("department_id") @db.Char(36)
+  code             String          @db.VarChar(255)
+  name             String          @db.VarChar(255)
+  leaderEmployeeId String?         @map("leader_employee_id") @db.Char(36)
+  isActive         Boolean         @default(true) @map("is_active")
+  version          Int             @default(1)
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+  members          MfgTeamMember[]
+
+  @@unique([companyId, code])
+  @@index([companyId, departmentId, isActive])
+  @@map("mfg_teams")
+}
+
+model MfgTeamMember {
+  id          String   @id @default(uuid(7)) @db.Char(36)
+  companyId   String   @map("company_id") @db.Char(36)
+  teamId      String   @map("team_id") @db.Char(36)
+  employeeId  String   @map("employee_id") @db.Char(36)
+  shareWeight Decimal  @default(1) @map("share_weight") @db.Decimal(9, 4)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  team        MfgTeam  @relation(fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, teamId, employeeId])
+  @@index([companyId, employeeId])
+  @@map("mfg_team_members")
+}
+
+model WorkOrderAssignment {
+  id               String         @id @default(uuid(7)) @db.Char(36)
+  companyId        String         @map("company_id") @db.Char(36)
+  workOrderId      String         @map("work_order_id") @db.Char(36)
+  workOrderStageId String         @map("work_order_stage_id") @db.Char(36)
+  assignedDate     DateTime       @map("assigned_date") @db.Date
+  employeeId       String?        @map("employee_id") @db.Char(36)
+  teamId           String?        @map("team_id") @db.Char(36)
+  targetQty        Decimal        @default(1) @map("target_qty") @db.Decimal(19, 4)
+  setEquivalent    Decimal        @default(1) @map("set_equivalent") @db.Decimal(9, 4)
+  completedQty     Decimal        @default(0) @map("completed_qty") @db.Decimal(19, 4)
+  /// assigned | in_progress | completed | reassigned
+  status           String         @default("assigned") @db.VarChar(255)
+  assignedBy       String         @map("assigned_by") @db.Char(36)
+  notes            String?        @db.Text
+  version          Int            @default(1)
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  workOrder        WorkOrder      @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  workOrderStage   WorkOrderStage @relation(fields: [workOrderStageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, assignedDate, employeeId])
+  @@index([companyId, workOrderId, workOrderStageId])
+  @@map("work_order_assignments")
+}
+
+model WorkOrderProgressLog {
+  id               String         @id @default(uuid(7)) @db.Char(36)
+  companyId        String         @map("company_id") @db.Char(36)
+  workOrderId      String         @map("work_order_id") @db.Char(36)
+  workOrderStageId String         @map("work_order_stage_id") @db.Char(36)
+  assignmentId     String?        @map("assignment_id") @db.Char(36)
+  /// start | pause | resume | output | material_request | shortage | wastage | defect | transfer_next
+  eventType        String         @map("event_type") @db.VarChar(255)
+  qty              Decimal        @default(0) @db.Decimal(19, 4)
+  durationSeconds  Int            @default(0) @map("duration_seconds")
+  notes            String?        @db.Text
+  loggedBy         String         @map("logged_by") @db.Char(36)
+  createdAt        DateTime       @default(now()) @map("created_at")
+  workOrder        WorkOrder      @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  workOrderStage   WorkOrderStage @relation(fields: [workOrderStageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, workOrderId, createdAt])
+  @@map("work_order_progress_logs")
+}
+
+model QcChecklistTemplate {
+  id                String   @id @default(uuid(7)) @db.Char(36)
+  companyId         String   @map("company_id") @db.Char(36)
+  code              String   @db.VarChar(255)
+  name              String   @db.VarChar(255)
+  productCategoryId String?  @map("product_category_id") @db.Char(36)
+  stageId           String?  @map("stage_id") @db.Char(36)
+  itemsJson         Json     @map("items_json")
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("qc_checklist_templates")
+}
+
+model QcInspection {
+  id                   String        @id @default(uuid(7)) @db.Char(36)
+  companyId            String        @map("company_id") @db.Char(36)
+  inspectionNo         String        @map("inspection_no") @db.VarChar(255)
+  workOrderId          String        @map("work_order_id") @db.Char(36)
+  workOrderStageId     String?       @map("work_order_stage_id") @db.Char(36)
+  templateId           String?       @map("template_id") @db.Char(36)
+  inspectorId          String        @map("inspector_id") @db.Char(36)
+  inspectedQty         Decimal       @map("inspected_qty") @db.Decimal(19, 4)
+  acceptedQty          Decimal       @default(0) @map("accepted_qty") @db.Decimal(19, 4)
+  rejectedQty          Decimal       @default(0) @map("rejected_qty") @db.Decimal(19, 4)
+  /// pending | passed | partial | failed
+  outcome              String        @default("pending") @db.VarChar(255)
+  checklistResultsJson Json?         @map("checklist_results_json")
+  defectCategory       String?       @map("defect_category") @db.VarChar(255)
+  defectNotes          String?       @map("defect_notes") @db.Text
+  approvedAt           DateTime?     @map("approved_at")
+  version              Int           @default(1)
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+  workOrder            WorkOrder     @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reworkOrders         ReworkOrder[]
+
+  @@unique([companyId, inspectionNo])
+  @@index([companyId, workOrderId])
+  @@map("qc_inspections")
+}
+
+model ReworkOrder {
+  id                      String       @id @default(uuid(7)) @db.Char(36)
+  companyId               String       @map("company_id") @db.Char(36)
+  reworkNo                String       @map("rework_no") @db.VarChar(255)
+  qcInspectionId          String       @map("qc_inspection_id") @db.Char(36)
+  workOrderId             String       @map("work_order_id") @db.Char(36)
+  workOrderStageId        String?      @map("work_order_stage_id") @db.Char(36)
+  responsibleDepartmentId String?      @map("responsible_department_id") @db.Char(36)
+  responsibleEmployeeId   String?      @map("responsible_employee_id") @db.Char(36)
+  qty                     Decimal      @db.Decimal(19, 4)
+  additionalMaterialCost  Decimal      @default(0) @map("additional_material_cost") @db.Decimal(19, 4)
+  additionalLaborCost     Decimal      @default(0) @map("additional_labor_cost") @db.Decimal(19, 4)
+  totalReworkCost         Decimal      @default(0) @map("total_rework_cost") @db.Decimal(19, 4)
+  /// open | in_progress | completed | cancelled
+  status                  String       @default("open") @db.VarChar(255)
+  notes                   String?      @db.Text
+  completedAt             DateTime?    @map("completed_at")
+  version                 Int          @default(1)
+  createdAt               DateTime     @default(now()) @map("created_at")
+  updatedAt               DateTime     @updatedAt @map("updated_at")
+  qcInspection            QcInspection @relation(fields: [qcInspectionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  workOrder               WorkOrder    @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, reworkNo])
+  @@index([companyId, workOrderId, status])
+  @@map("rework_orders")
+}
+
+model FinishedGoodsBatch {
+  id              String    @id @default(uuid(7)) @db.Char(36)
+  companyId       String    @map("company_id") @db.Char(36)
+  serialOrBatchNo String    @map("serial_or_batch_no") @db.VarChar(255)
+  workOrderId     String    @map("work_order_id") @db.Char(36)
+  variantId       String    @map("variant_id") @db.Char(36)
+  warehouseId     String    @map("warehouse_id") @db.Char(36)
+  salesOrderId    String?   @map("sales_order_id") @db.Char(36)
+  qcInspectionId  String?   @map("qc_inspection_id") @db.Char(36)
+  qty             Decimal   @db.Decimal(19, 4)
+  unitCost        Decimal   @default(0) @map("unit_cost") @db.Decimal(19, 4)
+  /// in_stock | reserved | transferred | dispatched | delivered
+  dispatchStatus  String    @default("in_stock") @map("dispatch_status") @db.VarChar(255)
+  /// branch_transfer | direct_customer
+  deliveryType    String    @default("branch_transfer") @map("delivery_type") @db.VarChar(255)
+  dispatchedAt    DateTime? @map("dispatched_at")
+  deliveredAt     DateTime? @map("delivered_at")
+  notes           String?   @db.Text
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  workOrder       WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, serialOrBatchNo])
+  @@index([companyId, workOrderId])
+  @@index([companyId, dispatchStatus])
+  @@map("finished_goods_batches")
+}
+
+model MfgTargetRule {
+  id                    String             @id @default(uuid(7)) @db.Char(36)
+  companyId             String             @map("company_id") @db.Char(36)
+  code                  String             @db.VarChar(255)
+  name                  String             @db.VarChar(255)
+  effectiveFrom         DateTime           @map("effective_from") @db.Date
+  effectiveTo           DateTime?          @map("effective_to") @db.Date
+  employeeId            String?            @map("employee_id") @db.Char(36)
+  teamId                String?            @map("team_id") @db.Char(36)
+  departmentId          String?            @map("department_id") @db.Char(36)
+  productId             String?            @map("product_id") @db.Char(36)
+  variantId             String?            @map("variant_id") @db.Char(36)
+  productConfiguration  String?            @map("product_configuration") @db.VarChar(255)
+  stageId               String?            @map("stage_id") @db.Char(36)
+  /// progressive_slab | piece_rate | fixed_bonus
+  ruleType              String             @default("progressive_slab") @map("rule_type") @db.VarChar(255)
+  setEquivalentFactor   Decimal            @default(1) @map("set_equivalent_factor") @db.Decimal(9, 4)
+  /// pro_rata | threshold_only | none
+  partialCompletionRule String             @default("pro_rata") @map("partial_completion_rule") @db.VarChar(255)
+  partialThresholdPct   Decimal            @default(50) @map("partial_threshold_pct") @db.Decimal(9, 4)
+  /// equal | by_weight | leader_bonus
+  teamSplitMethod       String             @default("equal") @map("team_split_method") @db.VarChar(255)
+  requireQcApproval     Boolean            @default(true) @map("require_qc_approval")
+  complexityMultiplier  Decimal            @default(1) @map("complexity_multiplier") @db.Decimal(9, 4)
+  currency              String             @default("LKR") @db.VarChar(16)
+  isActive              Boolean            @default(true) @map("is_active")
+  version               Int                @default(1)
+  createdBy             String             @map("created_by") @db.Char(36)
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+  slabs                 MfgIncentiveSlab[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive, effectiveFrom])
+  @@map("mfg_target_rules")
+}
+
+model MfgIncentiveSlab {
+  id              String        @id @default(uuid(7)) @db.Char(36)
+  companyId       String        @map("company_id") @db.Char(36)
+  targetRuleId    String        @map("target_rule_id") @db.Char(36)
+  slabOrder       Int           @default(1) @map("slab_order")
+  fromSet         Decimal       @map("from_set") @db.Decimal(9, 4)
+  toSet           Decimal?      @map("to_set") @db.Decimal(9, 4)
+  incentivePerSet Decimal       @map("incentive_per_set") @db.Decimal(19, 4)
+  targetRule      MfgTargetRule @relation(fields: [targetRuleId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([targetRuleId, slabOrder])
+  @@map("mfg_incentive_slabs")
+}
+
+model MfgIncentiveEntry {
+  id               String    @id @default(uuid(7)) @db.Char(36)
+  companyId        String    @map("company_id") @db.Char(36)
+  entryNo          String    @map("entry_no") @db.VarChar(255)
+  workDate         DateTime  @map("work_date") @db.Date
+  employeeId       String    @map("employee_id") @db.Char(36)
+  workOrderId      String    @map("work_order_id") @db.Char(36)
+  workOrderStageId String    @map("work_order_stage_id") @db.Char(36)
+  assignmentId     String?   @map("assignment_id") @db.Char(36)
+  targetRuleId     String?   @map("target_rule_id") @db.Char(36)
+  setsCompleted    Decimal   @map("sets_completed") @db.Decimal(19, 4)
+  qcApprovedQty    Decimal   @default(0) @map("qc_approved_qty") @db.Decimal(19, 4)
+  grossIncentive   Decimal   @map("gross_incentive") @db.Decimal(19, 4)
+  adjustmentAmount Decimal   @default(0) @map("adjustment_amount") @db.Decimal(19, 4)
+  adjustmentReason String?   @map("adjustment_reason") @db.Text
+  netIncentive     Decimal   @map("net_incentive") @db.Decimal(19, 4)
+  currency         String    @default("LKR") @db.VarChar(16)
+  /// pending_qc | approved | rejected | posted_to_payroll
+  status           String    @default("pending_qc") @db.VarChar(255)
+  approvedBy       String?   @map("approved_by") @db.Char(36)
+  approvedAt       DateTime? @map("approved_at")
+  payrollRunId     String?   @map("payroll_run_id") @db.Char(36)
+  payrollItemId    String?   @map("payroll_item_id") @db.Char(36)
+  dedupeKey        String    @map("dedupe_key") @db.VarChar(255)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@unique([companyId, entryNo])
+  @@unique([companyId, dedupeKey])
+  @@index([companyId, employeeId, workDate])
+  @@index([companyId, status, workDate])
+  @@map("mfg_incentive_entries")
 }
 
 /// Row-lock slots used as transaction-scoped named mutexes (see src/database/advisory-lock.ts).

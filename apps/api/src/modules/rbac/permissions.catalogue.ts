@@ -97,7 +97,23 @@ export const PERMISSIONS = {
   // --- manufacturing ---
   'manufacturing.view': 'View bills of materials, work orders, costs and production transfers',
   'manufacturing.bom.manage': 'Create and manage bills of materials, cost items and margins',
+  'manufacturing.bom.approve': 'Approve bill of materials versions for production',
+  'manufacturing.orders.create': 'Submit branch manufacturing orders to the factory',
   'manufacturing.orders.manage': 'Create, release, complete work orders and transfer finished goods across warehouses and branches',
+  'manufacturing.orders.approve': 'Approve or reject branch manufacturing orders',
+  'manufacturing.schedule.manage': 'Schedule production orders, manage factory capacity, split/batch orders',
+  'manufacturing.materials.manage': 'Configure material groups, conversion rules, physical conversions and FIFO store issuing',
+  'manufacturing.assignments.manage': 'Manage production teams and assign employees to orders and stages',
+  'manufacturing.shopfloor.execute': 'Execute production stages, log output, report shortages, wastage and defects',
+  'manufacturing.qc.inspect': 'Perform quality control inspections and approve or reject finished items',
+  'manufacturing.rework.manage': 'Create and manage rework orders and track defect responsibility',
+  'manufacturing.targets.manage': 'Configure employee production targets, set-equivalents and progressive incentive slabs',
+  'manufacturing.incentives.approve': 'Review, adjust and approve employee production incentives for payroll',
+  'manufacturing.costing.view': 'View estimated vs actual manufacturing costing reports',
+  'manufacturing.reports.view': 'View manufacturing and production analytics reports',
+  'manufacturing.reports.export': 'Export manufacturing reports to Excel, PDF and CSV',
+  'manufacturing.transfers.manage': 'Manage factory-to-branch finished goods transfers and customer dispatches',
+  'manufacturing.settings.manage': 'Configure manufacturing departments, stages, workflow templates, statuses and custom fields',
   // procurement
   'procurement.view': 'View suppliers, requisitions, RFQs, POs, GRNs and supplier invoices',
   'procurement.suppliers.manage': 'Manage suppliers',
@@ -151,25 +167,59 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
     'employees.view', 'employees.create', 'employees.update', 'attendance.view', 'attendance.manage',
     'leave.view', 'leave.manage', 'recruitment.manage', 'recruitment.view', 'recruitment.interview',
     'performance.view', 'performance.participate', 'training.view', 'training.manage', 'ess.access', 'reports.view',
+    'manufacturing.view', 'manufacturing.incentives.approve', 'manufacturing.reports.view',
   ],
   'Finance Manager': [
     ...withPrefix('accounting.'), 'payroll.view', 'crm.customers.view', 'inventory.view',
+    'manufacturing.view', 'manufacturing.costing.view', 'manufacturing.reports.view', 'manufacturing.reports.export',
     'ess.access', 'reports.view', 'reports.export',
   ],
   Accountant: [
     'accounting.accounts.manage', 'accounting.journals.create', 'accounting.journals.post',
     'accounting.invoices.manage', 'accounting.payments.manage', 'accounting.bank.manage', 'accounting.reports.view',
+    'manufacturing.view', 'manufacturing.costing.view', 'manufacturing.reports.view',
     'ess.access', 'reports.view',
   ],
   'Sales Manager': [
-    ...withPrefix('crm.', 'sales.', 'pos.'), 'inventory.view', 'ess.access', 'reports.view', 'reports.export',
+    ...withPrefix('crm.', 'sales.', 'pos.'), 'inventory.view',
+    'manufacturing.view', 'manufacturing.orders.create', 'manufacturing.reports.view',
+    'ess.access', 'reports.view', 'reports.export',
   ],
   'Sales Representative': [
     'crm.leads.view', 'crm.leads.create', 'crm.leads.update', 'crm.leads.convert', 'crm.customers.view',
     'crm.customers.create', 'crm.opportunities.manage', 'sales.quotes.manage', 'sales.orders.manage',
-    'inventory.view', 'ess.access',
+    'inventory.view', 'manufacturing.view', 'manufacturing.orders.create', 'ess.access',
     // --- crm ---
     'crm.opportunities.view', 'crm.activities.manage', 'crm.support.view', 'crm.support.manage', 'crm.campaigns.view', 'crm.dashboard.view',
+  ],
+  'Branch Manager': [
+    ...withPrefix('crm.', 'sales.', 'pos.'), 'inventory.view', 'inventory.transfer',
+    'manufacturing.view', 'manufacturing.orders.create', 'manufacturing.transfers.manage', 'manufacturing.reports.view',
+    'employees.view', 'attendance.view', 'leave.approve', 'ess.access', 'reports.view', 'reports.export',
+  ],
+  'Factory Manager': [
+    ...withPrefix('manufacturing.'), 'inventory.view', 'inventory.transfer', 'employees.view', 'attendance.view',
+    'documents.view', 'documents.upload', 'ess.access', 'reports.view', 'reports.export',
+  ],
+  'Production Manager': [
+    'manufacturing.view', 'manufacturing.bom.manage', 'manufacturing.orders.create', 'manufacturing.orders.manage',
+    'manufacturing.orders.approve', 'manufacturing.schedule.manage', 'manufacturing.assignments.manage',
+    'manufacturing.shopfloor.execute', 'manufacturing.rework.manage', 'manufacturing.costing.view',
+    'manufacturing.reports.view', 'manufacturing.reports.export', 'manufacturing.transfers.manage',
+    'inventory.view', 'employees.view', 'documents.view', 'documents.upload', 'ess.access', 'reports.view',
+  ],
+  'Department Supervisor': [
+    'manufacturing.view', 'manufacturing.assignments.manage', 'manufacturing.shopfloor.execute',
+    'manufacturing.rework.manage', 'manufacturing.reports.view',
+    'inventory.view', 'employees.view', 'ess.access',
+  ],
+  Storekeeper: [
+    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'procurement.grn.manage',
+    'manufacturing.view', 'manufacturing.materials.manage', 'manufacturing.transfers.manage', 'ess.access',
+  ],
+  'Quality Inspector': [
+    'manufacturing.view', 'manufacturing.qc.inspect', 'manufacturing.rework.manage', 'manufacturing.reports.view',
+    'documents.view', 'documents.upload', 'ess.access',
   ],
   Cashier: [
     'pos.sales.create', 'pos.refunds.request', 'pos.shifts.manage', 'crm.customers.view',
@@ -179,13 +229,17 @@ export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
     ...withPrefix('inventory.', 'manufacturing.'), 'procurement.grn.manage', 'ess.access', 'reports.view',
   ],
   'Warehouse Officer': [
-    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'manufacturing.view', 'manufacturing.orders.manage', 'procurement.grn.manage', 'ess.access',
+    'inventory.view', 'inventory.transfer', 'inventory.adjust', 'manufacturing.view', 'manufacturing.orders.manage',
+    'manufacturing.materials.manage', 'manufacturing.transfers.manage', 'procurement.grn.manage', 'ess.access',
   ],
   'Procurement Manager': [
-    ...withPrefix('procurement.'), 'inventory.view', 'ess.access', 'reports.view',
+    ...withPrefix('procurement.'), 'inventory.view', 'manufacturing.view', 'ess.access', 'reports.view',
   ],
   'Project Manager': [
     ...withPrefix('projects.'), 'employees.view', 'ess.access', 'reports.view',
   ],
-  Employee: ['ess.access', 'leave.apply', 'projects.timesheets.submit', 'recruitment.interview', 'performance.participate'],
+  Employee: [
+    'ess.access', 'leave.apply', 'projects.timesheets.submit', 'recruitment.interview', 'performance.participate',
+    'manufacturing.view', 'manufacturing.shopfloor.execute',
+  ],
 };

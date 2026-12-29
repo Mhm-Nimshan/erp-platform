@@ -14,7 +14,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useBranchChoices } from '@/lib/queries';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize } from '@/lib/utils';
 import {
   MEMBER_ROLES,
   PROJECT_STATUSES,
@@ -540,7 +540,7 @@ export function ProjectsTab() {
                           <Badge tone={m.role === 'lead' ? 'info' : 'neutral'}>{humanize(m.role)}</Badge>
                           <p className="text-xs text-muted-foreground">
                             Allocation: {formatDecimal(m.allocationPct)}%
-                            {m.costRate ? ` · Rate override: ${formatDecimal(m.costRate)}/hr` : ''}
+                            {m.costRate ? ` · Rate override: ${formatMoney(m.costRate)}/hr` : ''}
                           </p>
                         </div>
                         {canManage ? (
@@ -645,17 +645,17 @@ export function ProjectsTab() {
                     <div className="rounded-md border border-border p-3">
                       <p className="text-xs text-muted-foreground">Total Budget vs Actual</p>
                       <p className="font-mono text-base font-semibold">
-                        {formatDecimal(costReport.data.budget.actual)} / {formatDecimal(costReport.data.budget.total)}
+                        {formatMoney(costReport.data.budget.actual)} / {formatMoney(costReport.data.budget.total)}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        Variance: {formatDecimal(costReport.data.budget.variance)}
+                        Variance: {formatMoney(costReport.data.budget.variance)}
                         {costReport.data.budget.burnPct ? ` (${costReport.data.budget.burnPct}% burn)` : ''}
                       </p>
                     </div>
                     <div className="rounded-md border border-border p-3">
                       <p className="text-xs text-muted-foreground">Labour vs Expenses</p>
-                      <p className="font-mono text-sm">Labour: {formatDecimal(costReport.data.budget.labourCost)}</p>
-                      <p className="font-mono text-sm">Expenses: {formatDecimal(costReport.data.budget.expenseCost)}</p>
+                      <p className="font-mono text-sm">Labour: {formatMoney(costReport.data.budget.labourCost)}</p>
+                      <p className="font-mono text-sm">Expenses: {formatMoney(costReport.data.budget.expenseCost)}</p>
                     </div>
                     <div className="rounded-md border border-border p-3">
                       <p className="text-xs text-muted-foreground">Logged Hours</p>
@@ -681,10 +681,10 @@ export function ProjectsTab() {
                         {costReport.data.budget.byCategory.map((c) => (
                           <tr key={c.category} className="border-b border-border last:border-0">
                             <td className="px-2.5 py-2 font-medium">{humanize(c.category)}</td>
-                            <td className="px-2.5 py-2 font-mono">{formatDecimal(c.budget)}</td>
-                            <td className="px-2.5 py-2 font-mono">{formatDecimal(c.actual)}</td>
+                            <td className="px-2.5 py-2 font-mono">{formatMoney(c.budget)}</td>
+                            <td className="px-2.5 py-2 font-mono">{formatMoney(c.actual)}</td>
                             <td className={`px-2.5 py-2 font-mono ${c.variance.startsWith('-') ? 'text-destructive' : 'text-success'}`}>
-                              {formatDecimal(c.variance)}
+                              {formatMoney(c.variance)}
                             </td>
                             <td className="px-2.5 py-2 font-mono">{c.burnPct ? `${c.burnPct}%` : '-'}</td>
                           </tr>

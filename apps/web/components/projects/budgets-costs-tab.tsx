@@ -12,7 +12,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   BUDGET_CATEGORIES,
   EXPENSE_CATEGORIES,
@@ -188,7 +188,7 @@ export function BudgetsCostsTab() {
         </div>
       ),
     },
-    { key: 'amount', header: 'Amount', sortKey: 'amount', cell: (e) => <span className="font-mono">{formatDecimal(e.amount)}</span> },
+    { key: 'amount', header: 'Amount', sortKey: 'amount', cell: (e) => <span className="font-mono">{formatMoney(e.amount)}</span> },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (e) => <StatusBadge status={e.status} /> },
     {
       key: 'actions',
@@ -205,7 +205,7 @@ export function BudgetsCostsTab() {
 
   const rateColumns: Column<ProjectCostRate>[] = [
     { key: 'emp', header: 'Employee', cell: (r) => r.employee ? `${r.employee.employeeNo} — ${r.employee.fullName}` : '-' },
-    { key: 'rate', header: 'Hourly rate', sortKey: 'hourlyRate', cell: (r) => <span className="font-mono font-medium">{formatDecimal(r.hourlyRate)} / hr</span> },
+    { key: 'rate', header: 'Hourly rate', sortKey: 'hourlyRate', cell: (r) => <span className="font-mono font-medium">{formatMoney(r.hourlyRate)} / hr</span> },
     { key: 'from', header: 'Effective from', sortKey: 'effectiveFrom', cell: (r) => formatDate(r.effectiveFrom) },
     {
       key: 'actions',
@@ -252,7 +252,7 @@ export function BudgetsCostsTab() {
             <div>
               <CardTitle>Project Budget Lines</CardTitle>
               <CardDescription>
-                Total allocated budget: <strong className="font-mono">{formatDecimal(budgetLines.data?.totalBudget ?? '0')}</strong>
+                Total allocated budget: <strong className="font-mono">{formatMoney(budgetLines.data?.totalBudget ?? '0')}</strong>
               </CardDescription>
             </div>
           </CardHeader>
@@ -265,7 +265,7 @@ export function BudgetsCostsTab() {
                   <div key={b.id} className="flex items-center justify-between p-2.5 text-sm">
                     <span className="font-medium">{humanize(b.category)}</span>
                     <div className="flex items-center gap-3">
-                      <span className="font-mono">{formatDecimal(b.amount)}</span>
+                      <span className="font-mono">{formatMoney(b.amount)}</span>
                       {canManage ? (
                         <Button variant="ghost" size="sm" aria-label={`Delete ${b.category} budget`} onClick={() => deleteBudget.mutate(b.category)}>
                           <Trash2 className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
