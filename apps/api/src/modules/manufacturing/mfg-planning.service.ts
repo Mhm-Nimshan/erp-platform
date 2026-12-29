@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { RequestContext, toTenant } from '../../common/auth/request-context';
 import { auditEntry, RequestMetadata } from '../../common/auth/request-meta';
 import { BusinessRuleException } from '../../common/errors/business.exception';
