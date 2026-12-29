@@ -13,7 +13,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDateTime, formatDecimal } from '@/lib/utils';
+import { formatDate, formatDateTime, formatMoney } from '@/lib/utils';
 import type { ActivityType, CampaignChannel, CampaignStatus, CrmActivity, CrmCampaign, CrmCustomerBrief } from './types';
 
 const CAMPAIGN_TRANSITIONS: Record<CampaignStatus, CampaignStatus[]> = {
@@ -351,8 +351,8 @@ export function ActivitiesCampaignsTab() {
       className: 'text-right',
       cell: (c) => (
         <div className="font-mono text-xs">
-          <p>{formatDecimal(c.budget)}</p>
-          <p className="text-muted-foreground">Spent {formatDecimal(c.actualCost)}</p>
+          <p>{formatMoney(c.budget)}</p>
+          <p className="text-muted-foreground">Spent {formatMoney(c.actualCost)}</p>
         </div>
       ),
     },

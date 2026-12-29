@@ -13,7 +13,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize } from '@/lib/utils';
+import { formatDate, formatMoney, humanize } from '@/lib/utils';
 import {
   REQUISITION_STATUSES,
   RFQ_STATUSES,
@@ -269,7 +269,7 @@ export function RequisitionsTab() {
     { key: 'no', header: 'Req #', sortKey: 'reqNo', cell: (r) => <span className="font-mono text-xs">{r.reqNo}</span> },
     { key: 'needed', header: 'Needed by', sortKey: 'neededBy', cell: (r) => formatDate(r.neededBy) },
     { key: 'lines', header: 'Lines', cell: (r) => `${r.lines.length} item${r.lines.length === 1 ? '' : 's'}` },
-    { key: 'est', header: 'Estimated total', sortKey: 'estimatedTotal', cell: (r) => <span className="font-mono">{formatDecimal(r.estimatedTotal)}</span> },
+    { key: 'est', header: 'Estimated total', sortKey: 'estimatedTotal', cell: (r) => <span className="font-mono">{formatMoney(r.estimatedTotal)}</span> },
     { key: 'just', header: 'Justification', cell: (r) => <span className="line-clamp-1 max-w-xs text-muted-foreground">{r.justification ?? '-'}</span> },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (r) => <StatusBadge status={r.status} /> },
     {
@@ -624,7 +624,7 @@ export function RequisitionsTab() {
                 <option value="">None (enter items manually)</option>
                 {(approvedReqs.data?.data ?? []).map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.reqNo} ({r.lines.length} lines · est. {formatDecimal(r.estimatedTotal)})
+                    {r.reqNo} ({r.lines.length} lines · est. {formatMoney(r.estimatedTotal)})
                   </option>
                 ))}
               </Select>
@@ -849,11 +849,11 @@ export function RequisitionsTab() {
                         </div>
                       </td>
                       <td className="px-2 py-2 font-mono">
-                        {rq.currency} {formatDecimal(rq.totalAmount)}
+                        {rq.currency} {formatMoney(rq.totalAmount)}
                       </td>
                       <td className="px-2 py-2">{rq.leadTimeDays !== null ? `${rq.leadTimeDays} d` : '-'}</td>
                       <td className="px-2 py-2 font-mono text-xs text-muted-foreground">
-                        +{formatDecimal(rq.varianceFromLowestAmount)} ({rq.varianceFromLowestPercent}%)
+                        +{formatMoney(rq.varianceFromLowestAmount)} ({rq.varianceFromLowestPercent}%)
                       </td>
                       <td className="px-2 py-2 text-right">
                         {canManagePo && compareRfq && (compareRfq.status === 'open' || compareRfq.status === 'closed') ? (

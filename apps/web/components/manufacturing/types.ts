@@ -5,6 +5,7 @@ import * as React from 'react';
 import { Badge, type BadgeTone } from '@/components/ui/card';
 import { useInventoryVariants, useInventoryWarehouses, type VariantOption, type Warehouse } from '@/components/inventory/types';
 import { api, listOf } from '@/lib/api';
+import { formatMoney as formatMoneyUtil } from '@/lib/utils';
 
 export const MARGIN_TYPES = ['percent', 'fixed'] as const;
 export type MarginType = (typeof MARGIN_TYPES)[number];
@@ -248,15 +249,8 @@ export interface CostingReport {
   orders: CostingReportOrder[];
 }
 
-export function formatMoney(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === '') return '-';
-  const s = String(value).trim();
-  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);
-  if (!m) return s;
-  const [, sign, whole = '0', rawFrac = ''] = m;
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const frac = rawFrac ? rawFrac.slice(0, 2).padEnd(2, '0') : '00';
-  return `${sign}${grouped}.${frac}`;
+export function formatMoney(value: string | number | null | undefined, currency?: string): string {
+  return formatMoneyUtil(value, currency);
 }
 
 export function formatPercent(value: string | number | null | undefined): string {

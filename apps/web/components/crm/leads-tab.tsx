@@ -13,7 +13,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal } from '@/lib/utils';
+import { formatDate, formatMoney } from '@/lib/utils';
 import type { CrmCodeName, CrmDashboardSummary, CrmLead, CrmPipeline, LeadStatus } from './types';
 
 const LEAD_TRANSITIONS: Record<LeadStatus, ('new' | 'contacted' | 'qualified' | 'unqualified')[]> = {
@@ -513,7 +513,7 @@ export function LeadsTab() {
       key: 'value',
       header: 'Est. value',
       className: 'text-right',
-      cell: (l) => <span className="font-mono text-xs">{l.estimatedValue ? formatDecimal(l.estimatedValue) : '-'}</span>,
+      cell: (l) => <span className="font-mono text-xs">{l.estimatedValue ? formatMoney(l.estimatedValue) : '-'}</span>,
     },
     {
       key: 'status',
@@ -576,10 +576,10 @@ export function LeadsTab() {
                 {dashboard.isPending ? (
                   <Skeleton className="mt-2 h-7 w-28" />
                 ) : (
-                  <p className="mt-1 font-mono text-xl font-semibold">{formatDecimal(dashboard.data?.openOpportunities.value ?? '0')}</p>
+                  <p className="mt-1 font-mono text-xl font-semibold">{formatMoney(dashboard.data?.openOpportunities.value ?? '0')}</p>
                 )}
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {dashboard.data?.openOpportunities.count ?? 0} deals · weighted {formatDecimal(dashboard.data?.openOpportunities.weightedValue ?? '0')}
+                  {dashboard.data?.openOpportunities.count ?? 0} deals · weighted {formatMoney(dashboard.data?.openOpportunities.weightedValue ?? '0')}
                 </p>
               </div>
               <Target className="h-5 w-5 text-success" aria-hidden="true" />

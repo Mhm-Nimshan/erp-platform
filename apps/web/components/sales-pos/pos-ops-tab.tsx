@@ -14,7 +14,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useBranchChoices } from '@/lib/queries';
 import { useSession } from '@/lib/session';
-import { formatDateTime, formatDecimal } from '@/lib/utils';
+import { formatDateTime, formatDecimal, formatMoney } from '@/lib/utils';
 import type {
   InventoryWarehouse,
   PosPaymentMethod,
@@ -201,7 +201,7 @@ function CloseShiftDialog({ shift, open, onOpenChange }: { shift: PosShift; open
         version: shift.version,
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       });
-      toast.success(`Shift ${shift.shiftNo} closed (variance: ${formatDecimal(res.data.variance)})`);
+      toast.success(`Shift ${shift.shiftNo} closed (variance: ${formatMoney(res.data.variance)})`);
       await qc.invalidateQueries({ queryKey: ['pos'] });
       onOpenChange(false);
     } catch (err) {
@@ -321,7 +321,7 @@ function RequestRefundDialog({
                 <div>
                   <p className="font-mono">{l.variantId.slice(0, 8)}...</p>
                   <p className="text-muted-foreground">
-                    Sold {formatDecimal(l.qty)} @ {formatDecimal(l.unitPrice)} = {formatDecimal(l.lineTotal)}
+                    Sold {formatDecimal(l.qty)} @ {formatMoney(l.unitPrice)} = {formatMoney(l.lineTotal)}
                   </p>
                 </div>
                 <Input
@@ -492,10 +492,10 @@ export function PosOpsTab() {
       className: 'text-right',
       cell: (s) => (
         <div className="font-mono text-xs">
-          <p>Float: {formatDecimal(s.openingFloat)}</p>
+          <p>Float: {formatMoney(s.openingFloat)}</p>
           {s.expectedCash !== null ? (
             <p className="text-muted-foreground">
-              Exp {formatDecimal(s.expectedCash)} / Act {formatDecimal(s.actualCash)}
+              Exp {formatMoney(s.expectedCash)} / Act {formatMoney(s.actualCash)}
             </p>
           ) : null}
         </div>
@@ -506,7 +506,7 @@ export function PosOpsTab() {
       header: 'Variance',
       className: 'text-right',
       cell: (s) => (
-        <span className="font-mono text-xs">{s.variance !== null ? formatDecimal(s.variance) : '-'}</span>
+        <span className="font-mono text-xs">{s.variance !== null ? formatMoney(s.variance) : '-'}</span>
       ),
     },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (s) => <StatusBadge status={s.status} /> },
@@ -560,7 +560,7 @@ export function PosOpsTab() {
       className: 'text-right',
       cell: (s) => (
         <span className="font-mono text-xs font-semibold">
-          {formatDecimal(s.totalAmount)} {s.currency}
+          {formatMoney(s.totalAmount)} {s.currency}
         </span>
       ),
     },
@@ -606,7 +606,7 @@ export function PosOpsTab() {
       header: 'Amount',
       sortKey: 'totalAmount',
       className: 'text-right',
-      cell: (r) => <span className="font-mono text-xs font-semibold">{formatDecimal(r.totalAmount)}</span>,
+      cell: (r) => <span className="font-mono text-xs font-semibold">{formatMoney(r.totalAmount)}</span>,
     },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (r) => <StatusBadge status={r.status} /> },
     {

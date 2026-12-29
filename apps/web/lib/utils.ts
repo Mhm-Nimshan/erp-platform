@@ -12,17 +12,29 @@ export function formatDecimal(v: string | null | undefined): string {
   return v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v;
 }
 
-/** Formats a decimal/numeric monetary amount with thousands separators and at least 2 decimal places ("3218162.25" -> "3,218,162.25"). */
+/** Formats a decimal/numeric monetary amount with thousands separators and exactly 2 decimal places ("7387961.5" -> "7,387,961.50"). */
 export function formatMoney(value: string | number | null | undefined, currency?: string): string {
   if (value === null || value === undefined || value === '') return '-';
-  const str = String(value).trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(str);
+  let str = String(value).trim();
+  if (typeof value === 'number' && Number.isFinite(value) && /[eE]/.test(str)) {
+    str = value.toFixed(4);
+  }
+  const normalized = str.replace(/,/g, '');
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(normalized);
   if (!match) return currency ? `${currency} ${str}` : str;
-  const [, sign, intPart = '0', rawFrac = ''] = match;
-  const trimmedFrac = rawFrac.replace(/0+$/, '');
-  const frac = trimmedFrac.length <= 2 ? rawFrac.slice(0, 2).padEnd(2, '0') : trimmedFrac.slice(0, 4);
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const formatted = `${sign}${grouped}.${frac}`;
+  const [, sign, rawInt = '0', rawFrac = ''] = match;
+  const intPart = rawInt.replace(/^0+(?=\d)/, '');
+  const d1 = rawFrac[0] ?? '0';
+  const d2 = rawFrac[1] ?? '0';
+  const d3 = rawFrac[2] ?? '0';
+  let scaled = BigInt(intPart) * 100n + BigInt(`${d1}${d2}`);
+  if (d3 >= '5') {
+    scaled += 1n;
+  }
+  const formatted =
+    scaled === 0n
+      ? '0.00'
+      : `${sign}${(scaled / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(scaled % 100n).toString().padStart(2, '0')}`;
   return currency ? `${currency} ${formatted}` : formatted;
 }
 

@@ -13,7 +13,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal } from '@/lib/utils';
+import { formatDate, formatMoney } from '@/lib/utils';
 import type { CrmCodeName, CrmCustomerBrief, CrmCustomerDetail, CustomerType } from './types';
 
 function CreateCustomerDialog({
@@ -329,7 +329,7 @@ function CustomerDetailDialog({
               <div>
                 <p className="text-xs text-muted-foreground">Credit & Terms</p>
                 <p className="mt-1 font-mono text-xs">
-                  Limit {formatDecimal(c.creditLimit)} {c.currency ?? ''} · Net {c.paymentTermsDays}d
+                  Limit {formatMoney(c.creditLimit)} {c.currency ?? ''} · Net {c.paymentTermsDays}d
                 </p>
               </div>
               <div>
@@ -555,7 +555,7 @@ export function CustomersTab() {
       className: 'text-right',
       cell: (c) => (
         <div className="font-mono text-xs">
-          <p>{formatDecimal(c.creditLimit)}</p>
+          <p>{formatMoney(c.creditLimit)}</p>
           <p className="text-muted-foreground">Net {c.paymentTermsDays}d</p>
         </div>
       ),

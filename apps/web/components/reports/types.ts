@@ -1,3 +1,5 @@
+import { formatMoney } from '@/lib/utils';
+
 export const REPORT_TYPES = [
   'hr_headcount',
   'attendance_monthly',
@@ -197,12 +199,5 @@ export interface ReportExecution {
 }
 
 export function formatCurrency(value: string | number | null | undefined, currency?: string): string {
-  if (value === null || value === undefined || value === '') return '-';
-  const s = String(value).trim();
-  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);
-  if (!m) return currency ? `${currency} ${s}` : s;
-  const [, sign, whole = '0', rawFrac = ''] = m;
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const frac = rawFrac ? rawFrac.slice(0, 2).padEnd(2, '0') : '00';
-  return currency ? `${currency} ${sign}${grouped}.${frac}` : `${sign}${grouped}.${frac}`;
+  return formatMoney(value, currency);
 }

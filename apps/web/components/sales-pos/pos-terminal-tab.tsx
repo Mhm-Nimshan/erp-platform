@@ -24,7 +24,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, errorMessage, listOf } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import type { CompanyDetail } from '@/lib/types';
-import { formatDateTime, formatDecimal } from '@/lib/utils';
+import { formatDateTime, formatDecimal, formatMoney } from '@/lib/utils';
 import type {
   BarcodeLookupResult,
   InventoryProduct,
@@ -246,9 +246,9 @@ function ReceiptDialog({
                 {sale.lines.map((l) => (
                   <div key={l.id} className="flex justify-between">
                     <span>
-                      {formatDecimal(l.qty)} × {formatDecimal(l.unitPrice)}
+                      {formatDecimal(l.qty)} × {formatMoney(l.unitPrice)}
                     </span>
-                    <span>{formatDecimal(l.lineTotal)}</span>
+                    <span>{formatMoney(l.lineTotal)}</span>
                   </div>
                 ))}
               </div>
@@ -256,31 +256,31 @@ function ReceiptDialog({
                 <div className="flex justify-between">
                   <span>Subtotal</span>
                   <span>
-                    {formatDecimal(sale.subtotal)} {sale.currency}
+                    {formatMoney(sale.subtotal)} {sale.currency}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Discount</span>
                   <span>
-                    -{formatDecimal(sale.discountAmount)} {sale.currency}
+                    -{formatMoney(sale.discountAmount)} {sale.currency}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Tax</span>
                   <span>
-                    {formatDecimal(sale.taxAmount)} {sale.currency}
+                    {formatMoney(sale.taxAmount)} {sale.currency}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm font-bold">
                   <span>TOTAL</span>
                   <span>
-                    {formatDecimal(sale.totalAmount)} {sale.currency}
+                    {formatMoney(sale.totalAmount)} {sale.currency}
                   </span>
                 </div>
                 <div className="flex justify-between text-success">
                   <span>Change Due</span>
                   <span>
-                    {formatDecimal(sale.changeDue)} {sale.currency}
+                    {formatMoney(sale.changeDue)} {sale.currency}
                   </span>
                 </div>
                 {Number(sale.loyaltyEarned) > 0 ? (
@@ -296,7 +296,7 @@ function ReceiptDialog({
                   {sale.payments.map((p) => (
                     <div key={p.id} className="flex justify-between">
                       <span>{p.method.replace(/_/g, ' ')}</span>
-                      <span>{formatDecimal(p.amount)}</span>
+                      <span>{formatMoney(p.amount)}</span>
                     </div>
                   ))}
                 </div>
@@ -384,7 +384,7 @@ function HeldSalesDialog({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-semibold">
-                    {formatDecimal(s.totalAmount)} {s.currency}
+                    {formatMoney(s.totalAmount)} {s.currency}
                   </span>
                   <Button size="sm" onClick={() => void handleComplete(s)} loading={busyId === s.id}>
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -694,7 +694,7 @@ export function PosTerminalTab() {
             )}
             {activeShift ? (
               <Badge tone="success">
-                Float {formatDecimal(activeShift.openingFloat)} {currency}
+                Float {formatMoney(activeShift.openingFloat)} {currency}
               </Badge>
             ) : null}
           </div>
@@ -807,7 +807,7 @@ export function PosTerminalTab() {
                               <div className="flex items-start justify-between gap-2">
                                 <span className="font-medium leading-snug">{p.name}</span>
                                 <span className="shrink-0 font-mono text-xs font-semibold text-primary">
-                                  {formatDecimal(price)} {currency}
+                                  {formatMoney(price)} {currency}
                                 </span>
                               </div>
                               <p className="mt-1 font-mono text-xs text-muted-foreground">
@@ -859,7 +859,7 @@ export function PosTerminalTab() {
                       {o.id.slice(0, 8)} · {o.itemCount} item(s) · {formatDateTime(o.soldAt)}
                     </span>
                     <span className="font-semibold">
-                      {o.previewTotal} {o.currency}
+                      {formatMoney(o.previewTotal)} {o.currency}
                     </span>
                   </div>
                 ))}
@@ -916,7 +916,7 @@ export function PosTerminalTab() {
                             <p className="font-mono text-[11px] text-muted-foreground">{item.sku}</p>
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="font-mono font-semibold">{total.toFixed(2)}</span>
+                            <span className="font-mono font-semibold">{formatMoney(total)}</span>
                             <Button
                               size="sm"
                               variant="ghost"
@@ -1007,25 +1007,25 @@ export function PosTerminalTab() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Subtotal</span>
                   <span>
-                    {totals.subtotal.toFixed(2)} {currency}
+                    {formatMoney(totals.subtotal)} {currency}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Discount</span>
                   <span>
-                    -{totals.discountAmount.toFixed(2)} {currency}
+                    -{formatMoney(totals.discountAmount)} {currency}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Tax</span>
                   <span>
-                    {totals.taxAmount.toFixed(2)} {currency}
+                    {formatMoney(totals.taxAmount)} {currency}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold">
                   <span>TOTAL</span>
                   <span>
-                    {totals.grandTotal.toFixed(2)} {currency}
+                    {formatMoney(totals.grandTotal)} {currency}
                   </span>
                 </div>
               </div>
@@ -1109,12 +1109,12 @@ export function PosTerminalTab() {
 
                 <div className="flex justify-between font-mono text-xs">
                   <span className="text-muted-foreground">
-                    Paid: {paidTotal.toFixed(2)} {currency}
+                    Paid: {formatMoney(paidTotal)} {currency}
                   </span>
                   {remainingDue > 0.005 ? (
-                    <span className="text-destructive">Due: {remainingDue.toFixed(2)}</span>
+                    <span className="text-destructive">Due: {formatMoney(remainingDue)}</span>
                   ) : (
-                    <span className="font-semibold text-success">Change: {changeDue.toFixed(2)}</span>
+                    <span className="font-semibold text-success">Change: {formatMoney(changeDue)}</span>
                   )}
                 </div>
               </div>
@@ -1127,7 +1127,7 @@ export function PosTerminalTab() {
                   loading={submitting}
                   onClick={() => void handleCheckout(false)}
                 >
-                  Complete sale ({totals.grandTotal.toFixed(2)} {currency})
+                  Complete sale ({formatMoney(totals.grandTotal)} {currency})
                 </Button>
                 <div className="grid grid-cols-2 gap-2">
                   <Button

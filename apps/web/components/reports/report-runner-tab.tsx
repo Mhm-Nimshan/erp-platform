@@ -10,7 +10,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { api, buildUrl } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDateTime, humanize, todayIso } from '@/lib/utils';
+import { formatDateTime, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   REPORT_CATALOG,
   type ReportFormat,
@@ -23,9 +23,22 @@ function firstOfMonth(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
-function renderCell(val: unknown): string {
+const NON_MONETARY_KEY_RE = /(count|qty|quantity|units|days|hours|minutes|percent|pct|rate|score|year|month|id|code|no|number|seq|rank|employees|headcount|items|rows|orders|invoices|deals|shifts|entries|records|totalUnits|totalQty)$/i;
+const MONETARY_KEY_RE = /(amount|total|balance|cost|price|value|gross|net|paid|tax|discount|salary|valuation|debit|credit|revenue|expense|profit|budget|payable|receivable|variance|subtotal|actual|spent|float|cash|fee|margin|overpaid|wage|pay|earning|deduction|contribution)/i;
+
+function isMonetaryKey(key: string): boolean {
+  return MONETARY_KEY_RE.test(key) && !NON_MONETARY_KEY_RE.test(key);
+}
+
+function renderCell(val: unknown, key?: string): string {
   if (val === null || val === undefined || val === '') return '-';
   if (typeof val === 'object') return JSON.stringify(val);
+  if (key && isMonetaryKey(key)) {
+    const str = String(val).trim();
+    if (/^-?\d+(?:\.\d+)?$/.test(str)) {
+      return formatMoney(str);
+    }
+  }
   return String(val);
 }
 
@@ -233,7 +246,7 @@ export function ReportRunnerTab() {
             <Card key={k}>
               <CardContent className="py-3">
                 <p className="text-xs text-muted-foreground">{humanize(k)}</p>
-                <p className="mt-0.5 text-lg font-semibold tabular-nums">{String(v)}</p>
+                <p className="mt-0.5 text-lg font-semibold tabular-nums">{renderCell(v, k)}</p>
               </CardContent>
             </Card>
           ))}
@@ -287,7 +300,7 @@ export function ReportRunnerTab() {
                         <tr key={idx} className="border-b border-border last:border-0 hover:bg-muted/40">
                           {reportQ.data.columns.map((col) => (
                             <td key={col} className="whitespace-nowrap px-3 py-2 tabular-nums">
-                              {renderCell(row[col])}
+                              {renderCell(row[col], col)}
                             </td>
                           ))}
                         </tr>

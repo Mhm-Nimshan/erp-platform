@@ -25,7 +25,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   CHEQUE_SOURCES,
   CHEQUE_STATUSES,
@@ -451,7 +451,7 @@ export function SupplierPaymentsTab() {
       className: 'text-right tabular-nums',
       cell: (p) => (
         <span className="font-mono font-medium">
-          {p.currency} {formatDecimal(p.amount)}
+          {p.currency} {formatMoney(p.amount)}
         </span>
       ),
     },
@@ -496,7 +496,7 @@ export function SupplierPaymentsTab() {
                 <div className="space-y-0.5">
                   {overallTotals.map((t) => (
                     <div key={t.currency}>
-                      {t.currency} {formatDecimal(t.openingBalance)}
+                      {t.currency} {formatMoney(t.openingBalance)}
                     </div>
                   ))}
                 </div>
@@ -517,7 +517,7 @@ export function SupplierPaymentsTab() {
                 <div className="space-y-0.5">
                   {overallTotals.map((t) => (
                     <div key={t.currency}>
-                      {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                      {t.currency} {formatMoney(t.openInvoicesBalance)}
                     </div>
                   ))}
                 </div>
@@ -538,7 +538,7 @@ export function SupplierPaymentsTab() {
                 <div className="space-y-0.5">
                   {overallTotals.map((t) => (
                     <div key={t.currency}>
-                      {t.currency} {formatDecimal(t.totalBalance)}
+                      {t.currency} {formatMoney(t.totalBalance)}
                     </div>
                   ))}
                 </div>
@@ -559,7 +559,7 @@ export function SupplierPaymentsTab() {
                 <div className="space-y-0.5">
                   {partyChequeTotals.map((t) => (
                     <div key={t.currency}>
-                      {t.currency} {formatDecimal(t.totalAmount)}
+                      {t.currency} {formatMoney(t.totalAmount)}
                     </div>
                   ))}
                 </div>
@@ -650,7 +650,7 @@ export function SupplierPaymentsTab() {
                       {pc.bankBranch ? ` · ${pc.bankBranch}` : ''}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
-                      {pc.currency} {formatDecimal(pc.amount)}
+                      {pc.currency} {formatMoney(pc.amount)}
                     </td>
                     {canManage ? (
                       <td className="py-2.5 pl-3 text-right">
@@ -732,7 +732,7 @@ export function SupplierPaymentsTab() {
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <div>
-                        {row.currency} {formatDecimal(row.openingBalance)}
+                        {row.currency} {formatMoney(row.openingBalance)}
                       </div>
                       {row.openingBalanceDate ? (
                         <div className="text-[11px] text-muted-foreground">{formatDate(row.openingBalanceDate)}</div>
@@ -740,14 +740,14 @@ export function SupplierPaymentsTab() {
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <div>
-                        {row.currency} {formatDecimal(row.openInvoicesBalance)}
+                        {row.currency} {formatMoney(row.openInvoicesBalance)}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
                         {row.openInvoiceCount} invoice{row.openInvoiceCount === 1 ? '' : 's'}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
-                      {row.currency} {formatDecimal(row.totalBalance)}
+                      {row.currency} {formatMoney(row.totalBalance)}
                     </td>
                     {canManage ? (
                       <td className="py-2.5 pl-3 text-right">
@@ -774,18 +774,18 @@ export function SupplierPaymentsTab() {
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {t.currency} {formatDecimal(t.openingBalance)}
+                      {t.currency} {formatMoney(t.openingBalance)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <div>
-                        {t.currency} {formatDecimal(t.openInvoicesBalance)}
+                        {t.currency} {formatMoney(t.openInvoicesBalance)}
                       </div>
                       <div className="text-[11px] font-normal text-muted-foreground">
                         {t.openInvoiceCount} invoice{t.openInvoiceCount === 1 ? '' : 's'}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {t.currency} {formatDecimal(t.totalBalance)}
+                      {t.currency} {formatMoney(t.totalBalance)}
                     </td>
                     {canManage ? <td className="py-2.5 pl-3" /> : null}
                   </tr>
@@ -935,7 +935,7 @@ export function SupplierPaymentsTab() {
                 <option value="">Select vendor...</option>
                 {vendorBalances.map((s) => (
                   <option key={s.supplierId} value={s.supplierId}>
-                    {s.supplierNo} — {s.name} (Total: {s.currency} {formatDecimal(s.totalBalance)} · {s.openInvoiceCount} open)
+                    {s.supplierNo} — {s.name} (Total: {s.currency} {formatMoney(s.totalBalance)} · {s.openInvoiceCount} open)
                   </option>
                 ))}
               </Select>
@@ -947,7 +947,7 @@ export function SupplierPaymentsTab() {
                     Opening balance{selectedVendor.openingBalanceDate ? ` (${formatDate(selectedVendor.openingBalanceDate)})` : ''}:
                   </span>
                   <span className="font-mono tabular-nums">
-                    {selectedVendor.currency} {formatDecimal(selectedVendor.openingBalance)}
+                    {selectedVendor.currency} {formatMoney(selectedVendor.openingBalance)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -955,13 +955,13 @@ export function SupplierPaymentsTab() {
                     Open invoices ({selectedVendor.openInvoiceCount}):
                   </span>
                   <span className="font-mono tabular-nums">
-                    {selectedVendor.currency} {formatDecimal(selectedVendor.openInvoicesBalance)}
+                    {selectedVendor.currency} {formatMoney(selectedVendor.openInvoicesBalance)}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-border pt-1 font-medium">
                   <span>Vendor total balance:</span>
                   <span className="font-mono tabular-nums">
-                    {selectedVendor.currency} {formatDecimal(selectedVendor.totalBalance)}
+                    {selectedVendor.currency} {formatMoney(selectedVendor.totalBalance)}
                   </span>
                 </div>
               </div>
@@ -983,7 +983,7 @@ export function SupplierPaymentsTab() {
                 </option>
                 {vendorOpenInvoices.map((inv) => (
                   <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNo} ({inv.supplierRef}) — Balance: {inv.currency} {formatDecimal(inv.balanceDue)}
+                    {inv.invoiceNo} ({inv.supplierRef}) — Balance: {inv.currency} {formatMoney(inv.balanceDue)}
                   </option>
                 ))}
               </Select>
@@ -993,19 +993,19 @@ export function SupplierPaymentsTab() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Invoice total:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(selectedInvoice.totalAmount)}
+                    {selectedInvoice.currency} {formatMoney(selectedInvoice.totalAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Already paid:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(selectedInvoice.paidAmount)}
+                    {selectedInvoice.currency} {formatMoney(selectedInvoice.paidAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between font-medium">
                   <span>Remaining invoice balance:</span>
                   <span className="font-mono">
-                    {selectedInvoice.currency} {formatDecimal(selectedInvoice.balanceDue)}
+                    {selectedInvoice.currency} {formatMoney(selectedInvoice.balanceDue)}
                   </span>
                 </div>
               </div>
@@ -1017,7 +1017,7 @@ export function SupplierPaymentsTab() {
                     id="spay-amount"
                     readOnly
                     className="bg-muted/40 font-mono"
-                    value={sumChequeDrafts(cheques).toFixed(2)}
+                    value={formatMoney(sumChequeDrafts(cheques))}
                   />
                 </Field>
               ) : (
@@ -1095,7 +1095,7 @@ export function SupplierPaymentsTab() {
           title={editTarget ? `Update Payment — ${editTarget.paymentNo}` : 'Update Payment'}
           description={
             editTarget
-              ? `${editTarget.supplier.name} · Invoice ${editTarget.invoice.invoiceNo} (${editTarget.currency} ${formatDecimal(editTarget.invoice.totalAmount)})`
+              ? `${editTarget.supplier.name} · Invoice ${editTarget.invoice.invoiceNo} (${editTarget.currency} ${formatMoney(editTarget.invoice.totalAmount)})`
               : undefined
           }
         >
@@ -1116,7 +1116,7 @@ export function SupplierPaymentsTab() {
                     <Badge tone="info">Party</Badge>
                   </div>
                   <span className="font-mono font-semibold">
-                    {editTarget.currency} {formatDecimal(editTarget.amount)}
+                    {editTarget.currency} {formatMoney(editTarget.amount)}
                   </span>
                 </div>
                 <div className="text-muted-foreground">

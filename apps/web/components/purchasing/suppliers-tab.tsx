@@ -13,7 +13,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize } from '@/lib/utils';
 import { SUPPLIER_STATUSES, type Supplier, type SupplierContact, type SupplierStatus } from './types';
 
 interface SupplierFormState {
@@ -276,7 +276,7 @@ export function SuppliersTab() {
       cell: (s) => (
         <div className="text-right font-mono text-xs tabular-nums">
           <p>
-            {s.currency} {formatDecimal(s.openingBalance)}
+            {s.currency} {formatMoney(s.openingBalance)}
           </p>
           {s.openingBalanceDate ? <p className="text-[11px] text-muted-foreground">{formatDate(s.openingBalanceDate)}</p> : null}
         </div>

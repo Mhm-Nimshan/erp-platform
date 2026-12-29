@@ -14,7 +14,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, listOf, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, todayIso } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, todayIso } from '@/lib/utils';
 import type { FlatVariantOption, InventoryProduct, InventoryWarehouse, SalesOrder, SalesQuotation } from './types';
 
 interface DraftLine {
@@ -734,7 +734,7 @@ export function SalesOrdersTab() {
       className: 'text-right',
       cell: (q) => (
         <span className="font-mono text-xs font-semibold">
-          {formatDecimal(q.totalAmount)} {q.currency}
+          {formatMoney(q.totalAmount)} {q.currency}
         </span>
       ),
     },
@@ -788,7 +788,7 @@ export function SalesOrdersTab() {
       className: 'text-right',
       cell: (o) => (
         <span className="font-mono text-xs font-semibold">
-          {formatDecimal(o.totalAmount)} {o.currency}
+          {formatMoney(o.totalAmount)} {o.currency}
         </span>
       ),
     },

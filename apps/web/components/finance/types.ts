@@ -1,3 +1,5 @@
+import { formatMoney as formatMoneyUtil } from '@/lib/utils';
+
 export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
 export type NormalBalance = 'debit' | 'credit';
 export type CashFlowSection = 'operating' | 'investing' | 'financing';
@@ -477,18 +479,9 @@ export const FINANCE_EVENT_TYPES = [
   'branch_transfer.received',
 ] as const;
 
-/** Formats a decimal string for accounting display (with thousands separators and 2..4 decimals). */
+/** Formats a decimal string for accounting display (with thousands separators and exactly 2 decimals). */
 export function formatMoney(value: string | number | null | undefined, currency?: string): string {
-  if (value === null || value === undefined || value === '') return '-';
-  const str = String(value).trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(str);
-  if (!match) return currency ? `${currency} ${str}` : str;
-  const [, sign, intPart = '0', rawFrac = ''] = match;
-  const trimmedFrac = rawFrac.replace(/0+$/, '');
-  const frac = trimmedFrac.length <= 2 ? rawFrac.slice(0, 2).padEnd(2, '0') : trimmedFrac.slice(0, 4);
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const formatted = `${sign}${grouped}.${frac}`;
-  return currency ? `${currency} ${formatted}` : formatted;
+  return formatMoneyUtil(value, currency);
 }
 
 /** Exact integer-scaled (10^4) parser for safe client-side journal debit/credit summation without float drift. */

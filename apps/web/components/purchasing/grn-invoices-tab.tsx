@@ -22,7 +22,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDate, formatDecimal, humanize, todayIso } from '@/lib/utils';
+import { formatDate, formatDecimal, formatMoney, humanize, todayIso } from '@/lib/utils';
 import {
   GRN_STATUSES,
   INVOICE_STATUSES,
@@ -414,7 +414,7 @@ export function GrnInvoicesTab() {
     { key: 'sup', header: 'Supplier', cell: (g) => g.supplier.name },
     { key: 'wh', header: 'Warehouse', cell: (g) => warehouseMap.get(g.warehouseId)?.name ?? '-' },
     { key: 'date', header: 'Received', sortKey: 'receivedDate', cell: (g) => formatDate(g.receivedDate) },
-    { key: 'cost', header: 'Total cost', sortKey: 'totalCost', cell: (g) => <span className="font-mono">{formatDecimal(g.totalCost)}</span> },
+    { key: 'cost', header: 'Total cost', sortKey: 'totalCost', cell: (g) => <span className="font-mono">{formatMoney(g.totalCost)}</span> },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (g) => <StatusBadge status={g.status} /> },
     {
       key: 'actions',
@@ -459,7 +459,7 @@ export function GrnInvoicesTab() {
       sortKey: 'totalAmount',
       cell: (i) => (
         <span className="font-mono">
-          {i.currency} {formatDecimal(i.totalAmount)}
+          {i.currency} {formatMoney(i.totalAmount)}
         </span>
       ),
     },
@@ -471,11 +471,11 @@ export function GrnInvoicesTab() {
         const isOverpaid = Boolean(i.isOverpaid) || overpaidAmt > 0.0001;
         return (
           <div className="font-mono text-xs">
-            <div>Paid: {formatDecimal(i.paidAmount)}</div>
+            <div>Paid: {formatMoney(i.paidAmount)}</div>
             {isOverpaid ? (
-              <div className="font-medium text-warning">Overpaid: {formatDecimal(i.overpaidAmount ?? overpaidAmt.toFixed(2))}</div>
+              <div className="font-medium text-warning">Overpaid: {formatMoney(i.overpaidAmount ?? overpaidAmt.toFixed(2))}</div>
             ) : (
-              <div className="text-muted-foreground">Bal: {formatDecimal(i.balanceDue)}</div>
+              <div className="text-muted-foreground">Bal: {formatMoney(i.balanceDue)}</div>
             )}
           </div>
         );
@@ -568,7 +568,7 @@ export function GrnInvoicesTab() {
     { key: 'wh', header: 'Warehouse', cell: (r) => warehouseMap.get(r.warehouseId)?.name ?? '-' },
     { key: 'date', header: 'Date', sortKey: 'returnDate', cell: (r) => formatDate(r.returnDate) },
     { key: 'reason', header: 'Reason', cell: (r) => <span className="line-clamp-1 max-w-xs">{r.reason}</span> },
-    { key: 'total', header: 'Total', sortKey: 'totalAmount', cell: (r) => <span className="font-mono">{formatDecimal(r.totalAmount)}</span> },
+    { key: 'total', header: 'Total', sortKey: 'totalAmount', cell: (r) => <span className="font-mono">{formatMoney(r.totalAmount)}</span> },
     { key: 'status', header: 'Status', sortKey: 'status', cell: (r) => <StatusBadge status={r.status} /> },
     {
       key: 'actions',
@@ -992,31 +992,31 @@ export function GrnInvoicesTab() {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Subtotal</p>
-                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.subtotal)}</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatMoney(matchDetailInv.subtotal)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Tax</p>
-                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.taxAmount)}</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatMoney(matchDetailInv.taxAmount)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Total</p>
-                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(matchDetailInv.totalAmount)}</p>
+                    <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatMoney(matchDetailInv.totalAmount)}</p>
                   </div>
                   <div className="rounded-md border border-border p-2.5">
                     <p className="text-[11px] uppercase text-muted-foreground">Paid</p>
-                    <p className="font-mono text-xs font-semibold text-success">{matchDetailInv.currency} {formatDecimal(matchDetailInv.paidAmount)}</p>
+                    <p className="font-mono text-xs font-semibold text-success">{matchDetailInv.currency} {formatMoney(matchDetailInv.paidAmount)}</p>
                   </div>
                   {isOverpaid ? (
                     <div className="rounded-md border border-warning/40 bg-warning/10 p-2.5">
                       <p className="text-[11px] uppercase text-warning">Overpaid</p>
                       <p className="font-mono text-xs font-semibold text-warning">
-                        {matchDetailInv.currency} {formatDecimal(matchDetailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
+                        {matchDetailInv.currency} {formatMoney(matchDetailInv.overpaidAmount ?? overpaidAmt.toFixed(2))}
                       </p>
                     </div>
                   ) : (
                     <div className="rounded-md border border-border p-2.5">
                       <p className="text-[11px] uppercase text-muted-foreground">Balance Due</p>
-                      <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatDecimal(balAmt.toFixed(2))}</p>
+                      <p className="font-mono text-xs font-semibold">{matchDetailInv.currency} {formatMoney(balAmt.toFixed(2))}</p>
                     </div>
                   )}
                 </div>
@@ -1040,9 +1040,9 @@ export function GrnInvoicesTab() {
                           <tr key={l.id} className="border-b border-border last:border-0">
                             <td className="px-2 py-2 font-medium">{l.description}</td>
                             <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.qty)}</td>
-                            <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.unitCost)}</td>
+                            <td className="px-2 py-2 text-right font-mono">{formatMoney(l.unitCost)}</td>
                             <td className="px-2 py-2 text-right font-mono">{formatDecimal(l.taxRate)}%</td>
-                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatDecimal(l.lineTotal)}</td>
+                            <td className="px-2 py-2 text-right font-mono font-semibold">{formatMoney(l.lineTotal)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1076,7 +1076,7 @@ export function GrnInvoicesTab() {
                               <td className="px-2 py-2">{humanize(p.method)}</td>
                               <td className="px-2 py-2 font-mono">{p.reference || p.chequeNo || '-'}</td>
                               <td className="px-2 py-2 text-right font-mono font-medium">
-                                {p.currency} {formatDecimal(p.amount)}
+                                {p.currency} {formatMoney(p.amount)}
                               </td>
                               <td className="px-2 py-2"><StatusBadge status={p.status} /></td>
                             </tr>
@@ -1114,11 +1114,11 @@ export function GrnInvoicesTab() {
                                 {ml.reasons.length > 0 ? <p className="text-destructive">{ml.reasons.join(', ')}</p> : null}
                               </td>
                               <td className="px-2 py-2 font-mono">
-                                {ml.poOrderedQty ? `${formatDecimal(ml.poOrderedQty)} @ ${formatDecimal(ml.poUnitCost)}` : '-'}
+                                {ml.poOrderedQty ? `${formatDecimal(ml.poOrderedQty)} @ ${formatMoney(ml.poUnitCost)}` : '-'}
                               </td>
                               <td className="px-2 py-2 font-mono">{ml.grnReceivedQty ? formatDecimal(ml.grnReceivedQty) : '-'}</td>
                               <td className="px-2 py-2 font-mono">
-                                {formatDecimal(ml.invoicedQty)} @ {formatDecimal(ml.invoicedUnitCost)}
+                                {formatDecimal(ml.invoicedQty)} @ {formatMoney(ml.invoicedUnitCost)}
                               </td>
                               <td className="px-2 py-2">
                                 <StatusBadge status={ml.status} />
@@ -1296,7 +1296,7 @@ export function GrnInvoicesTab() {
         <DialogContent
           className="max-w-xl"
           title={payInv ? `Record Payment — ${payInv.invoiceNo}` : 'Record Payment'}
-          description={payInv ? `${payInv.supplier.name} · Remaining balance: ${payInv.currency} ${formatDecimal(payInv.balanceDue)}` : undefined}
+          description={payInv ? `${payInv.supplier.name} · Remaining balance: ${payInv.currency} ${formatMoney(payInv.balanceDue)}` : undefined}
         >
           <form
             className="space-y-4"
@@ -1309,7 +1309,7 @@ export function GrnInvoicesTab() {
             <div className="grid gap-3 sm:grid-cols-2">
               {payMethod === 'cheque' ? (
                 <Field label="Total cheque amount" htmlFor="inv-pay-amount">
-                  <Input id="inv-pay-amount" readOnly className="bg-muted/40 font-mono" value={sumChequeDrafts(payCheques).toFixed(2)} />
+                  <Input id="inv-pay-amount" readOnly className="bg-muted/40 font-mono" value={formatMoney(sumChequeDrafts(payCheques))} />
                 </Field>
               ) : (
                 <Field label="Amount" htmlFor="inv-pay-amount" required>

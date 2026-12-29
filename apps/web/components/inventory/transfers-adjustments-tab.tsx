@@ -12,7 +12,7 @@ import { Checkbox, Input, Select } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { formatDateTime, formatDecimal, humanize } from '@/lib/utils';
+import { formatDateTime, formatDecimal, formatMoney, humanize } from '@/lib/utils';
 import {
   ADJUSTMENT_REASONS,
   ADJUSTMENT_STATUSES,
@@ -171,7 +171,7 @@ export function TransfersAdjustmentsTab() {
       header: 'Margin',
       cell: (t) =>
         t.includeMargin ? (
-          <span className="text-xs">{t.marginType === 'percent' ? `${formatDecimal(t.marginValue)}%` : `+${formatDecimal(t.marginValue)} / unit`}</span>
+          <span className="text-xs">{t.marginType === 'percent' ? `${formatDecimal(t.marginValue)}%` : `+${formatMoney(t.marginValue)} / unit`}</span>
         ) : (
           <span className="text-xs text-muted-foreground">{t.isInterBranch ? 'At cost' : '—'}</span>
         ),
@@ -182,8 +182,8 @@ export function TransfersAdjustmentsTab() {
       className: 'text-right',
       cell: (t) =>
         t.totalTransferValue !== null ? (
-          <span className="text-xs tabular-nums" title={`Cost ${formatDecimal(t.totalCost ?? '0')} + margin ${formatDecimal(t.totalMargin ?? '0')}`}>
-            {formatDecimal(t.totalTransferValue)}
+          <span className="text-xs tabular-nums" title={`Cost ${formatMoney(t.totalCost ?? '0')} + margin ${formatMoney(t.totalMargin ?? '0')}`}>
+            {formatMoney(t.totalTransferValue)}
           </span>
         ) : (
           <span className="text-xs text-muted-foreground">Set at dispatch</span>

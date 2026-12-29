@@ -1,3 +1,5 @@
+import { formatMoney as formatMoneyUtil } from '@/lib/utils';
+
 export type ComponentKind = 'earning' | 'deduction' | 'employer_contribution';
 export type ComponentCalcType = 'fixed' | 'percent_of_basic';
 export type StatutoryRuleType = 'percentage_employee' | 'percentage_employer' | 'progressive_tax';
@@ -217,10 +219,5 @@ export function monthName(m: number): string {
 }
 
 export function formatMoney(amount: string | number | null | undefined, currency?: string): string {
-  if (amount === null || amount === undefined || amount === '') return '-';
-  const num = Number(amount);
-  const formatted = Number.isFinite(num)
-    ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : String(amount);
-  return currency ? `${currency} ${formatted}` : formatted;
+  return formatMoneyUtil(amount, currency);
 }
