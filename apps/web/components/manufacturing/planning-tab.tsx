@@ -265,7 +265,7 @@ export function PlanningTab() {
     onError: (e) => toast.error(e),
   });
 
-  const orders = board.data?.orders ?? [];
+  const orders = React.useMemo(() => board.data?.orders ?? [], [board.data?.orders]);
   const summary = board.data?.summary;
 
   const handleDragEnd = (ev: DragEndEvent) => {

@@ -215,7 +215,7 @@ export function MfgSettingsTab() {
     onError: (e) => setFError(errorMessage(e)),
   });
 
-  const deptList = departments.data ?? [];
+  const deptList = React.useMemo(() => departments.data ?? [], [departments.data]);
   const stageNameById = React.useMemo(() => {
     const map = new Map<string, string>();
     for (const d of deptList) {
