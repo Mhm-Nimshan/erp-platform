@@ -58,6 +58,7 @@ export function CatalogTab() {
   const [pCost, setPCost] = React.useState('0');
   const [pSell, setPSell] = React.useState('0');
   const [pBarcode, setPBarcode] = React.useState('');
+  const [pActive, setPActive] = React.useState(true);
   const [pError, setPError] = React.useState<string | null>(null);
   const [deleteProd, setDeleteProd] = React.useState<Product | null>(null);
 
@@ -103,6 +104,7 @@ export function CatalogTab() {
           q: prodQ || undefined,
           categoryId: catFilter || undefined,
           productType: typeFilter || undefined,
+          includeInactive: 'true',
         },
       }),
     placeholderData: (prev) => prev,
@@ -155,12 +157,17 @@ export function CatalogTab() {
       if (editProd) {
         return api.patch<Product>(`/inventory/products/${editProd.id}`, {
           version: editProd.version,
+          code: pCode.trim(),
           name: pName.trim(),
           description: pDesc.trim() || null,
           categoryId: pCatId || null,
+          unitId: pUnitId,
           productType: pType,
+          isStockTracked: pStockTracked,
           costPrice: pCost.trim() || '0',
           sellingPrice: pSell.trim() || '0',
+          barcode: pBarcode.trim() || null,
+          isActive: pActive,
         });
       }
       return api.post<Product>('/inventory/products', {
@@ -373,11 +380,14 @@ export function CatalogTab() {
     setPCost('0');
     setPSell('0');
     setPBarcode('');
+    setPActive(true);
     setPError(null);
     setProdOpen(true);
   };
 
   const openEditProduct = (p: Product) => {
+    const defaultVariant = p.variants.find((v) => v.isDefault) ?? p.variants[0];
+    const primaryBarcode = defaultVariant?.barcodes?.find((b) => b.isPrimary) ?? defaultVariant?.barcodes?.[0];
     setEditProd(p);
     setPCode(p.code);
     setPName(p.name);
@@ -388,7 +398,8 @@ export function CatalogTab() {
     setPStockTracked(p.isStockTracked);
     setPCost(p.costPrice);
     setPSell(p.sellingPrice);
-    setPBarcode('');
+    setPBarcode(primaryBarcode?.code ?? '');
+    setPActive(p.isActive);
     setPError(null);
     setProdOpen(true);
   };
@@ -670,7 +681,7 @@ export function CatalogTab() {
       </div>
 
       {/* Product Form Dialog */}
-      <Dialog open={prodOpen} onOpenChange={setProdOpen}>
+      <Dialog open={prodOpen} onOpenChange={(o) => { setProdOpen(o); if (!o) setEditProd(null); }}>
         <DialogContent title={editProd ? `Edit ${editProd.code}` : 'New product'} description="Configure item master details and pricing." className="max-w-xl">
           <form
             className="space-y-3"
@@ -681,11 +692,9 @@ export function CatalogTab() {
           >
             <FormError message={pError} />
             <div className="grid gap-3 sm:grid-cols-2">
-              {!editProd ? (
-                <Field label="Product code" htmlFor="p-code" required>
-                  <Input id="p-code" required placeholder="e.g. SKU-100" value={pCode} onChange={(e) => setPCode(e.target.value)} />
-                </Field>
-              ) : null}
+              <Field label="Product code" htmlFor="p-code" required>
+                <Input id="p-code" required placeholder="e.g. SKU-100" value={pCode} onChange={(e) => setPCode(e.target.value)} />
+              </Field>
               <Field label="Name" htmlFor="p-name" required>
                 <Input id="p-name" required value={pName} onChange={(e) => setPName(e.target.value)} />
               </Field>
@@ -698,6 +707,11 @@ export function CatalogTab() {
               <Field label="Category" htmlFor="p-cat">
                 <Select id="p-cat" value={pCatId} onChange={(e) => setPCatId(e.target.value)}>
                   <option value="">None</option>
+                  {editProd?.category && !(categoriesLookup.data ?? []).some((c) => c.id === editProd.category?.id) ? (
+                    <option value={editProd.category.id}>
+                      {editProd.category.code} — {editProd.category.name}
+                    </option>
+                  ) : null}
                   {(categoriesLookup.data ?? []).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.code} — {c.name}
@@ -705,41 +719,48 @@ export function CatalogTab() {
                   ))}
                 </Select>
               </Field>
-              {!editProd ? (
-                <Field label="Unit of measure" htmlFor="p-unit" required>
-                  <Select id="p-unit" required value={pUnitId} onChange={(e) => setPUnitId(e.target.value)}>
-                    <option value="">Select unit...</option>
-                    {(unitsLookup.data ?? []).map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.code} — {u.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
+              <Field label="Unit of measure" htmlFor="p-unit" required>
+                <Select id="p-unit" required value={pUnitId} onChange={(e) => setPUnitId(e.target.value)}>
+                  <option value="">Select unit...</option>
+                  {editProd && !(unitsLookup.data ?? []).some((u) => u.id === editProd.unit.id) ? (
+                    <option value={editProd.unit.id}>
+                      {editProd.unit.code} — {editProd.unit.name}
+                    </option>
+                  ) : null}
+                  {(unitsLookup.data ?? []).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.code} — {u.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
               <Field label="Cost price" htmlFor="p-cost">
                 <Input id="p-cost" value={pCost} onChange={(e) => setPCost(e.target.value)} />
               </Field>
               <Field label="Selling price" htmlFor="p-sell">
                 <Input id="p-sell" value={pSell} onChange={(e) => setPSell(e.target.value)} />
               </Field>
-              {!editProd ? (
-                <Field label="Default barcode (optional)" htmlFor="p-bar">
-                  <Input id="p-bar" value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} />
-                </Field>
-              ) : null}
+              <Field label="Default barcode (optional)" htmlFor="p-bar">
+                <Input id="p-bar" value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} />
+              </Field>
             </div>
-            {!editProd ? (
+            <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox checked={pStockTracked} onChange={(e) => setPStockTracked(e.target.checked)} />
                 Track inventory quantities for this product
               </label>
-            ) : null}
+              {editProd ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={pActive} onChange={(e) => setPActive(e.target.checked)} />
+                  Product is active
+                </label>
+              ) : null}
+            </div>
             <Field label="Description" htmlFor="p-desc">
               <Textarea id="p-desc" rows={2} value={pDesc} onChange={(e) => setPDesc(e.target.value)} />
             </Field>
             <DialogFooter>
-              <Button variant="secondary" onClick={() => setProdOpen(false)}>
+              <Button variant="secondary" onClick={() => { setProdOpen(false); setEditProd(null); }}>
                 Cancel
               </Button>
               <Button type="submit" loading={saveProduct.isPending}>

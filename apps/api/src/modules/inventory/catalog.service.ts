@@ -690,12 +690,75 @@ export class CatalogService {
     return this.prisma.withTenant(toTenant(ctx), async (tx) => {
       const before = await tx.product.findFirst({
         where: { id, companyId: ctx.companyId, deletedAt: null },
-        include: { variants: { where: { deletedAt: null }, select: { id: true } } },
+        include: {
+          variants: {
+            where: { deletedAt: null },
+            orderBy: [{ isDefault: 'desc' }, { sku: 'asc' }],
+            include: { barcodes: { orderBy: [{ isPrimary: 'desc' }, { code: 'asc' }] } },
+          },
+        },
       });
       if (!before) throw notFound('Product');
 
+      const variantIds = before.variants.map((v) => v.id);
+
+      let nextCode: string | undefined;
+      if (dto.code !== undefined) {
+        nextCode = dto.code.trim().toUpperCase();
+        if (!nextCode) {
+          throw new BusinessRuleException('INVALID_CODE', 'Product code cannot be empty', 422);
+        }
+        if (nextCode !== before.code) {
+          const dup = await tx.product.findFirst({
+            where: { companyId: ctx.companyId, code: nextCode, deletedAt: null, id: { not: id } },
+            select: { id: true },
+          });
+          if (dup) throw new BusinessRuleException('DUPLICATE_CODE', `Product code "${nextCode}" already exists`, 409);
+        }
+      }
+
+      if (dto.unitId !== undefined && dto.unitId !== before.unitId) {
+        const unit = await tx.unit.findFirst({
+          where: { id: dto.unitId, companyId: ctx.companyId, isActive: true },
+          select: { id: true },
+        });
+        if (!unit) throw new BusinessRuleException('UNIT_NOT_FOUND', 'Unit not found or inactive', 422);
+      }
+
+      if (dto.isStockTracked === false && before.isStockTracked && variantIds.length > 0) {
+        const nonZero = await tx.stockBalance.findFirst({
+          where: {
+            companyId: ctx.companyId,
+            variantId: { in: variantIds },
+            OR: [{ qtyOnHand: { not: 0 } }, { qtyReserved: { not: 0 } }],
+          },
+          select: { id: true },
+        });
+        if (nonZero) {
+          throw new BusinessRuleException(
+            'PRODUCT_HAS_STOCK',
+            'Cannot disable stock tracking while any variant has stock on hand or reservations',
+            409,
+          );
+        }
+        const [openTransfers, openAdjustments] = await Promise.all([
+          tx.stockTransferLine.count({
+            where: { variantId: { in: variantIds }, transfer: { status: { in: ['draft', 'in_transit'] } } },
+          }),
+          tx.stockAdjustmentLine.count({
+            where: { variantId: { in: variantIds }, adjustment: { status: { in: ['draft', 'pending_approval'] } } },
+          }),
+        ]);
+        if (openTransfers > 0 || openAdjustments > 0) {
+          throw new BusinessRuleException(
+            'PRODUCT_IN_USE',
+            'Cannot disable stock tracking while product is referenced by open transfers or adjustments',
+            409,
+          );
+        }
+      }
+
       if (dto.productType !== undefined && dto.productType !== before.productType) {
-        const variantIds = before.variants.map((v) => v.id);
         if (variantIds.length > 0) {
           if (dto.productType !== 'raw_material') {
             const usedAsComponent = await tx.bomLine.count({
@@ -724,7 +787,7 @@ export class CatalogService {
         }
       }
 
-      if (dto.categoryId !== undefined && dto.categoryId !== null) {
+      if (dto.categoryId !== undefined && dto.categoryId !== null && dto.categoryId !== before.categoryId) {
         const cat = await tx.productCategory.findFirst({
           where: { id: dto.categoryId, companyId: ctx.companyId, isActive: true },
           select: { id: true },
@@ -732,13 +795,17 @@ export class CatalogService {
         if (!cat) throw new BusinessRuleException('CATEGORY_NOT_FOUND', 'Category not found or inactive', 422);
       }
 
+      const nextName = dto.name !== undefined ? dto.name.trim() : undefined;
       const res = await tx.product.updateMany({
         where: { id, companyId: ctx.companyId, deletedAt: null, version: dto.version },
         data: {
-          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(nextCode !== undefined ? { code: nextCode } : {}),
+          ...(nextName !== undefined ? { name: nextName } : {}),
           ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
+          ...(dto.unitId !== undefined ? { unitId: dto.unitId } : {}),
           ...(dto.productType !== undefined ? { productType: dto.productType } : {}),
+          ...(dto.isStockTracked !== undefined ? { isStockTracked: dto.isStockTracked } : {}),
           ...(dto.costPrice !== undefined ? { costPrice: D(dto.costPrice) } : {}),
           ...(dto.sellingPrice !== undefined ? { sellingPrice: D(dto.sellingPrice) } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -746,6 +813,70 @@ export class CatalogService {
         },
       });
       if (res.count === 0) throw versionMismatch();
+
+      const defaultVariant = before.variants.find((v) => v.isDefault) ?? before.variants[0];
+      if (defaultVariant) {
+        const variantUpdates: Prisma.ProductVariantUpdateInput = {};
+        if (nextCode !== undefined && nextCode !== before.code && defaultVariant.sku === before.code) {
+          const dupSku = await tx.productVariant.findFirst({
+            where: { companyId: ctx.companyId, sku: nextCode, deletedAt: null, id: { not: defaultVariant.id } },
+            select: { id: true },
+          });
+          if (!dupSku) {
+            variantUpdates.sku = nextCode;
+          }
+        }
+        if (nextName !== undefined && nextName !== before.name && defaultVariant.name === before.name) {
+          variantUpdates.name = nextName;
+        }
+        if (Object.keys(variantUpdates).length > 0) {
+          await tx.productVariant.update({
+            where: { id: defaultVariant.id },
+            data: { ...variantUpdates, version: { increment: 1 } },
+          });
+        }
+
+        if (dto.barcode !== undefined) {
+          const nextBarcode = dto.barcode?.trim() || null;
+          const primaryBarcode = defaultVariant.barcodes.find((b) => b.isPrimary) ?? defaultVariant.barcodes[0] ?? null;
+
+          if (nextBarcode === null) {
+            if (primaryBarcode) {
+              await tx.barcode.delete({ where: { id: primaryBarcode.id } });
+            }
+          } else if (!primaryBarcode || primaryBarcode.code !== nextBarcode) {
+            const existingSameVariant = defaultVariant.barcodes.find((b) => b.code === nextBarcode);
+            if (existingSameVariant) {
+              await tx.barcode.updateMany({
+                where: { variantId: defaultVariant.id, isPrimary: true },
+                data: { isPrimary: false },
+              });
+              await tx.barcode.update({
+                where: { id: existingSameVariant.id },
+                data: { isPrimary: true },
+              });
+            } else {
+              const dupBarcode = await tx.barcode.findFirst({
+                where: { companyId: ctx.companyId, code: nextBarcode },
+                select: { id: true },
+              });
+              if (dupBarcode) {
+                throw new BusinessRuleException('DUPLICATE_BARCODE', `Barcode "${nextBarcode}" is already assigned`, 409);
+              }
+              if (primaryBarcode) {
+                await tx.barcode.update({
+                  where: { id: primaryBarcode.id },
+                  data: { code: nextBarcode, isPrimary: true },
+                });
+              } else {
+                await tx.barcode.create({
+                  data: { companyId: ctx.companyId, variantId: defaultVariant.id, code: nextBarcode, isPrimary: true },
+                });
+              }
+            }
+          }
+        }
+      }
 
       const full = await tx.product.findUniqueOrThrow({ where: { id }, include: productInclude });
       await this.audit.recordInTx(
@@ -756,15 +887,23 @@ export class CatalogService {
           entityType: 'product',
           entityId: id,
           before: {
+            code: before.code,
             name: before.name,
+            categoryId: before.categoryId,
+            unitId: before.unitId,
             productType: before.productType,
+            isStockTracked: before.isStockTracked,
             costPrice: fmtCost(before.costPrice),
             sellingPrice: fmtCost(before.sellingPrice),
             isActive: before.isActive,
           },
           after: {
+            code: full.code,
             name: full.name,
+            categoryId: full.categoryId,
+            unitId: full.unitId,
             productType: full.productType,
+            isStockTracked: full.isStockTracked,
             costPrice: fmtCost(full.costPrice),
             sellingPrice: fmtCost(full.sellingPrice),
             isActive: full.isActive,

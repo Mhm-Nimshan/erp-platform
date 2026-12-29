@@ -161,23 +161,35 @@ export class UpdateProductDto {
   @IsInt() @Min(1)
   version!: number;
 
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(64)
+  code?: string;
+
   @IsOptional() @IsString() @MinLength(1) @MaxLength(200)
   name?: string;
 
-  @IsOptional() @IsString() @MaxLength(2000)
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000)
   description?: string | null;
 
-  @IsOptional() @IsUUID()
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID()
   categoryId?: string | null;
+
+  @IsOptional() @IsUUID()
+  unitId?: string;
 
   @IsOptional() @IsIn(PRODUCT_TYPES)
   productType?: ProductType;
+
+  @IsOptional() @IsBoolean()
+  isStockTracked?: boolean;
 
   @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'costPrice must be a non-negative decimal (up to 4 decimals)' })
   costPrice?: string;
 
   @IsOptional() @IsString() @Matches(DECIMAL_4, { message: 'sellingPrice must be a non-negative decimal (up to 4 decimals)' })
   sellingPrice?: string;
+
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MinLength(1) @MaxLength(64)
+  barcode?: string | null;
 
   @IsOptional() @IsBoolean()
   isActive?: boolean;
