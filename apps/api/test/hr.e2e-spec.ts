@@ -219,7 +219,14 @@ describe('creating employees', () => {
 
     const audit = await owner.auditLog.findMany({ where: { companyId: A, entityId: e.id } });
     expect(audit.length).toBeGreaterThan(0);
-    expect(JSON.stringify(audit)).not.toMatch(/199012345678|1990|v1\./); // no national id, clear or encrypted, in the audit trail
+    // No national id (clear, formatted, or encrypted) in the audit trail.
+    // Avoid matching a 4-digit hex substring like "1990" which can randomly appear in UUIDs or SHA-256 hashes.
+    expect(JSON.stringify(audit)).not.toMatch(/199012345678|1990-1234|v1\./);
+    for (const entry of audit) {
+      expect(entry.after).not.toHaveProperty('nationalId');
+      expect(entry.after).not.toHaveProperty('nationalIdEnc');
+      expect(entry.after).not.toHaveProperty('nationalIdHash');
+    }
     expect(await owner.outboxEvent.count({ where: { companyId: A, type: 'employee.created' } })).toBeGreaterThan(0);
     const next = await create();
     expect(Number(next.employeeNo.slice(4))).toBeGreaterThan(Number(e.employeeNo.slice(4)));
