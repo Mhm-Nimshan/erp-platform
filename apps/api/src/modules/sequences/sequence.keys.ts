@@ -57,6 +57,11 @@ export const SEQUENCE_DEFAULTS: Record<string, SequenceDefault> = {
   bom: { prefix: 'BOM-', padding: 5, resetPeriod: 'never', description: 'Bill of materials' },
   work_order: { prefix: 'WO-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing work order' },
   manufacturing_transfer: { prefix: 'MTR-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing branch/warehouse transfer' },
+  material_conversion: { prefix: 'MCN-', padding: 5, resetPeriod: 'yearly', description: 'Raw material physical conversion' },
+  stock_lot: { prefix: 'LOT-', padding: 6, resetPeriod: 'yearly', description: 'Inventory FIFO stock lot' },
+  qc_inspection: { prefix: 'QCI-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing quality inspection' },
+  rework_order: { prefix: 'RWK-', padding: 5, resetPeriod: 'yearly', description: 'Manufacturing rework order' },
+  mfg_incentive: { prefix: 'INC-', padding: 5, resetPeriod: 'yearly', description: 'Employee production incentive entry' },
   // --- banking ---
   bank_deposit: { prefix: 'DEP-', padding: 5, resetPeriod: 'yearly', description: 'Bank deposit' },
   bank_transaction: { prefix: 'BTX-', padding: 5, resetPeriod: 'yearly', description: 'Bank transaction' },
