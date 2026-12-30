@@ -40,6 +40,11 @@ export class RolesController {
     return new Result(await this.roles.update(ctx, meta, id, dto), 'Role updated');
   }
 
+  @Post('roles/:id/reset') @HttpCode(200) @RequirePermissions('platform.access.manage')
+  async reset(@CurrentContext() ctx: RequestContext, @RequestMeta() meta: RequestMetadata, @Param('id', ParseUUIDPipe) id: string) {
+    return new Result(await this.roles.reset(ctx, meta, id), 'Role reset to its default permissions');
+  }
+
   @Delete('roles/:id') @HttpCode(200) @RequirePermissions('roles.manage')
   async remove(@CurrentContext() ctx: RequestContext, @RequestMeta() meta: RequestMetadata, @Param('id', ParseUUIDPipe) id: string) {
     await this.roles.remove(ctx, meta, id);

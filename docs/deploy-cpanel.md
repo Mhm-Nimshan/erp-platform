@@ -183,6 +183,8 @@ Also enable branch protection on `main` (Settings → Branches → require the `
    ```
 
    It prints the administrator's password **once**. (Do not use `pnpm seed`: it creates demo users and refuses to run in production.) Re-running `bootstrap` is safe; the deploy workflow already runs it without the company variables to keep roles and permissions current.
+
+   This user is a Company Admin. To make an existing user Super Admin of every company (needed to edit system roles and individual users' permissions), run `BOOTSTRAP_SUPER_ADMIN_EMAIL="you@example.com" pnpm --filter @erp/api bootstrap` once.
 5. Open `https://erp.example.com` and sign in.
 
 ## 7. Day-to-day: how a change reaches production

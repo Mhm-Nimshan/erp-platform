@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsEmail, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/http/pagination';
 
 export class CreateUserDto {
@@ -35,6 +35,20 @@ export class AssignRoleDto {
 
   @IsOptional() @IsUUID()
   branchId?: string;
+}
+
+/** Replaces all of the user's individual exceptions in the active company. */
+export class SetUserPermissionsDto {
+  @IsInt() @Min(1)
+  version!: number;
+
+  /** Permissions the user has in addition to their roles. */
+  @IsArray() @ArrayUnique() @ArrayMaxSize(500) @IsString({ each: true })
+  grant!: string[];
+
+  /** Permissions the user does not have even though a role includes them. */
+  @IsArray() @ArrayUnique() @ArrayMaxSize(500) @IsString({ each: true })
+  deny!: string[];
 }
 
 export class ListUsersDto extends PageQueryDto {

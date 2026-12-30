@@ -1,10 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentContext, RequirePermissions } from '../../common/auth/decorators';
 import { RequestContext } from '../../common/auth/request-context';
 import { RequestMeta, RequestMetadata } from '../../common/auth/request-meta';
 import { Result } from '../../common/http/api-response';
-import { AssignRoleDto, CreateUserDto, ListUsersDto, UpdateUserDto } from './dto/user.dto';
+import { AssignRoleDto, CreateUserDto, ListUsersDto, SetUserPermissionsDto, UpdateUserDto } from './dto/user.dto';
 import { UsersService } from './users.service';
 
 @ApiTags('users')
@@ -40,6 +40,19 @@ export class UsersController {
   async removeAccess(@CurrentContext() ctx: RequestContext, @RequestMeta() meta: RequestMetadata, @Param('id', ParseUUIDPipe) id: string) {
     await this.users.removeAccess(ctx, meta, id);
     return new Result(null, 'Access removed');
+  }
+
+  @Get(':id/permissions') @RequirePermissions('platform.access.manage')
+  permissions(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.users.getPermissions(ctx, id);
+  }
+
+  @Put(':id/permissions') @RequirePermissions('platform.access.manage')
+  async setPermissions(
+    @CurrentContext() ctx: RequestContext, @RequestMeta() meta: RequestMetadata,
+    @Param('id', ParseUUIDPipe) id: string, @Body() dto: SetUserPermissionsDto,
+  ) {
+    return new Result(await this.users.setPermissions(ctx, meta, id, dto), 'Permissions updated');
   }
 
   @Post(':id/assignments') @RequirePermissions('roles.manage')

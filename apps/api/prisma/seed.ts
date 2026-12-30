@@ -35,6 +35,8 @@ async function main() {
   await branch(services.id, 'HO', 'Head Office');
 
   const users: { email: string; name: string; grants: { company: string; role: string; branchId?: string }[] }[] = [
+    { email: 'super@demo.invalid', name: 'Demo Super Admin', grants: [
+      { company: retail.id, role: 'Super Admin' }, { company: services.id, role: 'Super Admin' } ] },
     { email: 'admin@demo.invalid', name: 'Demo Admin', grants: [
       { company: retail.id, role: 'Company Admin' }, { company: services.id, role: 'Company Admin' } ] },
     { email: 'hr@demo.invalid', name: 'Demo HR Manager', grants: [{ company: retail.id, role: 'HR Manager' }] },

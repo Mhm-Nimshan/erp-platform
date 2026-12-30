@@ -138,11 +138,22 @@ export interface UserRow {
   version: number;
   createdAt: string;
   roles: { assignmentId: string; roleId: string; roleName: string; branchId: string | null }[];
+  /** Number of individual permission exceptions in this company. */
+  customPermissions: number;
+}
+export interface UserPermissions {
+  userId: string;
+  version: number;
+  rolePermissionKeys: string[];
+  grant: string[];
+  deny: string[];
 }
 export interface Role {
   id: string;
   name: string;
   isSystem: boolean;
+  isCustomized: boolean;
+  isLocked: boolean;
   companyId: string | null;
   permissionKeys: string[];
 }
