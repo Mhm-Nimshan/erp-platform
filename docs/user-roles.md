@@ -39,5 +39,12 @@ Notes:
 - Segregation of duties enforced in code: creator of a payment/PO/journal/adjustment cannot also approve it (configurable per workflow, default on).
 - Custom roles may combine any permissions; the permission check is always on the server (`@RequirePermissions()` guard) and returns 403.
 
-## 3. Scope resolution
-A `user_role_assignments` row = (user, role, company, branch or NULL for all branches). Effective permissions on a request = union of assignments for the active company. The active company is selected by the user but validated against their assignments; branch filters apply to branch-owned data.
+## 3. Super Admin access control
+Everything here needs `platform.access.manage`, which only Super Admin holds by default.
+- **System roles** (shared by every company) can have their permissions edited, but not their name, and cannot be deleted. An edited role is marked *Customised*: later releases leave its permissions alone, so new permissions must be added by hand or by resetting the role to its defaults. The Super Admin role is locked and always holds every permission.
+- **Individual users** can be given or denied single permissions on top of their roles, per company (`user_permission_overrides`). A denied permission wins over the roles. Exceptions are deleted with the user's last role in the company.
+- Nobody can change their own access or hand out a permission they do not hold. Every change is audited.
+- **First Super Admin**: run `BOOTSTRAP_SUPER_ADMIN_EMAIL=<existing user> pnpm --filter @erp/api bootstrap`. After that, a Super Admin can assign the role in the Users screen.
+
+## 4. Scope resolution
+A `user_role_assignments` row = (user, role, company, branch or NULL for all branches). Effective permissions on a request = union of assignments for the active company, plus the user's granted exceptions, minus the denied ones. The active company is selected by the user but validated against their assignments; branch filters apply to branch-owned data.

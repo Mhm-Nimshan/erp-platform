@@ -20,6 +20,7 @@ export const PERMISSIONS = {
   'documents.upload': 'Upload general documents',
   'documents.delete': 'Delete general documents',
   'platform.companies.manage': 'Platform: create and manage companies',
+  'platform.access.manage': 'Platform: edit system roles and customise the permissions of individual users',
   // hr
   'organization.manage': 'Manage departments, teams, designations and job grades',
   'employees.view': 'View employees',
@@ -155,9 +156,11 @@ const except = (...prefixes: string[]): PermissionKey[] =>
 const withPrefix = (...prefixes: string[]): PermissionKey[] =>
   ALL_PERMISSION_KEYS.filter((k) => prefixes.some((p) => k.startsWith(p)));
 
+export const SUPER_ADMIN_ROLE = 'Super Admin';
+
 /** Default system roles. `*` entries expand to every permission. */
 export const ROLE_TEMPLATES: Record<string, PermissionKey[]> = {
-  'Super Admin': [...ALL_PERMISSION_KEYS],
+  [SUPER_ADMIN_ROLE]: [...ALL_PERMISSION_KEYS],
   'Company Admin': except('platform.'),
   'HR Manager': [
     ...withPrefix('employees.', 'attendance.', 'leave.', 'payroll.', 'recruitment.', 'performance.', 'training.'),

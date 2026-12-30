@@ -7,6 +7,7 @@ import { Company } from '../../generated/prisma/client';
 import { BusinessRuleException } from '../../common/errors/business.exception';
 import { AuditService } from '../audit/audit.service';
 import { notFound } from '../rbac/guards';
+import { SUPER_ADMIN_ROLE } from '../rbac/permissions.catalogue';
 import { CreateCompanyDto, ListCompaniesDto, UpdateCompanyDto } from './dto/company.dto';
 
 const view = (c: Company) => ({
@@ -52,15 +53,16 @@ export class CompaniesService {
     return toPage(items.map(view), total, q);
   }
 
-  /** Creates a company with a head-office branch and gives the creator the Company Admin role in it. */
+  /** Creates a company with a head-office branch and gives the creator an administrator role in it (Super Admins stay Super Admin). */
   async create(ctx: RequestContext, meta: RequestMetadata, dto: CreateCompanyDto) {
     const company = await this.prisma.company.create({
       data: { name: dto.name, baseCurrency: dto.baseCurrency ?? 'LKR', timezone: dto.timezone ?? 'Asia/Colombo' },
     });
     // Everything below runs in the new tenant's context.
     await this.prisma.withTenant({ companyId: company.id }, async (tx) => {
-      const adminRole = await tx.role.findFirst({ where: { companyId: null, name: 'Company Admin' } });
-      if (!adminRole) throw new BusinessRuleException('SEED_MISSING', 'System role "Company Admin" is not seeded', 500);
+      const roleName = ctx.permissions.has('platform.access.manage') ? SUPER_ADMIN_ROLE : 'Company Admin';
+      const adminRole = await tx.role.findFirst({ where: { companyId: null, name: roleName } });
+      if (!adminRole) throw new BusinessRuleException('SEED_MISSING', `System role "${roleName}" is not seeded`, 500);
       await tx.branch.create({ data: { companyId: company.id, code: 'HO', name: 'Head Office' } });
       await tx.userRoleAssignment.create({ data: { userId: ctx.userId, roleId: adminRole.id, companyId: company.id } });
       await this.audit.recordInTx(tx, {

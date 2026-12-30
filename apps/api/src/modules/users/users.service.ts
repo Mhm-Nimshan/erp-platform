@@ -9,17 +9,24 @@ import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../auth/password.service';
 import { passwordPolicyViolation } from '../auth/password-policy';
 import { assertGrantable, assertNotSelf, notFound, versionMismatch } from '../rbac/guards';
-import { AssignRoleDto, CreateUserDto, ListUsersDto, UpdateUserDto } from './dto/user.dto';
+import { AssignRoleDto, CreateUserDto, ListUsersDto, SetUserPermissionsDto, UpdateUserDto } from './dto/user.dto';
 
 const includeFor = (companyId: string) =>
-  ({ assignments: { where: { companyId }, include: { role: true } } }) satisfies Prisma.UserInclude;
+  ({
+    assignments: { where: { companyId }, include: { role: true } },
+    permissionOverrides: { where: { companyId }, include: { permission: true } },
+  }) satisfies Prisma.UserInclude;
 type UserRow = Prisma.UserGetPayload<{ include: ReturnType<typeof includeFor> }>;
 
 /** Never includes password hashes or MFA secrets. */
 const view = (u: UserRow) => ({
   id: u.id, email: u.email, fullName: u.fullName, status: u.status, mfaEnabled: u.mfaEnabled, version: u.version, createdAt: u.createdAt,
   roles: u.assignments.map((a) => ({ assignmentId: a.id, roleId: a.roleId, roleName: a.role.name, branchId: a.branchId })),
+  customPermissions: u.permissionOverrides.length,
 });
+
+const overrideKeys = (u: UserRow, effect: 'grant' | 'deny') =>
+  u.permissionOverrides.filter((o) => o.effect === effect).map((o) => o.permission.key).sort();
 
 @Injectable()
 export class UsersService {
@@ -99,7 +106,9 @@ export class UsersService {
       const target = await tx.user.findFirst({ where: { id, ...this.inCompany(ctx) }, include: includeFor(ctx.companyId) });
       if (!target) throw notFound('User');
       for (const a of target.assignments) assertGrantable(ctx.permissions, await this.rolePermissionKeys(tx, a.roleId));
+      assertGrantable(ctx.permissions, overrideKeys(target, 'grant'));
       await tx.userRoleAssignment.deleteMany({ where: { userId: id, companyId: ctx.companyId } });
+      await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
       await tx.userSession.updateMany({ where: { userId: id, companyId: ctx.companyId, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.recordInTx(tx, auditEntry(ctx, meta, { module: 'users', action: 'remove_access', entityType: 'user', entityId: id, before: view(target) }));
     });
@@ -127,6 +136,12 @@ export class UsersService {
       if (!a) throw notFound('Assignment');
       assertGrantable(ctx.permissions, await this.rolePermissionKeys(tx, a.roleId)); // cannot demote someone above you
       await tx.userRoleAssignment.delete({ where: { id: a.id } });
+      if ((await tx.userRoleAssignment.count({ where: { userId: id, companyId: ctx.companyId } })) === 0) {
+        // Last role gone = no access here. Drop the exceptions so they do not silently return with a future role.
+        const target = await tx.user.findUniqueOrThrow({ where: { id }, include: includeFor(ctx.companyId) });
+        assertGrantable(ctx.permissions, overrideKeys(target, 'grant'));
+        await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
+      }
       await this.audit.recordInTx(tx, auditEntry(ctx, meta, {
         module: 'users', action: 'unassign_role', entityType: 'user', entityId: id, before: { assignmentId: a.id, roleId: a.roleId, branchId: a.branchId },
       }));
@@ -135,7 +150,57 @@ export class UsersService {
     });
   }
 
+  /** What the user's roles give them in this company, plus their individual exceptions. */
+  async getPermissions(ctx: RequestContext, id: string) {
+    return this.prisma.withTenant(toTenant(ctx), (tx) => this.permissionsView(tx, ctx, id));
+  }
+
+  /** Replaces the user's individual exceptions. Roles are untouched; sessions pick the change up on the next request. */
+  async setPermissions(ctx: RequestContext, meta: RequestMetadata, id: string, dto: SetUserPermissionsDto) {
+    assertNotSelf(ctx, id);
+    const both = dto.grant.filter((k) => dto.deny.includes(k));
+    if (both.length > 0) {
+      throw new BusinessRuleException('CONFLICTING_PERMISSIONS', `A permission cannot be both added and removed: ${both.join(', ')}`, 422);
+    }
+    return this.prisma.withTenant(toTenant(ctx), async (tx) => {
+      const before = await this.permissionsView(tx, ctx, id);
+      const wanted = [...dto.grant, ...dto.deny];
+      const rows = await tx.permission.findMany({ where: { key: { in: wanted } } });
+      const idByKey = new Map(rows.map((r) => [r.key, r.id]));
+      const unknown = wanted.filter((k) => !idByKey.has(k));
+      if (unknown.length > 0) throw new BusinessRuleException('UNKNOWN_PERMISSION', `Unknown permission(s): ${unknown.join(', ')}`, 422);
+
+      // Only what actually changes has to be covered by the actor's own permissions.
+      const changed = (was: string[], now: string[]) => [...was.filter((k) => !now.includes(k)), ...now.filter((k) => !was.includes(k))];
+      assertGrantable(ctx.permissions, [...changed(before.grant, dto.grant), ...changed(before.deny, dto.deny)]);
+
+      const res = await tx.user.updateMany({ where: { id, version: dto.version }, data: { version: { increment: 1 } } });
+      if (res.count === 0) throw versionMismatch();
+      const row = (effect: 'grant' | 'deny') => (key: string) => ({ companyId: ctx.companyId, userId: id, permissionId: idByKey.get(key)!, effect });
+      await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
+      await tx.userPermissionOverride.createMany({ data: [...dto.grant.map(row('grant')), ...dto.deny.map(row('deny'))] });
+
+      const after = await this.permissionsView(tx, ctx, id);
+      await this.audit.recordInTx(tx, auditEntry(ctx, meta, {
+        module: 'users', action: 'set_permissions', entityType: 'user', entityId: id,
+        before: { grant: before.grant, deny: before.deny }, after: { grant: after.grant, deny: after.deny },
+      }));
+      return after;
+    });
+  }
+
   // ---- helpers ----
+
+  private async permissionsView(tx: Prisma.TransactionClient, ctx: RequestContext, id: string) {
+    const u = await tx.user.findFirst({ where: { id, ...this.inCompany(ctx) }, include: includeFor(ctx.companyId) });
+    if (!u) throw notFound('User');
+    const rows = await tx.rolePermission.findMany({ where: { roleId: { in: u.assignments.map((a) => a.roleId) } }, include: { permission: true } });
+    return {
+      userId: u.id, version: u.version,
+      rolePermissionKeys: [...new Set(rows.map((r) => r.permission.key))].sort(),
+      grant: overrideKeys(u, 'grant'), deny: overrideKeys(u, 'deny'),
+    };
+  }
 
   private async rolePermissionKeys(tx: Prisma.TransactionClient, roleId: string): Promise<string[]> {
     const rows = await tx.rolePermission.findMany({ where: { roleId }, include: { permission: true } });

@@ -2,11 +2,12 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, UserCog, UserX } from 'lucide-react';
+import { KeyRound, Plus, Trash2, UserCog, UserX } from 'lucide-react';
 import { Suspense } from 'react';
 import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { UserPermissionsDialog } from '@/components/access/user-permissions-dialog';
 import { DataTable, type Column } from '@/components/data/data-table';
 import { SearchBox } from '@/components/data/search-box';
 import { PageHeader, RequirePermission } from '@/components/layout/page';
@@ -156,6 +157,7 @@ function UsersList() {
   const [creating, setCreating] = React.useState(false);
   const [managing, setManaging] = React.useState<UserRow | null>(null);
   const [removing, setRemoving] = React.useState<UserRow | null>(null);
+  const [customising, setCustomising] = React.useState<UserRow | null>(null);
   const list = useQuery({ queryKey: ['users', t.apiParams], queryFn: () => apiRequest<UserRow[], PageMeta>('/users', { query: t.apiParams as Record<string, string | number> }), placeholderData: (p) => p });
   const removeAccess = useMutation({
     mutationFn: (id: string) => api.post(`/users/${id}/remove-access`, {}),
@@ -165,12 +167,18 @@ function UsersList() {
   const columns: Column<UserRow>[] = [
     { key: 'name', header: 'Name', sortKey: 'fullName', cell: (u) => <span className="font-medium">{u.fullName}</span> },
     { key: 'email', header: 'Email', sortKey: 'email', cell: (u) => u.email },
-    { key: 'roles', header: 'Roles', cell: (u) => (u.roles.length ? u.roles.map((r) => r.roleName).join(', ') : <span className="text-muted-foreground">none</span>) },
+    { key: 'roles', header: 'Roles', cell: (u) => (
+      <>
+        {u.roles.length ? u.roles.map((r) => r.roleName).join(', ') : <span className="text-muted-foreground">none</span>}
+        {u.customPermissions > 0 ? <Badge className="ml-2" tone="warning">Custom permissions</Badge> : null}
+      </>
+    ) },
     { key: 'status', header: 'Status', cell: (u) => <StatusBadge status={u.status} /> },
     { key: 'created', header: 'Created', sortKey: 'createdAt', cell: (u) => formatDate(u.createdAt) },
     { key: 'act', header: '', cell: (u) => (
       <span className="flex gap-1">
         {can('users.update') || can('roles.manage') ? <Button size="sm" variant="ghost" aria-label={`Manage ${u.fullName}`} onClick={() => setManaging(u)}><UserCog className="h-3.5 w-3.5" aria-hidden="true" /></Button> : null}
+        {can('platform.access.manage') && u.id !== profile.user.id ? <Button size="sm" variant="ghost" aria-label={`Permissions for ${u.fullName}`} title="Customise permissions" onClick={() => setCustomising(u)}><KeyRound className="h-3.5 w-3.5" aria-hidden="true" /></Button> : null}
         {can('users.deactivate') && u.id !== profile.user.id && u.roles.length > 0 ? <Button size="sm" variant="ghost" aria-label={`Remove access for ${u.fullName}`} onClick={() => setRemoving(u)}><UserX className="h-3.5 w-3.5" aria-hidden="true" /></Button> : null}
       </span>
     ) },
@@ -188,6 +196,7 @@ function UsersList() {
       </Card>
       <CreateUserDialog open={creating} onOpenChange={setCreating} />
       {managing ? <ManageDialog user={managing} open onOpenChange={(o) => !o && setManaging(null)} /> : null}
+      {customising ? <UserPermissionsDialog key={customising.id} user={customising} onClose={() => setCustomising(null)} /> : null}
       <ConfirmDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)} title="Remove access" description={`${removing?.fullName ?? ''} will lose all roles in this company and be signed out of it. Their other companies are not affected.`} confirmLabel="Remove access" destructive loading={removeAccess.isPending} onConfirm={() => removeAccess.mutate(removing!.id)} />
     </>
   );

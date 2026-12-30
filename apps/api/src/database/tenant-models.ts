@@ -35,7 +35,7 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   'ScheduledReport', 'Setting', 'Shift', 'ShiftAssignment', 'StatutoryRule', 'StockAdjustment',
   'StockAdjustmentLine', 'StockBalance', 'StockFifoLayer', 'StockLedger', 'StockReservation', 'StockTransfer', 'StockTransferLine',
   'Supplier', 'SupplierContact', 'SupplierInvoice', 'SupplierInvoiceLine', 'SupplierPayment', 'SupplierQuotation',
-  'Team', 'TimeEntry', 'Timesheet', 'TrainingRecord', 'Unit', 'UnitConversion', 'Vacancy', 'Warehouse',
+  'Team', 'TimeEntry', 'Timesheet', 'TrainingRecord', 'Unit', 'UnitConversion', 'UserPermissionOverride', 'Vacancy', 'Warehouse',
   'WarehouseLocation', 'WorkOrder', 'WorkOrderAssignment', 'WorkOrderCost', 'WorkOrderMaterial', 'WorkOrderProgressLog',
   'WorkOrderStage', 'WorkOrderStatusHistory', 'WorkflowAction', 'WorkflowDefinition',
   'WorkflowDelegation', 'WorkflowInstance', 'WorkflowStep', 'WorkflowTask',

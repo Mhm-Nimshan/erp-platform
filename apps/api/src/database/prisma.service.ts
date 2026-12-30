@@ -8,7 +8,7 @@ import { scopeArgs } from './tenant-scope';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Writes to these models change what someone may do, so cached access (RbacService) must be dropped after commit. */
-const ACCESS_MODELS = new Set(['Role', 'RolePermission', 'UserRoleAssignment', 'Permission']);
+const ACCESS_MODELS = new Set(['Role', 'RolePermission', 'UserRoleAssignment', 'UserPermissionOverride', 'Permission']);
 const READ_OPERATIONS = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
 
 interface TxState {
