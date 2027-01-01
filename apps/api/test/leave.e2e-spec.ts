@@ -485,7 +485,8 @@ describe('adjustments, rollover and the ledger', () => {
     const hr = await as('hrmgr');
     const prev = currentYear - 1;
     const t = await owner.leaveType.findFirstOrThrow({ where: { companyId: A, code: 'ANN' } });
-    await owner.leaveLedger.create({ data: { companyId: A, employeeId: ids.e_orphan!, leaveTypeId: t.id, year: prev, entryType: 'accrual', days: 14, effectiveDate: new Date(`${prev}-01-01T00:00:00Z`), note: 'test data' } });
+    // In the first days of January the setup has already accrued last year (see planningYears)
+    if ((await ledgerSum(ids.e_orphan!, 'ANN', prev)) === 0) await owner.leaveLedger.create({ data: { companyId: A, employeeId: ids.e_orphan!, leaveTypeId: t.id, year: prev, entryType: 'accrual', days: 14, effectiveDate: new Date(`${prev}-01-01T00:00:00Z`), note: 'test data' } });
     await owner.leaveLedger.create({ data: { companyId: A, employeeId: ids.e_orphan!, leaveTypeId: t.id, year: prev, entryType: 'usage', days: -6, effectiveDate: new Date(`${prev}-06-01T00:00:00Z`), note: 'test data' } }); // 8 left
 
     expect((await hr.post('/leave/entitlements/rollover', { fromYear: currentYear })).body.error.code).toBe('YEAR_NOT_ENDED');
@@ -497,7 +498,7 @@ describe('adjustments, rollover and the ledger', () => {
 
     const again = await hr.post('/leave/entitlements/rollover', { fromYear: prev });
     expect(again.status).toBe(200);
-    expect(await owner.leaveLedger.count({ where: { employeeId: ids.e_orphan, period: `rollover:${prev}` } })).toBe(2); // idempotent: nothing new
+    expect(await owner.leaveLedger.count({ where: { employeeId: ids.e_orphan, leaveTypeId: t.id, period: `rollover:${prev}` } })).toBe(2); // idempotent: nothing new
     expect(Number(again.body.data.carriedForward)).toBe(0);
   });
 
