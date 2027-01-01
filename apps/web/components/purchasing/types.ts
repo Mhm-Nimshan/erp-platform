@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { formatProductType, type ProductType } from '@/components/inventory/types';
 import { listOf } from '@/lib/api';
 
 export const SUPPLIER_STATUSES = ['active', 'inactive'] as const;
@@ -420,7 +421,7 @@ export interface VariantChoice {
   name: string;
   productCode: string;
   productName: string;
-  productType: 'raw_material' | 'finished_good';
+  productType: ProductType;
   costPrice: string;
 }
 
@@ -434,7 +435,7 @@ interface ProductLookupRow {
   id: string;
   code: string;
   name: string;
-  productType?: 'raw_material' | 'finished_good';
+  productType?: ProductType;
   costPrice: string;
   variants: {
     id: string;
@@ -447,8 +448,7 @@ interface ProductLookupRow {
 }
 
 export function formatPurchasingVariantLabel(v: VariantChoice): string {
-  const tag = v.productType === 'raw_material' ? 'Raw Material' : 'Complete Product';
-  return `${v.sku} — ${v.productName} [${tag}]`;
+  return `${v.sku} — ${v.productName} [${formatProductType(v.productType)}]`;
 }
 
 export function useSuppliersLookup(enabled = true) {

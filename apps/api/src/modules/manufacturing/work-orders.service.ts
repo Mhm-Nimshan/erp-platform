@@ -53,7 +53,9 @@ import {
 } from './manufacturing.shared';
 
 const workOrderDetailInclude = {
-  bom: { select: { id: true, code: true, name: true, outputQty: true } },
+  bom: {
+    select: { id: true, code: true, name: true, outputQty: true, department: { select: { id: true, code: true, name: true } } },
+  },
   materials: { orderBy: { id: 'asc' as const } },
   costs: { orderBy: { createdAt: 'asc' as const } },
   transfers: { orderBy: { createdAt: 'asc' as const } },
@@ -94,6 +96,7 @@ export class WorkOrdersService {
         code: wo.bom.code,
         name: wo.bom.name,
         outputQty: fmtQty(wo.bom.outputQty),
+        department: wo.bom.department,
       },
       finishedVariantId: wo.finishedVariantId,
       finishedVariant: finished
@@ -328,6 +331,7 @@ export class WorkOrdersService {
       ...(q.status ? { status: q.status } : {}),
       ...(q.branchId ? { branchId: q.branchId } : {}),
       ...(q.bomId ? { bomId: q.bomId } : {}),
+      ...(q.departmentId ? { bom: { departmentId: q.departmentId } } : {}),
       ...(search
         ? {
             OR: [
@@ -837,10 +841,10 @@ export class WorkOrdersService {
       const variants = await assertActiveVariants(tx, ctx.companyId, [...seen]);
       for (const componentId of seen) {
         const comp = variants.get(componentId);
-        if (comp && comp.productType !== 'raw_material') {
+        if (comp && comp.productType === 'finished_good') {
           throw new BusinessRuleException(
             'INVALID_BOM_COMPONENT',
-            `Component "${comp.sku}" is a complete product; only raw material products can be added to a work order`,
+            `Component "${comp.sku}" is a complete product; only raw materials and semi-finished items can be added to a work order`,
             422,
           );
         }

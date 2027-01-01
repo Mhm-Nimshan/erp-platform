@@ -14,6 +14,8 @@ import { useToast } from '@/components/ui/toast';
 import { api, apiRequest, errorMessage, type PageMeta } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { formatDecimal, humanize } from '@/lib/utils';
+import { formatProductType } from '@/components/inventory/types';
+import { BomBreakdownPanel } from './bom-breakdown';
 import {
   COST_BASES,
   COST_TYPES,
@@ -22,6 +24,8 @@ import {
   formatMoney,
   formatPercent,
   formatVariantLabel,
+  useManufacturingBomsLookup,
+  useProductionUnits,
   useVariantLookupMap,
   type BomDetail,
   type BomSummary,
@@ -162,7 +166,7 @@ function printBomCostSheet(bom: BomDetail, variantMap: ReadonlyMap<string, { pro
   <table>
     <thead>
       <tr>
-        <th style="text-align:left">Raw Material (Item)</th>
+        <th style="text-align:left">Component</th>
         <th>Units</th>
         <th class="r">Qty</th>
         <th class="r">Unit Price</th>
@@ -192,16 +196,32 @@ export function BomsTab() {
 
   const variants = useVariantLookupMap();
   const finishedProductVariants = React.useMemo(
-    () => (variants.data ?? []).filter((v) => v.productType === 'finished_good'),
+    () => (variants.data ?? []).filter((v) => v.productType !== 'raw_material'),
     [variants.data],
   );
   const rawMaterialVariants = React.useMemo(
     () => (variants.data ?? []).filter((v) => v.productType === 'raw_material'),
     [variants.data],
   );
+  const unitItemVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => v.productType === 'semi_finished'),
+    [variants.data],
+  );
+  const units = useProductionUnits();
+  const activeBoms = useManufacturingBomsLookup();
+  // Semi-finished items rarely have a catalog cost, so the live preview uses the estimate of the item's own BOM.
+  const componentCost = React.useMemo(() => {
+    const itemCosts = new Map<string, number>();
+    for (const b of activeBoms.data ?? []) {
+      if (b.estimate && !itemCosts.has(b.finishedVariantId)) itemCosts.set(b.finishedVariantId, Number(b.estimate.totalUnitCost));
+    }
+    return (v: { id: string; productType: string; costPrice: string } | undefined) =>
+      (v?.productType === 'semi_finished' ? itemCosts.get(v.id) : undefined) ?? Number(v?.costPrice ?? 0);
+  }, [activeBoms.data]);
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
   const [activeFilter, setActiveFilter] = React.useState<string>('');
+  const [unitFilter, setUnitFilter] = React.useState('');
   const [previewId, setPreviewId] = React.useState<string | null>(null);
 
   // Create / Edit modal state
@@ -209,6 +229,7 @@ export function BomsTab() {
   const [editingBom, setEditingBom] = React.useState<BomDetail | null>(null);
   const [name, setName] = React.useState('');
   const [finishedVariantId, setFinishedVariantId] = React.useState('');
+  const [departmentId, setDepartmentId] = React.useState('');
   const [outputQty, setOutputQty] = React.useState('1');
   const [marginType, setMarginType] = React.useState<MarginType>('percent');
   const [marginValue, setMarginValue] = React.useState('20');
@@ -219,7 +240,7 @@ export function BomsTab() {
   const [formError, setFormError] = React.useState<string | null>(null);
 
   const bomsQuery = useQuery({
-    queryKey: ['manufacturing', 'boms', query, activeFilter],
+    queryKey: ['manufacturing', 'boms', query, activeFilter, unitFilter],
     queryFn: () =>
       apiRequest<BomSummary[], PageMeta>('/manufacturing/boms', {
         query: {
@@ -227,6 +248,7 @@ export function BomsTab() {
           pageSize: query.pageSize,
           sort: query.sort,
           isActive: activeFilter === '' ? undefined : activeFilter,
+          departmentId: unitFilter || undefined,
         },
       }),
     placeholderData: (prev) => prev,
@@ -247,6 +269,7 @@ export function BomsTab() {
     setEditingBom(null);
     setName('');
     setFinishedVariantId('');
+    setDepartmentId(unitFilter);
     setOutputQty('1');
     setMarginType('percent');
     setMarginValue('20');
@@ -263,6 +286,7 @@ export function BomsTab() {
     setEditingBom(bom);
     setName(bom.name);
     setFinishedVariantId(bom.finishedVariantId);
+    setDepartmentId(bom.departmentId ?? '');
     setOutputQty(formatDecimal(bom.outputQty));
     setMarginType(bom.marginType);
     setMarginValue(formatDecimal(bom.marginValue));
@@ -295,6 +319,7 @@ export function BomsTab() {
     setEditingBom(null);
     setName(`${bom.name} (Copy)`);
     setFinishedVariantId('');
+    setDepartmentId(bom.departmentId ?? '');
     setOutputQty(formatDecimal(bom.outputQty));
     setMarginType(bom.marginType);
     setMarginValue(formatDecimal(bom.marginValue));
@@ -365,7 +390,7 @@ export function BomsTab() {
           notes: l.notes.trim() || undefined,
         }));
       if (cleanedLines.length === 0) {
-        throw new Error('Enter a quantity greater than 0 for at least one raw material component.');
+        throw new Error('Enter a quantity greater than 0 for at least one component.');
       }
 
       const cleanedCosts = costItems
@@ -381,6 +406,7 @@ export function BomsTab() {
         return api.patch<BomDetail>(`/manufacturing/boms/${editingBom.id}`, {
           version: editingBom.version,
           name: name.trim(),
+          departmentId: departmentId || null,
           outputQty: outputQty.trim() || '1',
           marginType,
           marginValue: marginValue.trim() || '0',
@@ -394,6 +420,7 @@ export function BomsTab() {
       return api.post<BomDetail>('/manufacturing/boms', {
         name: name.trim(),
         finishedVariantId,
+        departmentId: departmentId || undefined,
         outputQty: outputQty.trim() || '1',
         marginType,
         marginValue: marginValue.trim() || '0',
@@ -412,6 +439,8 @@ export function BomsTab() {
     onError: (err) => setFormError(errorMessage(err)),
   });
 
+  const outputIsUnitItem = variants.map.get(finishedVariantId)?.productType === 'semi_finished';
+
   // Live preview estimate inside create/edit modal
   const liveEstimate = React.useMemo(() => {
     const out = Math.max(Number(outputQty) || 1, 0.0001);
@@ -419,7 +448,7 @@ export function BomsTab() {
     for (const l of lines) {
       if (!l.componentVariantId) continue;
       const variant = variants.map.get(l.componentVariantId);
-      const unitCost = Number(variant?.costPrice ?? 0);
+      const unitCost = componentCost(variant);
       const qty = Number(l.qtyRequired) || 0;
       const scrap = Number(l.scrapPercent) || 0;
       batchMaterial += qty * (1 + scrap / 100) * unitCost;
@@ -446,7 +475,7 @@ export function BomsTab() {
       sellingPrice: sellingPrice.toFixed(2),
       effectivePct: effectivePct.toFixed(2),
     };
-  }, [lines, costItems, outputQty, marginType, marginValue, variants.map]);
+  }, [lines, costItems, outputQty, marginType, marginValue, variants.map, componentCost]);
 
   const columns: Column<BomSummary>[] = [
     {
@@ -463,14 +492,14 @@ export function BomsTab() {
         <div>
           <p className="font-medium">{b.name}</p>
           <p className="text-xs text-muted-foreground">
-            Output: {formatDecimal(b.outputQty)} · {b.lines?.length ?? b.linesCount ?? 0} raw materials · {b.costItems?.length ?? b.costItemsCount ?? 0} costs
+            Output: {formatDecimal(b.outputQty)} · {b.lines?.length ?? b.linesCount ?? 0} components · {b.costItems?.length ?? b.costItemsCount ?? 0} costs
           </p>
         </div>
       ),
     },
     {
       key: 'finished',
-      header: 'Finished Product',
+      header: 'Output Item',
       cell: (b) => {
         const v = variants.map.get(b.finishedVariantId);
         const sku = b.finishedVariant?.sku ?? b.finishedVariantSku ?? v?.sku;
@@ -482,6 +511,11 @@ export function BomsTab() {
           </div>
         );
       },
+    },
+    {
+      key: 'unit',
+      header: 'Production Unit',
+      cell: (b) => (b.department ? <Badge tone="info">{b.department.name}</Badge> : <span className="text-muted-foreground">-</span>),
     },
     {
       key: 'unitCost',
@@ -545,7 +579,7 @@ export function BomsTab() {
               Bills of Materials (BOM)
             </CardTitle>
             <CardDescription>
-              Define finished product recipes, raw material quantities with scrap allowance, direct manufacturing costs, and profit margin targets.
+              Define what each production unit makes, then combine unit items and raw materials into final products, with scrap allowance, direct manufacturing costs, and profit margin targets.
             </CardDescription>
           </div>
           {canManageBom ? (
@@ -568,6 +602,22 @@ export function BomsTab() {
             <option value="true">Active only</option>
             <option value="false">Inactive only</option>
           </Select>
+          <Select
+            aria-label="Filter BOMs by production unit"
+            className="w-52"
+            value={unitFilter}
+            onChange={(e) => {
+              setUnitFilter(e.target.value);
+              setQuery((c) => ({ ...c, page: 1 }));
+            }}
+          >
+            <option value="">All production units</option>
+            {(units.data ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </Select>
         </div>
         <DataTable
           caption="Bills of Materials"
@@ -581,7 +631,7 @@ export function BomsTab() {
           onRetry={() => void bomsQuery.refetch()}
           rowKey={(b) => b.id}
           emptyTitle="No Bills of Materials yet"
-          emptyDescription="Create a BOM to link raw materials, direct production costs, and target margins to a finished product."
+          emptyDescription="Create a BOM to link components, direct production costs, and target margins to a unit item or complete product."
           emptyAction={
             canManageBom ? (
               <Button size="sm" onClick={openCreateModal}>
@@ -611,7 +661,7 @@ export function BomsTab() {
               {/* Header Info */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 p-3 text-sm">
                 <div>
-                  <span className="text-muted-foreground">Finished Product: </span>
+                  <span className="text-muted-foreground">Output Item: </span>
                   <span className="font-medium">
                     {previewQuery.data.finishedVariant?.productName ??
                       previewQuery.data.finishedVariantName ??
@@ -625,6 +675,7 @@ export function BomsTab() {
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
+                  {previewQuery.data.department ? <Badge>{previewQuery.data.department.name}</Badge> : null}
                   <Badge tone="info">Batch Output: {formatDecimal(previewQuery.data.outputQty)}</Badge>
                   <ManufacturingStatusBadge status={previewQuery.data.isActive ? 'active' : 'inactive'} />
                 </div>
@@ -662,12 +713,12 @@ export function BomsTab() {
 
               {/* Category-Grouped Cost Sheet Table */}
               <div>
-                <h3 className="mb-2 text-sm font-semibold">Cost Sheet — Raw Materials ({previewQuery.data.lines.length})</h3>
+                <h3 className="mb-2 text-sm font-semibold">Cost Sheet — Components ({previewQuery.data.lines.length})</h3>
                 <div className="overflow-x-auto rounded-md border border-border">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-muted/40 text-left text-xs uppercase text-muted-foreground">
-                        <th className="px-3 py-2 font-medium">Raw Material (Item)</th>
+                        <th className="px-3 py-2 font-medium">Component</th>
                         <th className="px-3 py-2 text-center font-medium">Units</th>
                         <th className="px-3 py-2 text-right font-medium">Qty</th>
                         <th className="px-3 py-2 text-right font-medium">Unit Price</th>
@@ -699,6 +750,11 @@ export function BomsTab() {
                                   {l.sku ?? l.componentVariantSku ?? v?.sku ? (
                                     <span className="ml-1.5 font-mono text-xs text-muted-foreground">{l.sku ?? l.componentVariantSku ?? v?.sku}</span>
                                   ) : null}
+                                  {l.productType === 'semi_finished' ? (
+                                    <span className="ml-1.5">
+                                      <Badge tone="info">{formatProductType(l.productType)}</Badge>
+                                    </span>
+                                  ) : null}
                                   {l.notes ? <p className="text-xs text-muted-foreground">{l.notes}</p> : null}
                                 </td>
                                 <td className="px-3 py-2 text-center text-xs uppercase text-muted-foreground">{unitCode}</td>
@@ -719,6 +775,10 @@ export function BomsTab() {
                   </table>
                 </div>
               </div>
+
+              {previewQuery.data.lines.some((l) => l.productType === 'semi_finished') ? (
+                <BomBreakdownPanel key={previewQuery.data.id} bomId={previewQuery.data.id} />
+              ) : null}
 
               {/* Manufacturing Cost Items Table */}
               <div>
@@ -787,7 +847,7 @@ export function BomsTab() {
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
         <DialogContent
           title={editingBom ? `Edit BOM — ${editingBom.code}` : 'Create Bill of Materials'}
-          description="Configure finished product output, raw material components, manufacturing costs, and profit margin."
+          description="Configure the output item, its production unit, components, manufacturing costs, and profit margin."
           className="max-w-3xl"
         >
           <form
@@ -803,7 +863,7 @@ export function BomsTab() {
               <Field label="BOM Name" htmlFor="bom-name" required>
                 <Input id="bom-name" required placeholder="e.g. Standard Widget Assembly" value={name} onChange={(e) => setName(e.target.value)} />
               </Field>
-              <Field label="Finished Product Variant" htmlFor="bom-finished" required hint="Only Complete Products can be manufactured">
+              <Field label="Output Item" htmlFor="bom-finished" required hint="A semi-finished item made by one unit, or a complete product">
                 <Select
                   id="bom-finished"
                   required
@@ -811,15 +871,34 @@ export function BomsTab() {
                   value={finishedVariantId}
                   onChange={(e) => setFinishedVariantId(e.target.value)}
                 >
-                  <option value="">Select complete product...</option>
+                  <option value="">Select output item...</option>
                   {finishedProductVariants.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {formatVariantLabel(v)}
+                      [{formatProductType(v.productType)}] {formatVariantLabel(v)}
                     </option>
                   ))}
                 </Select>
               </Field>
             </div>
+
+            <Field
+              label="Production Unit"
+              htmlFor="bom-unit"
+              required={outputIsUnitItem}
+              hint={units.data?.length === 0 ? 'No units yet. Add them under Settings → Production Units.' : 'The unit that makes this item'}
+            >
+              <Select id="bom-unit" required={outputIsUnitItem} value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+                <option value="">{outputIsUnitItem ? 'Select production unit...' : 'Not assigned'}</option>
+                {editingBom?.department && !(units.data ?? []).some((u) => u.id === editingBom.department?.id) ? (
+                  <option value={editingBom.department.id}>{editingBom.department.name} (inactive)</option>
+                ) : null}
+                {(units.data ?? []).map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Batch Output Qty" htmlFor="bom-output" required hint="Finished units per BOM batch">
@@ -846,13 +925,13 @@ export function BomsTab() {
               </label>
             ) : null}
 
-            {/* Raw Material Lines */}
+            {/* Component Lines */}
             <div className="space-y-2 rounded-md border border-border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold">Raw Material Components</h3>
+                  <h3 className="text-sm font-semibold">Components</h3>
                   <p className="text-xs text-muted-foreground">
-                    Only Raw Material products can be added here. Leave Qty blank or 0 to skip unused checklist items on save.
+                    Add raw materials and semi-finished items made by other units. Leave Qty blank or 0 to skip unused checklist items on save.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -860,13 +939,13 @@ export function BomsTab() {
                     <ListPlus className="h-3.5 w-3.5" aria-hidden="true" /> Load All Raw Materials
                   </Button>
                   <Button variant="secondary" size="sm" onClick={() => setLines((c) => [...c, emptyLine()])}>
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Material
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Component
                   </Button>
                 </div>
               </div>
-              {rawMaterialVariants.length === 0 ? (
+              {rawMaterialVariants.length + unitItemVariants.length === 0 ? (
                 <p className="rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-muted-foreground">
-                  No Raw Material products found. Go to <strong>Inventory → Catalog</strong> and create or mark products as <strong>Raw Material</strong> first.
+                  No component products found. Go to <strong>Inventory → Catalog</strong> and create or mark products as <strong>Raw Material</strong> first.
                 </p>
               ) : null}
               <div className="space-y-2">
@@ -874,7 +953,7 @@ export function BomsTab() {
                   const selectedVariant = l.componentVariantId ? variants.map.get(l.componentVariantId) : undefined;
                   const qtyNum = Number(l.qtyRequired) || 0;
                   const scrapNum = Number(l.scrapPercent) || 0;
-                  const lineTotal = selectedVariant && qtyNum > 0 ? qtyNum * (1 + scrapNum / 100) * Number(selectedVariant.costPrice || 0) : 0;
+                  const lineTotal = selectedVariant && qtyNum > 0 ? qtyNum * (1 + scrapNum / 100) * componentCost(selectedVariant) : 0;
                   return (
                     <div key={idx} className="grid items-center gap-2 sm:grid-cols-12">
                       <div className="sm:col-span-5">
@@ -883,13 +962,22 @@ export function BomsTab() {
                           value={l.componentVariantId}
                           onChange={(e) => setLines((c) => c.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))}
                         >
-                          <option value="">Select raw material...</option>
-                          {rawMaterialVariants.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.categoryName ? `[${v.categoryName}] ` : ''}
-                              {v.sku} — {v.productName} ({v.unitCode}, {formatMoney(v.costPrice)})
-                            </option>
-                          ))}
+                          <option value="">Select component...</option>
+                          {[
+                            { label: 'Semi-finished items', options: unitItemVariants.filter((v) => v.id !== finishedVariantId) },
+                            { label: 'Raw materials', options: rawMaterialVariants },
+                          ].map((group) =>
+                            group.options.length > 0 ? (
+                              <optgroup key={group.label} label={group.label}>
+                                {group.options.map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.categoryName ? `[${v.categoryName}] ` : ''}
+                                    {v.sku} — {v.productName} ({v.unitCode}, {formatMoney(componentCost(v))})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ) : null,
+                          )}
                         </Select>
                       </div>
                       <div className="sm:col-span-2">

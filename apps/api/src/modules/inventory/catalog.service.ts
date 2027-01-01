@@ -760,26 +760,26 @@ export class CatalogService {
 
       if (dto.productType !== undefined && dto.productType !== before.productType) {
         if (variantIds.length > 0) {
-          if (dto.productType !== 'raw_material') {
+          if (dto.productType === 'finished_good') {
             const usedAsComponent = await tx.bomLine.count({
               where: { companyId: ctx.companyId, componentVariantId: { in: variantIds } },
             });
             if (usedAsComponent > 0) {
               throw new BusinessRuleException(
                 'PRODUCT_TYPE_IN_USE',
-                'Cannot change product type from raw material while it is used as a component in a Bill of Materials',
+                'Cannot change product type to complete product while it is used as a component in a Bill of Materials',
                 409,
               );
             }
           }
-          if (dto.productType !== 'finished_good') {
+          if (dto.productType === 'raw_material') {
             const usedAsFinished = await tx.billOfMaterial.count({
               where: { companyId: ctx.companyId, finishedVariantId: { in: variantIds } },
             });
             if (usedAsFinished > 0) {
               throw new BusinessRuleException(
                 'PRODUCT_TYPE_IN_USE',
-                'Cannot change product type from finished product while it has a Bill of Materials',
+                'Cannot change product type to raw material while it has a Bill of Materials',
                 409,
               );
             }

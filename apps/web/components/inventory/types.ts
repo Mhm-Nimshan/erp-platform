@@ -3,11 +3,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { listOf } from '@/lib/api';
 
-export const PRODUCT_TYPES = ['raw_material', 'finished_good'] as const;
+export const PRODUCT_TYPES = ['raw_material', 'semi_finished', 'finished_good'] as const;
 export type ProductType = (typeof PRODUCT_TYPES)[number];
 
 export function formatProductType(t: ProductType | string | undefined): string {
-  return t === 'raw_material' ? 'Raw Material' : 'Complete Product';
+  if (t === 'raw_material') return 'Raw Material';
+  return t === 'semi_finished' ? 'Semi-finished Item' : 'Complete Product';
+}
+
+export function productTypeTone(t: ProductType | string | undefined): 'warning' | 'info' | 'success' {
+  if (t === 'raw_material') return 'warning';
+  return t === 'semi_finished' ? 'info' : 'success';
 }
 
 export const INBOUND_MOVEMENTS = ['opening', 'receipt', 'return_in', 'transfer_in'] as const;

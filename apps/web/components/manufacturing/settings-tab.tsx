@@ -156,7 +156,7 @@ export function MfgSettingsTab() {
         sortOrder: Number(dSort) || 0,
       }),
     onSuccess: async () => {
-      toast.success('Manufacturing department created');
+      toast.success('Production unit created');
       setDeptOpen(false);
       setDCode('');
       setDName('');
@@ -235,7 +235,7 @@ export function MfgSettingsTab() {
               Manufacturing Configuration Center
             </CardTitle>
             <CardDescription>
-              Configure manufacturing departments, production stages, parallel/sequential workflow templates, statuses, and custom fields without code changes.
+              Configure production units, production stages, parallel/sequential workflow templates, statuses, and custom fields without code changes.
             </CardDescription>
           </div>
           {canManage ? (
@@ -250,19 +250,19 @@ export function MfgSettingsTab() {
       <Card>
         <CardHeader className="sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="text-base">Manufacturing Departments &amp; Stages</CardTitle>
-            <CardDescription>Create, reorder, activate, or deactivate factory departments and their production stages.</CardDescription>
+            <CardTitle className="text-base">Production Units &amp; Stages</CardTitle>
+            <CardDescription>Create, reorder, activate, or deactivate production units (departments) and their stages. Each unit can have its own item BOMs.</CardDescription>
           </div>
           {canManage ? (
             <Button size="sm" onClick={() => { setDError(null); setDeptOpen(true); }}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Department
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Production Unit
             </Button>
           ) : null}
         </CardHeader>
         <CardContent>
           {deptList.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No departments configured yet. Click &ldquo;Initialize Furniture Defaults&rdquo; above to seed Timber &amp; Frame, Foam, Fabric Cutting, Sewing, Upholstery, Finishing, QC, and Packing.
+              No production units configured yet. Click &ldquo;Initialize Furniture Defaults&rdquo; above to seed Timber &amp; Frame, Foam, Fabric Cutting, Sewing, Upholstery, Finishing, QC, and Packing.
             </p>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -417,7 +417,7 @@ export function MfgSettingsTab() {
 
       {/* Add Department Dialog */}
       <Dialog open={deptOpen} onOpenChange={setDeptOpen}>
-        <DialogContent title="New Manufacturing Department">
+        <DialogContent title="New Production Unit">
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); createDeptMut.mutate(); }}>
             <FormError message={dError} />
             <div className="grid gap-3 sm:grid-cols-2">
@@ -436,7 +436,7 @@ export function MfgSettingsTab() {
             </div>
             <DialogFooter>
               <Button variant="secondary" onClick={() => setDeptOpen(false)}>Cancel</Button>
-              <Button type="submit" loading={createDeptMut.isPending}>Create Department</Button>
+              <Button type="submit" loading={createDeptMut.isPending}>Create Production Unit</Button>
             </DialogFooter>
           </form>
         </DialogContent>

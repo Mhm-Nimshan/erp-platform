@@ -5,6 +5,7 @@ import { Check, Eye, Lock, Plus, Send, Trash2, X } from 'lucide-react';
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { SearchBox } from '@/components/data/search-box';
+import { formatProductType, productTypeTone, type ProductType } from '@/components/inventory/types';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -61,7 +62,7 @@ export function PurchaseOrdersTab() {
   const [expectedDate, setExpectedDate] = React.useState('');
   const [currency, setCurrency] = React.useState('');
   const [notes, setNotes] = React.useState('');
-  const [lineTypeFilter, setLineTypeFilter] = React.useState<'' | 'raw_material' | 'finished_good'>('');
+  const [lineTypeFilter, setLineTypeFilter] = React.useState<'' | ProductType>('');
   const [lines, setLines] = React.useState<PoLineDraft[]>([{ variantId: '', description: '', qtyOrdered: '1', unitCost: '0', taxRate: '0' }]);
   const [formError, setFormError] = React.useState<string | null>(null);
   const filteredVariants = React.useMemo(
@@ -382,10 +383,11 @@ export function PurchaseOrdersTab() {
                       aria-label="Filter items by product type"
                       className="h-8 w-52 text-xs"
                       value={lineTypeFilter}
-                      onChange={(e) => setLineTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                      onChange={(e) => setLineTypeFilter(e.target.value as '' | ProductType)}
                     >
                       <option value="">All products (Raw & Complete)</option>
                       <option value="raw_material">Raw Materials (for Manufacturing)</option>
+                      <option value="semi_finished">Semi-finished Items</option>
                       <option value="finished_good">Complete Products</option>
                     </Select>
                     <Button
@@ -507,8 +509,8 @@ export function PurchaseOrdersTab() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium">{v ? `${v.sku} — ${v.productName}` : l.variantId}</span>
                               {v ? (
-                                <Badge tone={v.productType === 'raw_material' ? 'warning' : 'success'}>
-                                  {v.productType === 'raw_material' ? 'Raw Material' : 'Complete Product'}
+                                <Badge tone={productTypeTone(v.productType)}>
+                                  {formatProductType(v.productType)}
                                 </Badge>
                               ) : null}
                             </div>
