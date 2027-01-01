@@ -5,6 +5,7 @@ import { Award, Check, FileSpreadsheet, Plus, Scale, Send, Trash2, X } from 'luc
 import * as React from 'react';
 import { DataTable, type Column, type TableQuery } from '@/components/data/data-table';
 import { SearchBox } from '@/components/data/search-box';
+import { type ProductType } from '@/components/inventory/types';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -56,7 +57,7 @@ export function RequisitionsTab() {
   const [reqQ, setReqQ] = React.useState('');
   const [reqStatus, setReqStatus] = React.useState('');
   const [reqOpen, setReqOpen] = React.useState(false);
-  const [itemTypeFilter, setItemTypeFilter] = React.useState<'' | 'raw_material' | 'finished_good'>('');
+  const [itemTypeFilter, setItemTypeFilter] = React.useState<'' | ProductType>('');
   const filteredVariants = React.useMemo(
     () => (variants.data ?? []).filter((v) => !itemTypeFilter || v.productType === itemTypeFilter),
     [variants.data, itemTypeFilter],
@@ -509,10 +510,11 @@ export function RequisitionsTab() {
                     aria-label="Filter requisition items by product type"
                     className="h-8 w-52 text-xs"
                     value={itemTypeFilter}
-                    onChange={(e) => setItemTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                    onChange={(e) => setItemTypeFilter(e.target.value as '' | ProductType)}
                   >
                     <option value="">All products (Raw & Complete)</option>
                     <option value="raw_material">Raw Materials (for Manufacturing)</option>
+                    <option value="semi_finished">Semi-finished Items</option>
                     <option value="finished_good">Complete Products</option>
                   </Select>
                   <Button
@@ -638,11 +640,12 @@ export function RequisitionsTab() {
                       aria-label="Filter RFQ items by product type"
                       className="h-8 w-52 text-xs"
                       value={itemTypeFilter}
-                      onChange={(e) => setItemTypeFilter(e.target.value as '' | 'raw_material' | 'finished_good')}
+                      onChange={(e) => setItemTypeFilter(e.target.value as '' | ProductType)}
                     >
                       <option value="">All products (Raw & Complete)</option>
                       <option value="raw_material">Raw Materials (for Manufacturing)</option>
-                      <option value="finished_good">Complete Products</option>
+                      <option value="semi_finished">Semi-finished Items</option>
+                    <option value="finished_good">Complete Products</option>
                     </Select>
                     <Button variant="secondary" size="sm" onClick={() => setRfqItems((cur) => [...cur, { variantId: '', description: '', qty: '1' }])}>
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add item

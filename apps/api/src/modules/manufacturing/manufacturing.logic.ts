@@ -200,3 +200,127 @@ export function computeTransferValuation(
     totalTransferValue,
   };
 }
+
+// ============================================================================
+// Multi-level BOMs (raw materials -> production-unit items -> final product)
+// ============================================================================
+
+export interface BomRecipe {
+  outputVariantId: string;
+  outputQty: DecimalInput;
+  lines: readonly { componentVariantId: string; qtyRequired: DecimalInput; scrapPercent: DecimalInput }[];
+  costItems: readonly AdditionalCostItemInput[];
+}
+
+/** Recipes keyed by the variant they produce. */
+export type BomRecipes = ReadonlyMap<string, BomRecipe>;
+
+/** Returns the component through which `outputVariantId` would end up being made from itself, or null. */
+export function findComponentCycle(
+  outputVariantId: string,
+  componentIds: readonly string[],
+  recipes: BomRecipes,
+): string | null {
+  for (const start of componentIds) {
+    const visited = new Set<string>();
+    const stack = [start];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (id === outputVariantId) return start;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      for (const l of recipes.get(id)?.lines ?? []) stack.push(l.componentVariantId);
+    }
+  }
+  return null;
+}
+
+/**
+ * Unit cost of an item from its recipe, recursively. Variants without a recipe use `baseCosts`, as does a variant
+ * that is already being costed further up (circular data).
+ */
+export function rollUpUnitCost(
+  variantId: string,
+  recipes: BomRecipes,
+  baseCosts: ReadonlyMap<string, Prisma.Decimal>,
+  path: ReadonlySet<string> = new Set(),
+): Prisma.Decimal {
+  const recipe = recipes.get(variantId);
+  if (!recipe || path.has(variantId)) return baseCosts.get(variantId) ?? ZERO;
+
+  const nextPath = new Set(path).add(variantId);
+  let batchCost = ZERO;
+  for (const l of recipe.lines) {
+    const effectiveQty = D(l.qtyRequired).mul(ONE.plus(D(l.scrapPercent).div(HUNDRED)));
+    batchCost = batchCost.plus(effectiveQty.mul(rollUpUnitCost(l.componentVariantId, recipes, baseCosts, nextPath)));
+  }
+  return batchCost
+    .div(recipe.outputQty)
+    .plus(computeAdditionalCostTotal(recipe.costItems, ONE, recipe.outputQty))
+    .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+}
+
+export interface ExplodedItem {
+  variantId: string;
+  /** Total to make, summed over every place the item is used. */
+  qty: Prisma.Decimal;
+  /** Cost of everything consumed, including the production cost of nested items. */
+  materialCost: Prisma.Decimal;
+  additionalCost: Prisma.Decimal;
+  components: Map<string, Prisma.Decimal>;
+}
+
+export interface BomExplosion {
+  /** In production order: components before the items that use them, the requested output last. */
+  items: ExplodedItem[];
+  /** Total need of variants that have no recipe (raw materials, and items still missing a BOM). */
+  leaves: Map<string, Prisma.Decimal>;
+  totalCost: Prisma.Decimal;
+}
+
+/** Explodes `qty` of a variant through all levels of its recipe. */
+export function explodeBom(
+  variantId: string,
+  qtyInput: DecimalInput,
+  recipes: BomRecipes,
+  baseCosts: ReadonlyMap<string, Prisma.Decimal>,
+): BomExplosion {
+  const items = new Map<string, ExplodedItem>();
+  const leaves = new Map<string, Prisma.Decimal>();
+  const addTo = (map: Map<string, Prisma.Decimal>, id: string, qty: Prisma.Decimal) =>
+    map.set(id, (map.get(id) ?? ZERO).plus(qty));
+
+  const visit = (id: string, qty: Prisma.Decimal, path: ReadonlySet<string>): Prisma.Decimal => {
+    const recipe = recipes.get(id);
+    if (!recipe || path.has(id)) {
+      addTo(leaves, id, qty);
+      return qty.mul(baseCosts.get(id) ?? ZERO).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+    }
+
+    const nextPath = new Set(path).add(id);
+    const needs: [string, Prisma.Decimal][] = [];
+    let materialCost = ZERO;
+    for (const l of recipe.lines) {
+      const need = scaleComponentQty(l.qtyRequired, recipe.outputQty, qty, l.scrapPercent);
+      if (need.lte(0)) continue; // rounds to nothing at 4 decimals
+      needs.push([l.componentVariantId, need]);
+      materialCost = materialCost.plus(visit(l.componentVariantId, need, nextPath));
+    }
+    const additionalCost = computeAdditionalCostTotal(recipe.costItems, qty, recipe.outputQty);
+
+    // Created after its components were visited, which keeps the map in production order.
+    let item = items.get(id);
+    if (!item) {
+      item = { variantId: id, qty: ZERO, materialCost: ZERO, additionalCost: ZERO, components: new Map() };
+      items.set(id, item);
+    }
+    item.qty = item.qty.plus(qty);
+    item.materialCost = item.materialCost.plus(materialCost);
+    item.additionalCost = item.additionalCost.plus(additionalCost);
+    for (const [componentId, need] of needs) addTo(item.components, componentId, need);
+    return materialCost.plus(additionalCost);
+  };
+
+  const totalCost = visit(variantId, D(qtyInput), new Set());
+  return { items: [...items.values()], leaves, totalCost };
+}

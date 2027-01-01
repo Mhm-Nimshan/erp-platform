@@ -2036,7 +2036,8 @@ model Product {
   description    String?          @db.Text
   categoryId     String?          @map("category_id") @db.Char(36)
   unitId         String           @map("unit_id") @db.Char(36)
-  /// raw_material | finished_good — raw materials are BOM components; finished goods are complete/manufactured products. Both can be purchased.
+  /// raw_material | semi_finished | finished_good — raw materials are BOM components; semi-finished items are made by one
+  /// production unit and used as components of other BOMs; finished goods are complete products.
   productType    String           @default("finished_good") @map("product_type") @db.VarChar(255)
   /// false = service / non-stock item: sellable but never in the stock ledger.
   isStockTracked Boolean          @default(true) @map("is_stock_tracked")
@@ -4235,6 +4236,8 @@ model BillOfMaterial {
   configurationCode  String?       @map("configuration_code") @db.VarChar(255)
   setEquivalent      Decimal       @default(1) @map("set_equivalent") @db.Decimal(9, 4)
   workflowTemplateId String?       @map("workflow_template_id") @db.Char(36)
+  /// Production unit that makes this BOM's output (required for semi_finished outputs).
+  departmentId       String?       @map("department_id") @db.Char(36)
   effectiveFrom      DateTime?     @map("effective_from") @db.Date
   effectiveTo        DateTime?     @map("effective_to") @db.Date
   customFieldsJson   Json?         @map("custom_fields_json")
@@ -4247,9 +4250,12 @@ model BillOfMaterial {
   lines              BomLine[]
   costItems          BomCostItem[]
   workOrders         WorkOrder[]
+  department         MfgDepartment? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([companyId, code])
   @@index([companyId, finishedVariantId])
+  @@index([companyId, departmentId])
+  @@index([departmentId])
   @@map("boms")
 }
 
@@ -4621,6 +4627,7 @@ model MfgDepartment {
   createdAt         DateTime   @default(now()) @map("created_at")
   updatedAt         DateTime   @updatedAt @map("updated_at")
   stages            MfgStage[]
+  boms              BillOfMaterial[]
 
   @@unique([companyId, code])
   @@index([companyId, isActive, sortOrder])

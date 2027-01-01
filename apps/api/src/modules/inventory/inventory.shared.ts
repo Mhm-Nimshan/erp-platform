@@ -13,7 +13,7 @@ export const DECIMAL_6 = /^\d{1,13}(\.\d{1,6})?$/;
 
 export const STOCK_ADJUSTMENT_ENTITY = 'stock_adjustment';
 
-export const PRODUCT_TYPES = ['raw_material', 'finished_good'] as const;
+export const PRODUCT_TYPES = ['raw_material', 'semi_finished', 'finished_good'] as const;
 export type ProductType = (typeof PRODUCT_TYPES)[number];
 
 export const INBOUND_MOVEMENTS = ['opening', 'receipt', 'return_in', 'transfer_in'] as const;

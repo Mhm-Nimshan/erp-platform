@@ -40,6 +40,8 @@ async function cleanup() {
   await owner.bomCostItem.deleteMany({ where });
   await owner.bomLine.deleteMany({ where });
   await owner.billOfMaterial.deleteMany({ where });
+  await owner.mfgConfigVersion.deleteMany({ where });
+  await owner.mfgDepartment.deleteMany({ where });
 
   // Inventory & platform tables for MfgTest companies
   await owner.outboxEvent.deleteMany({ where });
@@ -714,6 +716,187 @@ describe('Manufacturing module (e2e)', () => {
       const audit = app.get(AuditService);
       const chain = await audit.verifyChain(A);
       expect(chain.ok).toBe(true);
+    });
+  });
+
+  // ------------------------------------------------------------------ 6. Production units -> semi-finished items -> final product
+  describe('Production-unit items combined into a final product BOM', () => {
+    const mkProduct = async (code: string, productType: string) => {
+      const res = await (await as('admin')).post('/inventory/products', { code, name: code, productType, unitId: ids.uEa });
+      expect(res.status).toBe(201);
+      ids[`p${code}`] = res.body.data.id;
+      return res.body.data.variants[0].id as string;
+    };
+
+    it('lets an admin create units, and each unit has BOMs for its own items', async () => {
+      const admin = await as('admin');
+      for (const code of ['FRAME', 'SEAT', 'ASSEMBLY']) {
+        const res = await admin.post('/manufacturing/config/departments', { code, name: `${code} unit` });
+        expect(res.status).toBe(201);
+        ids[`d${code}`] = res.body.data.id;
+      }
+      ids.vFrame = await mkProduct('SF-FRAME', 'semi_finished');
+      ids.vSeat = await mkProduct('SF-SEAT', 'semi_finished');
+      ids.vStool = await mkProduct('FG-STOOL', 'finished_good');
+
+      const frame = {
+        name: 'Stool frame',
+        finishedVariantId: ids.vFrame,
+        lines: [{ componentVariantId: ids.vTimber, qtyRequired: '2' }, { componentVariantId: ids.vScrew, qtyRequired: '8' }],
+        costItems: [{ costType: 'labour', description: 'Frame labour', amount: '6' }],
+      };
+      const noUnit = await admin.post('/manufacturing/boms', frame);
+      expect(noUnit.status).toBe(422);
+      expect(noUnit.body.error.code).toBe('PRODUCTION_UNIT_REQUIRED');
+      const badUnit = await admin.post('/manufacturing/boms', { ...frame, departmentId: ids.brFactory });
+      expect(badUnit.body.error.code).toBe('DEPARTMENT_NOT_FOUND');
+
+      const f = await admin.post('/manufacturing/boms', { ...frame, departmentId: ids.dFRAME });
+      expect(f.status).toBe(201);
+      expect(f.body.data.department.code).toBe('FRAME');
+      expect(f.body.data.estimate.totalUnitCost).toBe('34.0000'); // 2*12 + 8*0.5 + 6
+      ids.bomFrame = f.body.data.id;
+
+      const s = await admin.post('/manufacturing/boms', {
+        name: 'Stool seat',
+        finishedVariantId: ids.vSeat,
+        departmentId: ids.dSEAT,
+        lines: [{ componentVariantId: ids.vTimber, qtyRequired: '1' }],
+      });
+      expect(s.status).toBe(201);
+
+      const list = await admin.get(`/manufacturing/boms?departmentId=${ids.dFRAME}`);
+      expect(list.body.data.map((b: { id: string }) => b.id)).toEqual([ids.bomFrame]);
+    });
+
+    it('combines unit items into the final BOM and breaks it down per unit', async () => {
+      const admin = await as('admin');
+      const res = await admin.post('/manufacturing/boms', {
+        name: 'Stool',
+        finishedVariantId: ids.vStool,
+        departmentId: ids.dASSEMBLY,
+        lines: [
+          { componentVariantId: ids.vFrame, qtyRequired: '1' },
+          { componentVariantId: ids.vSeat, qtyRequired: '1' },
+          { componentVariantId: ids.vScrew, qtyRequired: '4' },
+        ],
+      });
+      expect(res.status).toBe(201);
+      ids.bomStool = res.body.data.id;
+      expect(res.body.data.estimate.totalUnitCost).toBe('48.0000'); // frame 34 + seat 12 + 4*0.5, no item stock yet
+
+      const bd = await admin.get(`/manufacturing/boms/${ids.bomStool}/breakdown?qty=10`);
+      expect(bd.status).toBe(200);
+      expect(
+        bd.body.data.items.map((i: { sku: string; qty: string; department: { code: string } }) => [i.department.code, i.sku, i.qty]),
+      ).toEqual([['FRAME', 'SF-FRAME', '10.0000'], ['SEAT', 'SF-SEAT', '10.0000'], ['ASSEMBLY', 'FG-STOOL', '10.0000']]);
+      const raw = Object.fromEntries(bd.body.data.rawMaterials.map((m: { sku: string; qty: string }) => [m.sku, m.qty]));
+      expect(raw).toEqual({ 'RM-TIMBER': '30.0000', 'RM-SCREW': '120.0000' });
+      expect(bd.body.data.totalCost).toBe('480.0000');
+      expect((await admin.get(`/manufacturing/boms/${ids.bomStool}/breakdown?qty=0`)).status).toBe(400);
+      expect((await (await as('outsider')).get(`/manufacturing/boms/${ids.bomStool}/breakdown`)).status).toBe(404);
+    });
+
+    it('rejects circular items, complete products as components, and type changes that break BOMs', async () => {
+      const admin = await as('admin');
+      const vJig = await mkProduct('SF-JIG', 'semi_finished');
+      const jig = await admin.post('/manufacturing/boms', {
+        name: 'Jig', finishedVariantId: vJig, departmentId: ids.dFRAME, lines: [{ componentVariantId: ids.vFrame, qtyRequired: '1' }],
+      });
+      expect(jig.status).toBe(201);
+      const loop = await admin.patch(`/manufacturing/boms/${ids.bomFrame}`, { version: 1, lines: [{ componentVariantId: vJig, qtyRequired: '1' }] });
+      expect(loop.status).toBe(422);
+      expect(loop.body.error.code).toBe('CIRCULAR_BOM');
+      const cleared = await admin.patch(`/manufacturing/boms/${ids.bomFrame}`, { version: 1, departmentId: null });
+      expect(cleared.body.error.code).toBe('PRODUCTION_UNIT_REQUIRED');
+      const complete = await admin.post('/manufacturing/boms', {
+        name: 'Bad', finishedVariantId: ids.vChair, lines: [{ componentVariantId: ids.vStool, qtyRequired: '1' }],
+      });
+      expect(complete.body.error.code).toBe('INVALID_BOM_COMPONENT');
+      for (const productType of ['raw_material', 'finished_good']) {
+        const change = await admin.patch(`/inventory/products/${ids['pSF-FRAME']}`, { version: 1, productType });
+        expect(change.status).toBe(409);
+        expect(change.body.error.code).toBe('PRODUCT_TYPE_IN_USE');
+      }
+    });
+
+    it('makes items in their units, stocks them, and consumes them in the final work order at actual cost', async () => {
+      const admin = await as('admin');
+      const make = async (bomId: string, from: string, autoIssueMaterials = true) => {
+        const wo = await admin.post('/manufacturing/work-orders', { bomId, sourceWarehouseId: from, destinationWarehouseId: ids.whRaw, plannedQty: '5' });
+        expect(wo.status).toBe(201);
+        const rel = await admin.post(`/manufacturing/work-orders/${wo.body.data.id}/release`, { version: 1 });
+        expect(rel.status).toBe(200);
+        return admin.post(`/manufacturing/work-orders/${wo.body.data.id}/complete`, { version: 2, autoIssueMaterials });
+      };
+      // The final product cannot be made before its items exist.
+      const early = await make(ids.bomStool!, ids.whRaw!);
+      expect(early.status).toBe(409);
+      expect(early.body.error.code).toBe('INSUFFICIENT_STOCK');
+
+      const frame = await make(ids.bomFrame!, ids.whRaw!);
+      expect(frame.status).toBe(200);
+      expect(frame.body.data.unitManufacturingCost).toBe('34.0000');
+      const seatBom = (await admin.get(`/manufacturing/boms?departmentId=${ids.dSEAT}`)).body.data[0].id;
+      expect((await make(seatBom, ids.whRaw!)).status).toBe(200);
+      const stool = await make(ids.bomStool!, ids.whRaw!);
+      expect(stool.status).toBe(200);
+      expect(stool.body.data.unitManufacturingCost).toBe('48.0000');
+
+      const unitOrders = await admin.get(`/manufacturing/work-orders?departmentId=${ids.dFRAME}`);
+      expect(unitOrders.body.data).toHaveLength(1);
+      expect(unitOrders.body.data[0].bom.department.code).toBe('FRAME');
+      expect((await admin.get('/inventory/reports/reconcile')).body.data.ok).toBe(true);
+    });
+
+    it('submits a branch order with materials scaled by batch size and scrap, and takes it to completion', async () => {
+      const admin = await as('admin');
+      const bom = await admin.post('/manufacturing/boms', {
+        name: 'Stool batch of 4',
+        finishedVariantId: ids.vStool,
+        outputQty: '4',
+        lines: [
+          { componentVariantId: ids.vTimber, qtyRequired: '8', scrapPercent: '10' },
+          { componentVariantId: ids.vScrew, qtyRequired: '16', scrapPercent: '0' },
+        ],
+        costItems: [
+          { costType: 'labour', description: 'Labour', amount: '3', basis: 'per_unit' },
+          { costType: 'machine', description: 'Setup', amount: '50', basis: 'per_batch' },
+        ],
+      });
+      expect(bom.status).toBe(201);
+      const res = await admin.post('/manufacturing/orders/branch-submit', {
+        bomId: bom.body.data.id,
+        sourceWarehouseId: ids.whRaw,
+        destinationWarehouseId: ids.whFg,
+        plannedQty: '10',
+      });
+      expect(res.status).toBe(201);
+      const wo = await admin.get(`/manufacturing/work-orders/${res.body.data.id}`);
+      const planned = Object.fromEntries(
+        wo.body.data.materials.map((m: { componentVariantId: string; plannedQty: string }) => [m.componentVariantId, m.plannedQty]),
+      );
+      // 10 / 4 batches: timber 2.5 * 8 * 1.10, screws 2.5 * 16
+      expect(planned).toEqual({ [ids.vTimber!]: '22.0000', [ids.vScrew!]: '40.0000' });
+      expect(wo.body.data.status).toBe('submitted');
+      expect(wo.body.data.additionalCost).toBe('155.0000'); // 10 * 3 labour + 2.5 batches * 50 setup
+      const regular = await admin.post('/manufacturing/work-orders', {
+        bomId: bom.body.data.id,
+        sourceWarehouseId: ids.whRaw,
+        destinationWarehouseId: ids.whFg,
+        plannedQty: '10',
+      });
+      expect(regular.body.data.additionalCost).toBe(wo.body.data.additionalCost);
+
+      for (const toStatus of ['approved', 'scheduled', 'in_progress']) {
+        const moved = await admin.post(`/manufacturing/orders/${res.body.data.id}/transition`, { toStatus });
+        expect(moved.status).toBe(201);
+        expect(moved.body.data.status).toBe(toStatus);
+      }
+      const done = await admin.post(`/manufacturing/work-orders/${res.body.data.id}/complete`, { version: 4, autoIssueMaterials: true });
+      expect(done.status).toBe(200);
+      expect(done.body.data.materialCost).toBe('284.0000'); // 22 * 12 + 40 * 0.5
+      expect(done.body.data.additionalCost).toBe('155.0000');
     });
   });
 });

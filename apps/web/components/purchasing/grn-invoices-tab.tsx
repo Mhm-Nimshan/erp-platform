@@ -14,6 +14,7 @@ import {
   type ChequeDraft,
   type PaymentInstrumentValue,
 } from '@/components/finance/payment-instrument-fields';
+import { formatProductType, productTypeTone } from '@/components/inventory/types';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardDescription, CardHeader, CardTitle, StatusBadge } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -759,8 +760,8 @@ export function GrnInvoicesTab() {
                         <span className="flex flex-wrap items-center gap-1">
                           <span className="font-mono font-medium">{v?.sku ?? l.variantId}</span>
                           {v ? (
-                            <Badge tone={v.productType === 'raw_material' ? 'warning' : 'success'}>
-                              {v.productType === 'raw_material' ? 'Raw Material' : 'Complete'}
+                            <Badge tone={productTypeTone(v.productType)}>
+                              {formatProductType(v.productType)}
                             </Badge>
                           ) : null}
                           <span className="text-muted-foreground">(rem: {formatDecimal(l.remaining)})</span>

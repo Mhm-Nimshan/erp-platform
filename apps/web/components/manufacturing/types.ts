@@ -28,6 +28,40 @@ export const MANUFACTURING_PERMISSIONS = [
   'manufacturing.orders.manage',
 ] as const;
 
+export interface ProductionUnit {
+  id: string;
+  code: string;
+  name: string;
+}
+
+interface BreakdownVariant {
+  variantId: string;
+  sku: string | null;
+  productName: string | null;
+  productType: string | null;
+  unitCode: string | null;
+  qty: string;
+}
+
+export interface BomBreakdown {
+  bomId: string;
+  code: string;
+  name: string;
+  qty: string;
+  items: (BreakdownVariant & {
+    bomId: string;
+    bomCode: string;
+    department: ProductionUnit | null;
+    materialCost: string;
+    additionalCost: string;
+    totalCost: string;
+    components: BreakdownVariant[];
+  })[];
+  rawMaterials: (BreakdownVariant & { unitCost: string; totalCost: string; missingBom: boolean })[];
+  totalCost: string;
+  unitCost: string;
+}
+
 export interface BomEstimate {
   materialCostPerUnit: string;
   additionalCostPerUnit: string;
@@ -43,6 +77,7 @@ export interface BomLine {
   sku?: string | null;
   name?: string | null;
   productName?: string | null;
+  productType?: string | null;
   categoryName?: string | null;
   unitCode?: string | null;
   componentVariantSku?: string | null;
@@ -75,8 +110,11 @@ export interface BomSummary {
     name: string;
     productId: string;
     productName: string;
+    productType?: string;
     unitCode: string;
   } | null;
+  departmentId?: string | null;
+  department?: ProductionUnit | null;
   finishedVariantSku?: string | null;
   finishedVariantName?: string | null;
   outputQty: string;
@@ -166,6 +204,7 @@ export interface WorkOrder {
   bomId: string;
   bomCode?: string | null;
   bomName?: string | null;
+  bom?: { code: string; name: string; department?: ProductionUnit | null } | null;
   finishedVariantId: string;
   finishedVariantSku?: string | null;
   finishedVariantName?: string | null;
@@ -296,6 +335,14 @@ export function useManufacturingBomsLookup(enabled = true) {
     queryKey: ['manufacturing', 'lookup', 'boms'],
     enabled,
     queryFn: async () => (await listOf<BomSummary>('/manufacturing/boms', { pageSize: 100, isActive: 'true' })).items,
+  });
+}
+
+/** Active production units (manufacturing departments, managed under Settings). */
+export function useProductionUnits() {
+  return useQuery({
+    queryKey: ['manufacturing', 'config', 'departments', 'active'],
+    queryFn: async () => (await api.get<ProductionUnit[]>('/manufacturing/config/departments')).data,
   });
 }
 

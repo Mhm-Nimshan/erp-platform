@@ -79,6 +79,14 @@ export class BomCostItemInputDto {
   basis?: CostBasis;
 }
 
+export class BomBreakdownDto {
+  /** Quantity of the BOM's output to plan for (default 1). */
+  @IsOptional()
+  @IsString()
+  @Matches(DECIMAL_4, { message: 'qty must be a positive decimal (up to 4 decimals)' })
+  qty?: string;
+}
+
 export class ListBomsDto extends PageQueryDto {
   @IsOptional()
   @IsString()
@@ -88,6 +96,11 @@ export class ListBomsDto extends PageQueryDto {
   @IsOptional()
   @IsUUID()
   finishedVariantId?: string;
+
+  /** Production unit (manufacturing department). */
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string;
 
   @IsOptional()
   @Transform(toOptionalBool)
@@ -109,6 +122,11 @@ export class CreateBomDto {
 
   @IsUUID()
   finishedVariantId!: string;
+
+  /** Production unit that makes the output; required when the output is a semi-finished item. */
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string;
 
   @IsOptional()
   @IsString()
@@ -169,6 +187,11 @@ export class UpdateBomDto {
   @IsUUID()
   finishedVariantId?: string;
 
+  /** null clears the production unit (not allowed for semi-finished items). */
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string | null;
+
   @IsOptional()
   @IsString()
   @Matches(DECIMAL_4, { message: 'outputQty must be a positive decimal (up to 4 decimals)' })
@@ -224,6 +247,11 @@ export class ListWorkOrdersDto extends PageQueryDto {
   @IsOptional()
   @IsUUID()
   bomId?: string;
+
+  /** Production unit (manufacturing department) of the work order's BOM. */
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string;
 
   @IsOptional()
   @IsString()

@@ -4,6 +4,11 @@ import {
   computeMargin,
   computeTransferValuation,
   scaleComponentQty,
+  explodeBom,
+  findComponentCycle,
+  rollUpUnitCost,
+  BomRecipe,
+  D,
 } from './manufacturing.logic';
 
 describe('manufacturing.logic', () => {
@@ -157,5 +162,57 @@ describe('manufacturing.logic', () => {
       expect(() => computeTransferValuation('-1', '50', false)).toThrow();
       expect(() => computeTransferValuation('5', '-10', false)).toThrow();
     });
+  });
+});
+
+describe('Multi-level BOMs', () => {
+  const recipe = (
+    outputVariantId: string,
+    outputQty: string,
+    lines: [string, string, string?][],
+    labour = '0',
+  ): [string, BomRecipe] => [
+    outputVariantId,
+    {
+      outputVariantId,
+      outputQty,
+      lines: lines.map(([componentVariantId, qtyRequired, scrapPercent = '0']) => ({ componentVariantId, qtyRequired, scrapPercent })),
+      costItems: [{ amount: labour, basis: 'per_unit' }],
+    },
+  ];
+  // sofa = 1 frame + 2 cushions + 4 screws; frame = 10 timber (+10% scrap) + 20 screws; cushions come in batches of 4
+  const recipes = new Map([
+    recipe('frame', '1', [['timber', '10', '10'], ['screw', '20']], '5'),
+    recipe('cushion', '4', [['foam', '8']], '1'),
+    recipe('sofa', '1', [['frame', '1'], ['cushion', '2'], ['screw', '4']], '20'),
+  ]);
+  const base = new Map([['timber', D(2)], ['screw', D('0.5')], ['foam', D(3)]]);
+
+  it('rolls unit items up into the final product cost', () => {
+    expect(rollUpUnitCost('frame', recipes, base).toFixed(4)).toBe('37.0000'); // 11*2 + 20*0.5 + 5
+    expect(rollUpUnitCost('cushion', recipes, base).toFixed(4)).toBe('7.0000'); // 8/4*3 + 1
+    expect(rollUpUnitCost('sofa', recipes, base).toFixed(4)).toBe('73.0000'); // 37 + 14 + 2 + 20
+  });
+
+  it('explodes a quantity into items per unit and merged raw materials, in production order', () => {
+    const r = explodeBom('sofa', '3', recipes, base);
+    expect(r.items.map((i) => [i.variantId, i.qty.toString()])).toEqual([['frame', '3'], ['cushion', '6'], ['sofa', '3']]);
+    expect(Object.fromEntries([...r.leaves].map(([k, v]) => [k, v.toString()]))).toEqual({ timber: '33', screw: '72', foam: '12' });
+    expect(r.totalCost.toFixed(4)).toBe('219.0000'); // 3 * 73
+  });
+
+  it('merges an item used at several levels', () => {
+    const nested = new Map([...recipes, recipe('set', '1', [['sofa', '1'], ['cushion', '3']])]);
+    const r = explodeBom('set', '1', nested, base);
+    expect(r.items.find((i) => i.variantId === 'cushion')!.qty.toString()).toBe('5');
+    expect(r.items.at(-1)!.variantId).toBe('set');
+  });
+
+  it('finds circular recipes and does not loop on circular data', () => {
+    expect(findComponentCycle('chair', ['frame', 'cushion'], recipes)).toBeNull();
+    expect(findComponentCycle('frame', ['screw', 'sofa'], recipes)).toBe('sofa');
+    const loop = new Map([recipe('a', '1', [['b', '1']]), recipe('b', '1', [['a', '1']])]);
+    expect(rollUpUnitCost('a', loop, base).toFixed(4)).toBe('0.0000');
+    expect(explodeBom('a', '1', loop, base).items).toHaveLength(2);
   });
 });

@@ -16,6 +16,7 @@ import { useSession } from '@/lib/session';
 import { formatMoney } from '@/lib/utils';
 import {
   formatProductType,
+  productTypeTone,
   useInventoryCategories,
   useInventoryUnits,
   type BarcodeLookupResult,
@@ -420,12 +421,7 @@ export function CatalogTab() {
     {
       key: 'type',
       header: 'Type',
-      cell: (p) =>
-        p.productType === 'raw_material' ? (
-          <Badge tone="warning">Raw Material</Badge>
-        ) : (
-          <Badge tone="success">{formatProductType(p.productType)}</Badge>
-        ),
+      cell: (p) => <Badge tone={productTypeTone(p.productType)}>{formatProductType(p.productType)}</Badge>,
     },
     { key: 'unit', header: 'Unit', cell: (p) => p.unit.code },
     { key: 'tracked', header: 'Tracking', cell: (p) => (p.isStockTracked ? <Badge tone="info">Stocked</Badge> : <Badge>Service</Badge>) },
@@ -604,6 +600,7 @@ export function CatalogTab() {
           >
             <option value="">All product types</option>
             <option value="raw_material">Raw Material</option>
+            <option value="semi_finished">Semi-finished Item</option>
             <option value="finished_good">Complete Product</option>
           </Select>
         </div>
@@ -698,9 +695,10 @@ export function CatalogTab() {
               <Field label="Name" htmlFor="p-name" required>
                 <Input id="p-name" required value={pName} onChange={(e) => setPName(e.target.value)} />
               </Field>
-              <Field label="Product type" htmlFor="p-type" required hint="Raw materials can be purchased and used as BOM components; complete products can be purchased, manufactured, or sold.">
+              <Field label="Product type" htmlFor="p-type" required hint="Raw materials and semi-finished items are BOM components; semi-finished items are made by a production unit; complete products can be purchased, manufactured, or sold.">
                 <Select id="p-type" value={pType} onChange={(e) => setPType(e.target.value as ProductType)}>
                   <option value="finished_good">Complete Product</option>
+                  <option value="semi_finished">Semi-finished Item (made by a production unit)</option>
                   <option value="raw_material">Raw Material</option>
                 </Select>
               </Field>

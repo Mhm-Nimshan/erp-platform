@@ -7,6 +7,7 @@ import { Result } from '../../common/http/api-response';
 import { BomService } from './bom.service';
 import {
   AddWorkOrderCostDto,
+  BomBreakdownDto,
   CompleteWorkOrderDto,
   CostingReportDto,
   CreateBomDto,
@@ -44,6 +45,12 @@ export class ManufacturingController {
   @RequirePermissions('manufacturing.view')
   getBom(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.boms.get(ctx, id);
+  }
+
+  @Get('boms/:id/breakdown')
+  @RequirePermissions('manufacturing.view')
+  getBomBreakdown(@CurrentContext() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Query() q: BomBreakdownDto) {
+    return this.boms.breakdown(ctx, id, q);
   }
 
   @Post('boms')

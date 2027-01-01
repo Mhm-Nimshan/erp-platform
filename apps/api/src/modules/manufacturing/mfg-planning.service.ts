@@ -8,7 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { notFound } from '../rbac/guards';
 import { SequencesService } from '../sequences/sequences.service';
-import { computeAdditionalCostTotal, computeCostItemTotal, computeMargin, scaleComponentQty } from './manufacturing.logic';
+import { computeCostItemTotal, computeMargin, scaleComponentQty } from './manufacturing.logic';
 import {
   branchScope,
   isoDate,
@@ -118,6 +118,7 @@ export class MfgPlanningService {
           configurationCode: patch.configurationCode ?? src.configurationCode,
           setEquivalent: patch.setEquivalent ? D(patch.setEquivalent) : src.setEquivalent,
           workflowTemplateId: patch.workflowTemplateId ?? src.workflowTemplateId,
+          departmentId: src.departmentId,
           effectiveFrom: patch.effectiveFrom ? parseDate(patch.effectiveFrom, 'effectiveFrom') : src.effectiveFrom,
           notes: patch.notes ?? src.notes,
           createdBy: ctx.userId,
@@ -230,7 +231,7 @@ export class MfgPlanningService {
 
       let estMatCost = ZERO;
       const matCreates = bom.lines.map((l) => {
-        const reqQty = scaleComponentQty(l.qtyRequired, l.scrapPercent, bom.outputQty, plannedQty);
+        const reqQty = scaleComponentQty(l.qtyRequired, bom.outputQty, plannedQty, l.scrapPercent);
         const unitCost = balMap.get(l.componentVariantId) ?? vMap.get(l.componentVariantId)?.costPrice ?? ZERO;
         const lineTotal = r4(reqQty.mul(unitCost));
         estMatCost = r4(estMatCost.add(lineTotal));
@@ -244,10 +245,21 @@ export class MfgPlanningService {
         };
       });
 
-      const addTotal = computeAdditionalCostTotal(
-        bom.costItems.map((c) => ({ amount: c.amount, basis: c.basis as 'per_unit' | 'per_batch' })),
-        plannedQty,
-      );
+      // As in WorkOrdersService.create: a BOM per-batch cost becomes a flat amount for the number of batches ordered
+      const costCreates = bom.costItems.map((c) => {
+        const basis = c.basis as 'per_unit' | 'per_batch';
+        const computedTotal = computeCostItemTotal(c.amount, basis, plannedQty, bom.outputQty);
+        return {
+          companyId: ctx.companyId,
+          costType: c.costType,
+          description: c.description,
+          amount: basis === 'per_batch' ? computedTotal : c.amount,
+          basis,
+          computedTotal,
+          createdBy: ctx.userId,
+        };
+      });
+      const addTotal = costCreates.reduce((sum, c) => r4(sum.add(c.computedTotal)), ZERO);
       const totalEst = r4(estMatCost.add(addTotal));
       const unitCost = r4(totalEst.div(plannedQty));
       const marginCalc = computeMargin(unitCost, bom.marginType as 'percent' | 'fixed', bom.marginValue);
@@ -291,17 +303,7 @@ export class MfgPlanningService {
           notes: dto.notes?.trim() || null,
           createdBy: ctx.userId,
           materials: { create: matCreates },
-          costs: {
-            create: bom.costItems.map((c) => ({
-              companyId: ctx.companyId,
-              costType: c.costType,
-              description: c.description,
-              amount: c.amount,
-              basis: c.basis,
-              computedTotal: computeCostItemTotal(c.amount, c.basis as 'per_unit' | 'per_batch', plannedQty),
-              createdBy: ctx.userId,
-            })),
-          },
+          costs: { create: costCreates },
           statusHistory: {
             create: {
               companyId: ctx.companyId,

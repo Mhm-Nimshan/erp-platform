@@ -40,6 +40,7 @@ import {
   formatWarehouseLabel,
   useManufacturingBomsLookup,
   useManufacturingCostingReport,
+  useProductionUnits,
   useVariantLookupMap,
   useWarehouseLookupMap,
   type CostBasis,
@@ -62,14 +63,16 @@ export function WorkOrdersTab() {
   const bomsLookup = useManufacturingBomsLookup();
   const warehouses = useWarehouseLookupMap();
   const variants = useVariantLookupMap();
-  const rawMaterialVariants = React.useMemo(
-    () => (variants.data ?? []).filter((v) => v.productType === 'raw_material'),
+  const units = useProductionUnits();
+  const componentVariants = React.useMemo(
+    () => (variants.data ?? []).filter((v) => v.productType !== 'finished_good'),
     [variants.data],
   );
   const kpiReport = useManufacturingCostingReport();
 
   const [query, setQuery] = React.useState<TableQuery>({ page: 1, pageSize: 10, sort: '-createdAt' });
   const [statusFilter, setStatusFilter] = React.useState('');
+  const [unitFilter, setUnitFilter] = React.useState('');
 
   // Create Work Order modal state
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -126,7 +129,7 @@ export function WorkOrdersTab() {
   const [transferError, setTransferError] = React.useState<string | null>(null);
 
   const ordersQuery = useQuery({
-    queryKey: ['manufacturing', 'work-orders', query, statusFilter],
+    queryKey: ['manufacturing', 'work-orders', query, statusFilter, unitFilter],
     queryFn: () =>
       apiRequest<WorkOrder[], PageMeta>('/manufacturing/work-orders', {
         query: {
@@ -134,6 +137,7 @@ export function WorkOrdersTab() {
           pageSize: query.pageSize,
           sort: query.sort,
           status: statusFilter || undefined,
+          departmentId: unitFilter || undefined,
         },
       }),
     placeholderData: (prev) => prev,
@@ -616,6 +620,22 @@ export function WorkOrdersTab() {
               </option>
             ))}
           </Select>
+          <Select
+            aria-label="Filter work orders by production unit"
+            className="w-52"
+            value={unitFilter}
+            onChange={(e) => {
+              setUnitFilter(e.target.value);
+              setQuery((c) => ({ ...c, page: 1 }));
+            }}
+          >
+            <option value="">All production units</option>
+            {(units.data ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </Select>
         </div>
         <DataTable
           caption="Manufacturing work orders"
@@ -662,6 +682,7 @@ export function WorkOrdersTab() {
                 {(bomsLookup.data ?? []).map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.code} — {b.name} {b.finishedVariantSku ? `(${b.finishedVariantSku})` : ''}
+                    {b.department ? ` · ${b.department.name}` : ''}
                   </option>
                 ))}
               </Select>
@@ -958,8 +979,8 @@ export function WorkOrdersTab() {
                                   setMaterialDrafts((list) => list.map((x, i) => (i === idx ? { ...x, componentVariantId: e.target.value } : x)))
                                 }
                               >
-                                <option value="">Select raw material...</option>
-                                {rawMaterialVariants.map((rv) => (
+                                <option value="">Select component...</option>
+                                {componentVariants.map((rv) => (
                                   <option key={rv.id} value={rv.id}>
                                     {rv.categoryName ? `[${rv.categoryName}] ` : ''}
                                     {rv.sku} — {rv.productName} ({rv.unitCode})
